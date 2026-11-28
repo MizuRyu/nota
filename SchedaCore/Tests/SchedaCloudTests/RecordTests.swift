@@ -38,20 +38,22 @@ struct RecordTests {
         }
     }
 
-    @Test("T28 システムフィールドから復元した record が、同じ record の ID とゾーンを保持する")
+    @Test("T28 システムフィールドから復元した record が、同じ record の ID とゾーンを保持し、別のゾーンの指定は拒否される")
     func restoreFromSystemFields() throws {
         var note = note()
         let first = try NoteRecord.record(for: note, systemFields: nil, zoneID: zoneID)
         note.body = Body([.text("編集")])
         note.revision = RevisionID()
 
-        // 引数のゾーンではなく、システムフィールドのゾーンを保持する
-        let otherZone = CKRecordZone.ID(zoneName: "Other", ownerName: CKCurrentUserDefaultName)
-        let restored = try NoteRecord.record(for: note, systemFields: systemFields(of: first), zoneID: otherZone)
-
+        let restored = try NoteRecord.record(for: note, systemFields: systemFields(of: first), zoneID: zoneID)
         #expect(restored.recordID == first.recordID)
         #expect(restored.recordID.zoneID == zoneID)
         #expect(try NoteRecord.note(from: restored) == note)
+
+        let otherZone = CKRecordZone.ID(zoneName: "Other", ownerName: CKCurrentUserDefaultName)
+        #expect(throws: CocoaError.self) {
+            try NoteRecord.record(for: note, systemFields: systemFields(of: first), zoneID: otherZone)
+        }
     }
 
     @Test("T29 formatVersion が 2 の record は unsupportedFormat になる")

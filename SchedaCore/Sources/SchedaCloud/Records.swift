@@ -93,9 +93,9 @@ private func baseRecord(_ recordType: String, _ item: SyncItem, systemFields: Da
     let coder = try NSKeyedUnarchiver(forReadingFrom: systemFields)
     coder.requiresSecureCoding = true
     defer { coder.finishDecoding() }
-    // why: 別の record のシステムフィールドで保存すると、その record の内容をこのメモで上書きする
-    guard let record = CKRecord(coder: coder), record.recordType == recordType,
-          record.recordID.recordName == recordID.recordName
+    // 別の record や別のゾーンのシステムフィールドで保存すると、その record の内容をこのメモで上書きする。
+    // ゾーンを変更する呼び出し側は、先に forgetServerVersions でシステムフィールドを消去する
+    guard let record = CKRecord(coder: coder), record.recordType == recordType, record.recordID == recordID
     else { throw CocoaError(.coderReadCorrupt) }
     return record
 }
