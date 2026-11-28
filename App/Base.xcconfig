@@ -1,0 +1,9 @@
+// 署名の切り替え。Git の管理外の Signing.xcconfig が DEVELOPMENT_TEAM を設定した場合だけ、そのチームで自動署名する。
+// チームが無い場合、Mac は Sign to Run Locally、iPhone は署名無しでビルドする。
+// Signing.xcconfig の内容をチームと entitlement と同期の有効化の 3 つに保つため、署名の方式はチームの有無から求める
+SCHEDA_IDENTITY_ = -
+SCHEDA_IDENTITY = $(SCHEDA_IDENTITY_$(DEVELOPMENT_TEAM):default=Apple Development)
+SCHEDA_SIGNING_ALLOWED_ = NO
+SCHEDA_SIGNING_ALLOWED = $(SCHEDA_SIGNING_ALLOWED_$(DEVELOPMENT_TEAM):default=YES)
+
+#include? "Signing.xcconfig"

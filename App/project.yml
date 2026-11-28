@@ -21,6 +21,9 @@ targets:
     type: application
     platform: macOS
     sources: [Shared, macOS]
+    configFiles:
+      Debug: Base.xcconfig
+      Release: Base.xcconfig
     dependencies:
       - package: SchedaCore
         products: [SchedaModel, SchedaStore, SchedaCloud, SchedaExport, SchedaFixtures]
@@ -29,8 +32,8 @@ targets:
         PRODUCT_NAME: Scheda
         PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID)
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
-        CODE_SIGN_IDENTITY: "-"
-        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: $(SCHEDA_IDENTITY)
+        CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: NO
     scheme:
       testTargets: [SchedaTests]
@@ -38,6 +41,9 @@ targets:
     type: application
     platform: iOS
     sources: [Shared, iOS]
+    configFiles:
+      Debug: Base.xcconfig
+      Release: Base.xcconfig
     dependencies:
       - package: SchedaCore
         products: [SchedaModel, SchedaStore, SchedaCloud, SchedaFixtures]
@@ -49,7 +55,10 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
-        CODE_SIGNING_ALLOWED: NO
+        INFOPLIST_FILE: iOS/Info.plist
+        CODE_SIGNING_ALLOWED: $(SCHEDA_SIGNING_ALLOWED)
+        CODE_SIGN_IDENTITY: $(SCHEDA_IDENTITY)
+        CODE_SIGN_STYLE: Automatic
     scheme: {}
   SchedaTests:
     type: bundle.unit-test

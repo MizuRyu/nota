@@ -1,0 +1,5 @@
+// App/Signing.xcconfig に複製し、DEVELOPMENT_TEAM を本人のチームの ID に置き換える。
+// このファイルがあるビルドだけが iCloud の entitlement で署名し、同期を開始する
+DEVELOPMENT_TEAM = XXXXXXXXXX
+CODE_SIGN_ENTITLEMENTS = Scheda.entitlements
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) SCHEDA_CLOUDKIT
