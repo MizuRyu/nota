@@ -116,6 +116,24 @@ struct ConflictTests {
         #expect(try await store.pendingItems() == [.note(id)])
     }
 
+    @Test("T31 送信の結果が未確定の間に分岐の元の版を再度受信し、その後に編集しても、送信した版が戻った時点で複製は作成されない")
+    func baseRedeliveredWhileSending() async throws {
+        let store = try workspace.open()
+        try await store.save(text("分岐の元"), for: id, at: date)
+        let base = try await acceptSend(of: id, in: store)
+        try await store.save(text("送信した版"), for: id, at: date.addingTimeInterval(10))
+        guard case .note(let sent, _)? = try await store.beginSend(.note(id)) else {
+            Issue.record("送信待ちでない")
+            return
+        }
+        #expect(try await store.applyServer(base, systemFields: systemFields) == .keptLocal)
+        try await store.save(text("送信後の編集"), for: id, at: date.addingTimeInterval(20))
+
+        #expect(try await store.applyServer(sent, systemFields: systemFields) == .keptLocal)
+        #expect(try await store.note(id)?.body == text("送信後の編集"))
+        #expect(try await store.notes().count == 1)
+    }
+
     @Test("T18 送信した版と端末内の版が等しい場合、applyServer の後に送信待ちが空になり、次の編集の beginSend が保存したシステムフィールドを返す")
     func sendAccepted() async throws {
         let store = try workspace.open()

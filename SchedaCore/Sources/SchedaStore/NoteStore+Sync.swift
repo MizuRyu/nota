@@ -47,8 +47,8 @@ extension NoteStore {
                   system_fields = excluded.system_fields, server_revision = excluded.server_revision
                 """, [.text(note.id.description), .integer(keepsLocal ? 1 : 0), .blob(systemFields),
                       .text(note.revision.description)])
-            if keepsLocal, local?.sentRevisions.contains(note.revision) == true {
-                // 規則 4。受理された送信の 1 行だけを消し、結果が未確定の後の送信を残す
+            if keepsLocal {
+                // 結果が未確定の送信を残す。全行を消すと、その送信が後から戻った時点で他の端末の編集と誤認する
                 try database.run("DELETE FROM sent_revision WHERE record_name = ? AND revision = ?",
                                  [.text(note.id.description), .text(note.revision.description)])
             } else {
