@@ -7,7 +7,7 @@ public enum Resolution: Equatable, Sendable {
 /// 時刻は判定に使用しない。端末の時計の誤差で古い版が優先されることを防止するため
 public func resolve(local: LocalState?, server: Note) -> Resolution {
     guard let local else { return .takeServer }
-    if !local.hasPendingChange || local.note.conflict?.localRevision == local.note.revision { return .takeServer }
+    if !local.hasPendingChange || local.hasNothingToLose { return .takeServer }
     if server.revision == local.note.revision { return .takeServer }
     if local.sentRevisions.contains(server.revision) { return .keepLocal }
     if server.revision == local.baseRevision { return .keepLocal }
@@ -15,6 +15,14 @@ public func resolve(local: LocalState?, server: Note) -> Resolution {
     if local.note.deletedAt != nil { return .takeServer }
     if server.body == local.note.body { return .takeServer }
     return .keepBoth(copy: conflictCopy(of: local, server: server))
+}
+
+private extension LocalState {
+    /// 送信待ちでも、利用者の未送信の編集を含まない状態。バックアップの復元の後に発生する。
+    /// 受理済みのままの版は再送信のために送信待ちになり、生成時のままの複製は同じ衝突の再処理で再生成される
+    var hasNothingToLose: Bool {
+        note.revision == baseRevision || note.revision == note.conflict?.localRevision
+    }
 }
 
 private func conflictCopy(of local: LocalState, server: Note) -> Note {
