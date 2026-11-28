@@ -292,14 +292,14 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 
 `record(for:systemFields:zoneID:)` は、`systemFields` がある場合はシステムフィールドから record を復元してフィールドを設定し、無い場合は新規の record を生成する。メモから添付への `CKRecord.Reference` は設定しない。
 
-Markdown への対応。生成のコードは P7 のパッケージが所有する。
+Markdown への対応。生成のコードはターゲット `SchedaExport` が所有し、規則の詳細は [export.md](export.md) が正である。
 
 | モデル | Markdown |
 |---|---|
 | メモ 1 件 | ファイル 1 個。名前は `NoteID` の文字列に `.md` を付与する |
 | `id`、`createdAt`、`modifiedAt`、`conflict.originalID` | YAML の front matter の `id`、`created`、`modified`、`conflict_of`。時刻は ISO 8601 |
 | `Run.text` | CommonMark が記法として解釈する文字の前に `\` を付与する。対象は `\`、`` ` ``、`*`、`_`、`[`、`]`、`<`、`#` を含み、P7 で一覧を確定する。改行は変更しない |
-| `Run.image` | `![](attachments/<ID>.<拡張子>)`。拡張子は `typeIdentifier` から求める。実体が未受信の場合は `<!-- missing-attachment: <ID> -->` を併記する |
+| `Run.image` | `![](../attachments/<ID>.<拡張子>)`。拡張子は `typeIdentifier` から求める。実体が未受信の場合は、画像の記法の代わりに `<!-- missing-attachment: <ID> -->` を出力する |
 | `Run.link` | `[表示文字列](<URL>)`。表示文字列が URL と等しい場合は `<URL>` |
 | 削除済みのメモ | ファイルを生成せず、既存のファイルを削除する |
 
