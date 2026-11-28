@@ -8,18 +8,16 @@ import Testing
 
 final class SyncTests: Sendable {
     private let directory = FileManager.default.temporaryDirectory.appending(path: "SyncTests-\(UUID().uuidString)")
-    private let accounts = "SyncTests-\(UUID().uuidString)"
     private let store: NoteStore
     private let sync: Sync
 
     init() throws {
         store = try NoteStore(directory: directory.appending(path: "store"))
-        sync = Sync(store: store, library: nil, defaults: try #require(UserDefaults(suiteName: accounts)))
+        sync = Sync(store: store, library: nil)
     }
 
     deinit {
         try? FileManager.default.removeItem(at: directory)
-        UserDefaults.standard.removePersistentDomain(forName: accounts)
     }
 
     @Test func receivedRecordsAreAppliedByType() async throws {
@@ -150,6 +148,15 @@ final class SyncTests: Sendable {
         #expect(await sync.admit(first))
         #expect(await !sync.admit(other))
         #expect(await sync.admit(first))
+    }
+
+    @Test func aStoreRestoredInAnotherEnvironmentAdmitsOnlyTheFirstAccount() async throws {
+        #expect(await sync.admit(CKRecord.ID(recordName: "_first")))
+        _ = try await store.save(Body([.text("アカウント A の未送信メモ")]), for: NoteID(), basedOn: nil)
+
+        let restored = Sync(store: try NoteStore(directory: directory.appending(path: "store")), library: nil)
+
+        #expect(await !restored.admit(CKRecord.ID(recordName: "_other")))
     }
 
     private func serverNote(_ id: NoteID, _ text: String) -> Note {

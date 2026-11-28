@@ -9,24 +9,21 @@ import SchedaStore
 /// 画面の状態は持たない
 actor Sync: CKSyncEngineDelegate {
     static let zoneID = CKRecordZone.ID(zoneName: "Notes")
-    private static let accountKey = "SchedaSyncAccount"
     private static let log = Logger(subsystem: "scheda", category: "sync")
 
     let store: NoteStore
     private weak var library: Library?
-    private let defaults: UserDefaults
     private var engine: CKSyncEngine?
 
-    init(store: NoteStore, library: Library?, defaults: UserDefaults = .standard) {
+    init(store: NoteStore, library: Library?) {
         self.store = store
         self.library = library
-        self.defaults = defaults
     }
 
     /// 最初に同期したアカウントと同じアカウントの場合だけ、エンジンを作成してゾーンと送信待ちを登録する
     func start(in container: CKContainer) async {
         guard let user = await currentUser(of: container) else { return }
-        guard admit(user) else { return await stopForAccount() }
+        guard await admit(user) else { return await stopForAccount() }
         var state: CKSyncEngine.State.Serialization?
         do {
             state = try await store.engineState().map {
@@ -135,13 +132,15 @@ actor Sync: CKSyncEngineDelegate {
         }
     }
 
-    /// 最初に同期したアカウントを保存し、以後はそのアカウントだけを受理する
-    func admit(_ user: CKRecord.ID) -> Bool {
-        guard let first = defaults.string(forKey: Self.accountKey) else {
-            defaults.set(user.recordName, forKey: Self.accountKey)
-            return true
+    /// 保存の層が最初に同期したアカウントを保持し、以後はそのアカウントだけを受理する。
+    /// 照合できない場合は、別のアカウントに送信しないことを優先して受理しない
+    func admit(_ user: CKRecord.ID) async -> Bool {
+        do {
+            return try await store.admitSyncAccount(user.recordName)
+        } catch {
+            Self.log.error("アカウントを照合できない: \(String(describing: error), privacy: .public)")
+            return false
         }
-        return first == user.recordName
     }
 
     // MARK: - 内部
@@ -178,7 +177,7 @@ actor Sync: CKSyncEngineDelegate {
     private func accountChanged(_ change: CKSyncEngine.Event.AccountChange.ChangeType) async {
         switch change {
         case .signIn(currentUser: let user), .switchAccounts(previousUser: _, currentUser: let user):
-            guard admit(user) else { return await stopForAccount() }
+            guard await admit(user) else { return await stopForAccount() }
             await registerPending()
         case .signOut:
             return
