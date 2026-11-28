@@ -1,0 +1,191 @@
+import Foundation
+import SchedaModel
+
+public enum Outgoing: Sendable {
+    case note(Note, systemFields: Data?)
+    case attachment(Attachment, file: URL, systemFields: Data?)
+}
+
+public enum Applied: Equatable, Sendable {
+    case tookServer
+    case keptLocal
+    case keptBoth(copy: NoteID)
+}
+
+public enum StoreError: Error {
+    case newerSchema(found: Int)
+    case bodyTooLarge
+    case attachmentHashMismatch
+    case sqlite(code: Int32, message: String)
+}
+
+/// 書き込むプロセスは 1 つだけとする
+public actor NoteStore {
+    let database: Database
+    let blobs: URL
+    let temporary: URL
+
+    public init(directory: URL) throws {
+        let fileManager = FileManager.default
+        let blobs = directory.appending(path: "blobs", directoryHint: .isDirectory)
+        let temporary = directory.appending(path: "tmp", directoryHint: .isDirectory)
+        try fileManager.createDirectory(at: blobs, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: temporary, withIntermediateDirectories: true)
+        let file = directory.appending(path: "scheda.sqlite")
+        let database = try Database(path: file.path)
+        try migrate(database, file: file)
+        for item in try fileManager.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil) {
+            try fileManager.removeItem(at: item)
+        }
+        self.database = database
+        self.blobs = blobs
+        self.temporary = temporary
+    }
+
+    public func save(_ body: Body, for id: NoteID, at date: Date = .now) throws {
+        guard body.json().count <= Body.maxEncodedBytes else { throw StoreError.bodyTooLarge }
+        try database.transaction {
+            let existing = try note(id)
+            // 自動保存が送信待ちを増加させないように、同じ本文の保存は何も変更しない
+            if let existing, existing.deletedAt == nil, existing.body == body { return }
+            let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
+                            modifiedAt: date, conflict: existing?.conflict)
+            try write(note)
+            try markPending(note)
+        }
+    }
+
+    /// 削除は deletedAt を設定した保存で、本文と添付の参照を保持する
+    public func delete(_ id: NoteID, at date: Date = .now) throws {
+        try database.transaction {
+            guard var note = try note(id), note.deletedAt == nil else { return }
+            note.revision = RevisionID()
+            note.deletedAt = date
+            try write(note)
+            try markPending(note)
+        }
+    }
+
+    public func note(_ id: NoteID) throws -> Note? {
+        try database.rows("SELECT \(noteColumns) FROM note WHERE id = ?", [.text(id.description)])
+            .first.map(decodeNote)
+    }
+
+    /// 全件を走査する。走査の時間が実測で 100 ms を超えた時点で FTS5 に変更する
+    public func notes(matching query: String = "") throws -> [Note] {
+        let terms = query.split(whereSeparator: \.isWhitespace).map { searchKey(String($0)) }
+        let conditions = terms.map { _ in " AND instr(search_text, ?) > 0" }.joined()
+        return try database.rows(
+            "SELECT \(noteColumns) FROM note WHERE deleted_at IS NULL\(conditions) ORDER BY modified_at DESC, id",
+            terms.map(SQLValue.text)
+        ).map(decodeNote)
+    }
+
+    public func importAttachment(_ data: Data, typeIdentifier: String) throws -> Attachment {
+        let attachment = Attachment(id: AttachmentID(contentOf: data), typeIdentifier: typeIdentifier)
+        try storeBlob(data, as: attachment.id)
+        return try database.transaction {
+            try insert(attachment)
+            return try self.attachment(attachment.id) ?? attachment
+        }
+    }
+
+    public func attachment(_ id: AttachmentID) throws -> Attachment? {
+        try database.rows("SELECT type_identifier FROM attachment WHERE id = ?", [.text(id.description)])
+            .first.map { Attachment(id: id, typeIdentifier: try required($0[0].text)) }
+    }
+
+    public nonisolated func attachmentFile(_ id: AttachmentID) -> URL? {
+        let file = blobFile(id)
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
+    // MARK: - 内部の読み書き
+
+    nonisolated func blobFile(_ id: AttachmentID) -> URL {
+        blobs.appending(path: id.description)
+    }
+
+    /// tmp/ への書き込み、fsync、blobs/ への rename の順で確定する。途中で終了しても blobs/ に書きかけのファイルが残らない
+    func storeBlob(_ data: Data, as id: AttachmentID) throws {
+        let destination = blobFile(id)
+        guard !FileManager.default.fileExists(atPath: destination.path) else { return }
+        let file = temporary.appending(path: UUID().uuidString)
+        try data.write(to: file)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.synchronize()
+        try handle.close()
+        try FileManager.default.moveItem(at: file, to: destination)
+    }
+
+    /// 既に行があれば、先に取り込んだ型の識別子を維持する
+    func insert(_ attachment: Attachment) throws {
+        try database.run("INSERT OR IGNORE INTO attachment (id, type_identifier) VALUES (?, ?)",
+                         [.text(attachment.id.description), .text(attachment.typeIdentifier)])
+        try database.run("INSERT OR IGNORE INTO sync_record (record_name, kind, pending) VALUES (?, 1, 0)",
+                         [.text(attachment.id.description)])
+    }
+
+    func write(_ note: Note) throws {
+        try database.run("INSERT OR REPLACE INTO note (\(noteColumns), search_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            .text(note.id.description),
+            .text(String(decoding: note.body.json(), as: UTF8.self)),
+            .text(note.revision.description),
+            .integer(milliseconds(note.createdAt)),
+            .integer(milliseconds(note.modifiedAt)),
+            note.deletedAt.map { .integer(milliseconds($0)) } ?? .null,
+            .optional(note.conflict?.originalID),
+            .optional(note.conflict?.baseRevision),
+            .optional(note.conflict?.serverRevision),
+            .optional(note.conflict?.localRevision),
+            .text(searchKey(note.body.searchText)),
+        ])
+    }
+
+    /// どのメモも参照していない添付は送信しないので、添付はメモの保存を契機に送信待ちにする
+    func markPending(_ note: Note) throws {
+        try database.run("""
+            INSERT INTO sync_record (record_name, kind, pending) VALUES (?, 0, 1)
+            ON CONFLICT (record_name) DO UPDATE SET pending = 1
+            """, [.text(note.id.description)])
+        for id in note.body.attachmentIDs {
+            try database.run("UPDATE sync_record SET pending = 1 WHERE record_name = ? AND system_fields IS NULL",
+                             [.text(id.description)])
+        }
+    }
+
+    private func decodeNote(_ row: [SQLValue]) throws -> Note {
+        let conflict = try row[6].text.map { original in
+            ConflictOrigin(originalID: try required(NoteID(original)),
+                           baseRevision: row[7].text.flatMap(RevisionID.init),
+                           serverRevision: try required(row[8].text.flatMap(RevisionID.init)),
+                           localRevision: try required(row[9].text.flatMap(RevisionID.init)))
+        }
+        return Note(id: try required(row[0].text.flatMap(NoteID.init)),
+                    body: try Body(json: Data(required(row[1].text).utf8), formatVersion: Body.formatVersion),
+                    revision: try required(row[2].text.flatMap(RevisionID.init)),
+                    createdAt: date(milliseconds: try required(row[3].integer)),
+                    modifiedAt: date(milliseconds: try required(row[4].integer)),
+                    deletedAt: row[5].integer.map(date(milliseconds:)),
+                    conflict: conflict)
+    }
+}
+
+private let noteColumns = """
+    id, body, revision, created_at, modified_at, deleted_at,
+    conflict_original_id, conflict_base_revision, conflict_server_revision, conflict_local_revision
+    """
+
+/// 大文字と小文字、全角と半角を統一する。半角の濁点は結合文字に分解されるので、NFC で合成し直す
+private func searchKey(_ string: String) -> String {
+    string.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).precomposedStringWithCanonicalMapping
+}
+
+/// Note の時刻はミリ秒に切り捨て済みなので、最も近い整数への丸めで値を失わない
+private func milliseconds(_ date: Date) -> Int64 {
+    Int64((date.timeIntervalSince1970 * 1000).rounded())
+}
+
+private func date(milliseconds: Int64) -> Date {
+    Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+}
