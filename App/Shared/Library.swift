@@ -19,8 +19,8 @@ final class Library {
     /// 保存、削除、同期の適用が完了するたびに呼ぶ
     @ObservationIgnored var didWrite: () -> Void = {}
     @ObservationIgnored var sync: Sync?
-    /// 開いている編集画面のセッションと、閉じた画面のうち下書きをまだ保存していないセッション
-    @ObservationIgnored private var sessions: [EditSession] = []
+    /// 編集のセッション。キーはセッションの保存先のメモの ID
+    @ObservationIgnored private var sessions: [NoteID: EditSession] = [:]
     @ObservationIgnored private var autosave: Task<Void, Never>?
     @ObservationIgnored private var writing: Task<Void, Never>?
     @ObservationIgnored private var reloads = 0
@@ -59,30 +59,21 @@ final class Library {
     }
 
     /// 編集画面を表示する時点で呼ぶ。前の編集画面の下書きを、この画面の読み込みより先に保存する。
-    /// 閉じた画面が保存していない同じメモの下書きは、このセッションが引き継いで保存し直す
+    /// 同じメモのセッションが登録に残っていれば、そのセッションを下書き、読み込んだ版、保存できない理由ごと使う
     func openSession(for id: NoteID) -> EditSession {
         flush()
-        let session = EditSession(note: id)
-        if let unsaved = sessions.first(where: { !$0.isOpen && $0.note == id }) {
-            // why: 閉じた画面の保存の結果を待たずに移す。閉じた画面にも残すと、閉じた画面の保存が進めた版を
-            // このセッションが知らないまま次の入力を保存し、衝突の複製を作る
-            session.revision = unsaved.revision
-            session.draft = unsaved.draft
-            session.failure = unsaved.failure
-            unsaved.draft = nil
-            sessions.removeAll { $0 === unsaved }
-        }
-        sessions.append(session)
-        save(session)
+        let session = sessions[id] ?? EditSession(note: id)
+        sessions[id] = session
+        session.views += 1
         return session
     }
 
-    /// 編集画面を閉じる時点で呼ぶ。下書きを即時に保存し、以後の読み込みの結果をセッションに適用しない。
-    /// 保存できなかった下書きは、同じメモの次の編集画面が引き継ぐまで保持する
+    /// 編集画面を閉じる時点で呼ぶ。下書きを即時に保存する。
+    /// 保存できなかった下書きは、同じメモの次の編集画面が表示するまでセッションに保持する
     func close(_ session: EditSession) {
-        session.isOpen = false
-        guard session.draft != nil else { return sessions.removeAll { $0 === session } }
+        session.views -= 1
         save(session)
+        retire(session)
     }
 
     /// 編集の 1 秒後に保存する
@@ -100,7 +91,7 @@ final class Library {
 
     func flush() {
         autosave?.cancel()
-        for session in sessions where session.isOpen { save(session) }
+        for session in sessions.values where session.isOpen { save(session) }
     }
 
     /// 開始した書き込みがすべて完了するまで待つ
@@ -113,12 +104,22 @@ final class Library {
         return await attempt { try await store.note(id) } ?? nil
     }
 
-    /// 編集画面が本文を表示した時点で呼ぶ。以後のセッションの保存は、note の版を読み込んだ時点の版として渡す。
-    /// reload は、同期がこのメモの別の版を適用し、未保存の入力が無い場合に、その時点の入力の世代を渡して呼ぶ
-    func didLoad(_ note: Note, in session: EditSession, reload: @escaping (_ generation: Int) -> Void) {
-        // 引き継いだ下書きの保存には、閉じた画面が下書きを読み込んだ時点の版を渡す
-        if session.draft == nil { session.revision = note.revision }
-        session.reload = reload
+    /// 編集画面が最初に表示する本文。実行中の書き込みの完了を待ち、セッションが本文も下書きも持たない場合だけ
+    /// 保存の層から読み込む。以後のセッションの保存は、読み込んだ版を基準として渡す
+    func content(of session: EditSession) async -> Body? {
+        await written()
+        if session.shown == nil, let note = await attempt({ try await store.note(session.note) }) ?? nil,
+           // why: 読み込みの間に同じセッションの別の画面が表示した本文と版を、後から読んだ版で置換しない
+           session.shown == nil {
+            didLoad(note, in: session)
+        }
+        return session.shown
+    }
+
+    /// 編集画面が note を表示した時点で呼ぶ。以後のセッションの保存は、note の版を基準として渡す
+    func didLoad(_ note: Note, in session: EditSession) {
+        session.body = note.body
+        session.revision = note.revision
     }
 
     func attachment(_ id: AttachmentID) async -> Attachment? {
@@ -135,21 +136,22 @@ final class Library {
         return attachment
     }
 
-    /// 同期が元のメモの端末の版を衝突の複製にした。その版を読み込んだセッションの続きの入力を複製に保存し、選択も複製に移す
-    func syncDidKeepBoth(original: NoteID, copy: NoteID) {
+    /// 同期が元のメモの端末の版を衝突の複製にした。その版を読み込んだセッションの続きの入力を複製に保存し、選択も複製に移す。
+    /// 通知より先に発行した保存は、保存の層が複製への保存にする
+    func syncDidKeepBoth(original: NoteID, copy: NoteID) async {
+        // why: 実行中の保存がセッションの版を進めた後に照合する。進める前の版では、複製になった版を見逃す
+        await written()
         // why: 複製の版は複製になった端末の版なので、読み込んだ版はそのまま複製の版である。
         // 別の版を読み込んだセッションの下書きは複製の本文を知らないので、移さずに次の保存で別の複製にする
-        for session in sessions where session.note == original
-            && session.revision.map({ conflictCopyID(of: original, localRevision: $0) }) == copy {
-            session.note = copy
-            if selection == original { selection = copy }
-        }
+        guard let session = sessions[original], session.note == original,
+              session.revision.map({ conflictCopyID(of: original, localRevision: $0) }) == copy else { return }
+        move(session, from: original, to: copy)
     }
 
     func syncDidApply() async {
         await reload()
         didWrite()
-        for session in sessions {
+        for session in Array(sessions.values) {
             // note は保存中の書き込みの完了を待つ。保存中の入力は、保存が版を比較して複製にする
             guard let current = await note(session.note), current.revision != session.revision,
                   session.isOpen, session.draft == nil else { continue }
@@ -174,7 +176,35 @@ final class Library {
 
     private func save(_ session: EditSession) {
         guard session.draft != nil else { return }
-        enqueue { [self] store in await commit(session, to: store) }
+        perform(in: session) { [self] store in await commit(session, to: store) }
+    }
+
+    /// セッションの書き込みを書き込みの列に加える。完了まで、画面を閉じてもセッションを登録に残す
+    private func perform(in session: EditSession, _ operation: @escaping @MainActor (NoteStore) async -> Void) {
+        session.queuedWrites += 1
+        enqueue { [self] store in
+            await operation(store)
+            session.queuedWrites -= 1
+            retire(session)
+        }
+    }
+
+    /// 表示中の画面も、下書きも、書き込みの列の書き込みも無いセッションを登録から外す
+    private func retire(_ session: EditSession) {
+        guard !session.isOpen, session.draft == nil, session.queuedWrites == 0,
+              let key = sessions.first(where: { $0.value === session })?.key else { return }
+        sessions[key] = nil
+    }
+
+    /// セッションの保存先と選択を複製に移す。複製の編集画面が同じセッションを使うように、登録のキーも移す
+    private func move(_ session: EditSession, from original: NoteID, to copy: NoteID) {
+        session.note = copy
+        // why: 複製のセッションが既にあれば置換しない。置換すると、そのセッションの画面の入力を自動保存が保存しない
+        if sessions[copy] == nil, sessions[original] === session {
+            sessions[original] = nil
+            sessions[copy] = session
+        }
+        if selection == original { selection = copy }
     }
 
     // why: 下書き、保存先、版は書き込みの開始の時点で読む。先に開始した保存が、完了の時点でセッションの版を進めるため。
@@ -196,21 +226,18 @@ final class Library {
         case .saved(let revision), .unchanged(let revision):
             session.revision = revision
         case .redirected(let copy, let revision):
-            session.note = copy
             session.revision = revision
-            if selection == target { selection = copy }
+            move(session, from: target, to: copy)
         case .forked(let copy):
-            // 同じ編集画面の続きの入力も複製に保存し、利用者が自分の本文の続きを複製で編集できるようにする
-            if let note = await attempt({ try await store.note(copy) }) ?? nil {
-                session.note = copy
-                session.revision = note.revision
-            }
-            if selection == target { selection = copy }
+            // 同じ編集画面の続きの入力も複製に保存し、利用者が自分の本文の続きを複製で編集できるようにする。
+            // 複製を読めなければ版を nil にして、次の保存が複製を置換せずに別の複製にする
+            session.revision = (await attempt { try await store.note(copy) } ?? nil)?.revision
+            move(session, from: target, to: copy)
         }
+        session.body = body
         session.failure = nil
         // 保存の間の入力は、次の保存まで下書きに残す
         if session.generation == generation { session.draft = nil }
-        if !session.isOpen, session.draft == nil { sessions.removeAll { $0 === session } }
     }
 
     private static let tooLarge = "本文が上限の大きさを超えているため、保存できません"
@@ -246,23 +273,27 @@ final class Library {
     }
 }
 
-/// 編集画面 1 つの状態。Library が作成と破棄を管理し、画面ごとの読み込みと保存はこのセッションの値だけを使う
-// why: 状態をアプリ全体で 1 つにすると、閉じた画面の読み込みや別の画面の入力が、表示中の画面の保存の基準を置換する
+/// 1 つのメモの編集の状態。Library がメモの ID ごとに 1 つ所有し、同じメモの編集画面はすべて同じセッションを使う
+// why: 画面ごとに作ると、画面の開閉の通知と保存の完了の順序によって、下書きと読み込んだ版が別のセッションに分かれる
 @MainActor @Observable
 final class EditSession {
     /// 保存先。保存が下書きを衝突の複製にした後と、同期がこのセッションの版を衝突の複製にした後は複製
     fileprivate(set) var note: NoteID
     /// 読み込んだ版。保存のたびに保存した版に進める。読み込みの前は nil
     fileprivate(set) var revision: RevisionID?
+    fileprivate(set) var body: Body?
     /// 未保存の下書き。保存のコミットの成功まで保持する
     fileprivate(set) var draft: Body?
-    /// 下書きを保存できない理由。編集画面が表示する
     fileprivate(set) var failure: String?
-    /// 入力のたびに 1 増える。読み込みは、読み込みを決めた時点から変わっていない場合だけ表示を置換する
+    /// 入力のたびに 1 増える。読み直しは、読み直しを決めた時点から変わっていない場合だけ表示を置換する
     fileprivate(set) var generation = 0
-    /// 閉じたセッションには読み込みの結果を適用しない
-    fileprivate(set) var isOpen = true
-    fileprivate var reload: ((_ generation: Int) -> Void)?
+    /// 同期がこのメモの別の版を適用し、未保存の入力が無い場合に、その時点の入力の世代を渡して呼ぶ
+    @ObservationIgnored var reload: ((_ generation: Int) -> Void)?
+    @ObservationIgnored fileprivate var views = 0
+    @ObservationIgnored fileprivate var queuedWrites = 0
+
+    var shown: Body? { draft ?? body }
+    var isOpen: Bool { views > 0 }
 
     fileprivate init(note: NoteID) {
         self.note = note

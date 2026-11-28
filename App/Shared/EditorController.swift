@@ -13,47 +13,47 @@ typealias PlatformTextView = UITextView
 final class EditorController: NSObject {
     let library: Library
     let session: EditSession
+    private weak var textView: PlatformTextView?
     private var seen: Set<NSTextAttachment> = []
 
     init(library: Library, session: EditSession) {
         self.library = library
         self.session = session
+        super.init()
+        // why: 同じメモの画面が 2 つある間は、後に作成した画面が表示を続けるので、その画面が同期の後に読み直す
+        session.reload = { [weak self] generation in
+            guard let self else { return }
+            Task { await self.reload(since: generation) }
+        }
     }
 
-    /// 最初の表示で呼ぶ
+    /// 最初の表示で呼ぶ。セッションの下書きか本文を表示する
     func load(into textView: PlatformTextView) async {
-        await load(into: textView, since: session.generation)
-    }
-
-    /// generation は読み込みを決めた時点の入力の世代。同期の後の読み直しには、Library が予約した時点の世代を渡す
-    func load(into textView: PlatformTextView, since generation: Int) async {
-        let storage = storage(of: textView)
-        guard let note = await library.note(session.note) else { return }
-        // 閉じた画面が保存できなかった下書きを引き継いだセッションは、下書きを表示する
-        let body = session.draft ?? note.body
-        var contents: [AttachmentID: (data: Data, typeIdentifier: String)] = [:]
-        for attachmentID in body.attachmentIDs {
-            guard let attachment = await library.attachment(attachmentID),
-                  let file = library.attachmentFile(attachmentID),
-                  let data = try? Data(contentsOf: file) else { continue }
-            contents[attachmentID] = (data, attachment.typeIdentifier)
-        }
-        // why: 閉じた画面の読み込みの結果は捨てる。読み込みを決めた後の入力と変換中の文字列を消去しない。
-        // 読み直さなければ、次の保存が読み込んだ版を比較して複製にする
-        guard session.isOpen, session.generation == generation, !isComposing(textView) else { return }
-        storage.setAttributedString(BodyText.attributedString(for: body) { contents[$0] })
-        textView.typingAttributes = BodyText.baseAttributes
+        self.textView = textView
+        guard let body = await library.content(of: session) else { return }
+        let contents = await contents(of: body)
+        // why: 添付の読み込みの間に読み直しがセッションの版を進めた場合は、その版の本文を表示する
+        show(session.shown ?? body, contents, in: textView)
         textView.isEditable = true
-        library.didLoad(note, in: session) { [weak self, weak textView] generation in
-            guard let self, let textView else { return }
-            Task { await self.load(into: textView, since: generation) }
-        }
         guard body.runs.isEmpty else { return }
         #if os(macOS)
         textView.window?.makeFirstResponder(textView)
         #else
         textView.becomeFirstResponder()
         #endif
+    }
+
+    /// generation は Library が読み直しを予約した時点の入力の世代
+    func reload(since generation: Int) async {
+        guard let note = await library.note(session.note) else { return }
+        let contents = await contents(of: note.body)
+        // why: 読み直しを決めた後の入力と変換中の文字列を消去しない。読み直さなければ、次の保存が読み込んだ版を比較して複製にする
+        guard session.isOpen, session.note == note.id, session.generation == generation else { return }
+        if let textView {
+            guard !isComposing(textView) else { return }
+            show(note.body, contents, in: textView)
+        }
+        library.didLoad(note, in: session)
     }
 
     func didEdit(_ textView: PlatformTextView) {
@@ -90,6 +90,23 @@ final class EditorController: NSObject {
                 library.edit(BodyText.body(from: storage), in: session)
             }
         }
+    }
+
+    private func show(_ body: Body, _ contents: [AttachmentID: (data: Data, typeIdentifier: String)],
+                      in textView: PlatformTextView) {
+        storage(of: textView).setAttributedString(BodyText.attributedString(for: body) { contents[$0] })
+        textView.typingAttributes = BodyText.baseAttributes
+    }
+
+    private func contents(of body: Body) async -> [AttachmentID: (data: Data, typeIdentifier: String)] {
+        var contents: [AttachmentID: (data: Data, typeIdentifier: String)] = [:]
+        for attachmentID in body.attachmentIDs {
+            guard let attachment = await library.attachment(attachmentID),
+                  let file = library.attachmentFile(attachmentID),
+                  let data = try? Data(contentsOf: file) else { continue }
+            contents[attachmentID] = (data, attachment.typeIdentifier)
+        }
+        return contents
     }
 
     private func range(of attachment: NSTextAttachment, in storage: NSTextStorage) -> NSRange? {

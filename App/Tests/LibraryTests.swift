@@ -7,7 +7,7 @@ import SchedaStore
 import Testing
 
 /// 編集画面の読み込み、同期の適用、編集画面の保存の順序。編集画面は Library のセッションを開き、
-/// note と didLoad で読み込み、edit で入力を渡す
+/// content で読み込み、edit で入力を渡す
 @MainActor
 struct LibraryTests {
     let directory = FileManager.default.temporaryDirectory.appending(path: "LibraryTests-\(UUID().uuidString)")
@@ -47,7 +47,7 @@ struct LibraryTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, loaded) = try await acceptedNote()
         let session = library.openSession(for: loaded.id)
-        library.didLoad(loaded, in: session) { _ in }
+        library.didLoad(loaded, in: session)
         let server = try await applyServerEdit(of: loaded, "他の端末の編集", in: store)
 
         library.edit(Body([.text("端末の編集")]), in: session)
@@ -75,7 +75,8 @@ struct LibraryTests {
         var reloads = 0
         let (library, store, loaded) = try await acceptedNote()
         let session = library.openSession(for: loaded.id)
-        library.didLoad(loaded, in: session) { _ in reloads += 1 }
+        library.didLoad(loaded, in: session)
+        session.reload = { _ in reloads += 1 }
 
         await library.syncDidApply()
         #expect(reloads == 0)
@@ -85,7 +86,7 @@ struct LibraryTests {
         #expect(reloads == 1)
 
         // 読み直した編集画面に未保存の入力がある間は、読み直さない
-        library.didLoad(server, in: session) { _ in reloads += 1 }
+        library.didLoad(server, in: session)
         _ = try await applyServerEdit(of: server, "他の端末の 2 回目の編集", in: store)
         library.edit(Body([.text("端末の編集")]), in: session)
         await library.syncDidApply()
@@ -99,7 +100,7 @@ struct LibraryTests {
         let (library, store, loaded) = try await acceptedNote()
         let sync = Sync(store: store, library: library)
         let session = library.openSession(for: loaded.id)
-        library.didLoad(loaded, in: session) { _ in }
+        library.didLoad(loaded, in: session)
         library.edit(Body([.text("端末の編集")]), in: session)
         library.flush()
         await library.written()
@@ -126,14 +127,14 @@ struct LibraryTests {
         let (session, editor, textView) = await openEditor(of: loaded.id, in: library)
         // 読み直しの Task の開始を、入力の後まで遅らせる
         var reserved: Int?
-        library.didLoad(loaded, in: session) { reserved = $0 }
+        session.reload = { reserved = $0 }
         _ = try await applyServerEdit(of: loaded, "他の端末の編集", in: store)
         await library.syncDidApply()
         let generation = try #require(reserved)
 
         textView.textStorage?.setAttributedString(NSAttributedString(string: "消えてはいけない入力"))
         editor.didEdit(textView)
-        await editor.load(into: textView, since: generation)
+        await editor.reload(since: generation)
 
         #expect(textView.string == "消えてはいけない入力")
         library.flush()
@@ -146,7 +147,7 @@ struct LibraryTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, loaded) = try await acceptedNote()
         let session = library.openSession(for: loaded.id)
-        library.didLoad(loaded, in: session) { _ in }
+        library.didLoad(loaded, in: session)
         let large = Body([.text(String(repeating: "a", count: Body.maxEncodedBytes))])
 
         library.edit(large, in: session)
@@ -172,7 +173,7 @@ struct LibraryTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, loaded) = try await acceptedNote()
         let closed = library.openSession(for: loaded.id)
-        library.didLoad(loaded, in: closed) { _ in }
+        library.didLoad(loaded, in: closed)
         library.edit(Body([.text("閉じる前の入力")]), in: closed)
         library.close(closed)
 
@@ -232,5 +233,86 @@ struct LibraryTests {
         #expect(try await store.note(loaded.id)?.body == remote.body)
         #expect(session.note == copyID)
         #expect(library.selection == copyID)
+    }
+
+    @Test func reopeningANoteWhileItsSaveIsInFlightShowsAndContinuesTheLatestInputWithoutACopy() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, loaded) = try await acceptedNote()
+        let (closed, _, _) = await openEditor(of: loaded.id, in: library)
+        // 保存の層を止めて、保存を発行した後に画面を閉じて開き直す
+        let resume = await hold(store)
+        library.edit(Body([.text("保存中の入力")]), in: closed)
+        library.flush()
+        try await Task.sleep(for: .milliseconds(50))
+        library.edit(Body([.text("閉じる前の入力")]), in: closed)
+        library.close(closed)
+        let reopened = library.openSession(for: loaded.id)
+        await resume()
+        let editor = EditorController(library: library, session: reopened)
+        let textView = NSTextView()
+        await editor.load(into: textView)
+
+        #expect(textView.string == "閉じる前の入力")
+        textView.textStorage?.append(NSAttributedString(string: "の続き"))
+        editor.didEdit(textView)
+        library.flush()
+        await library.written()
+        #expect(try await store.notes().map(\.body) == [Body([.text("閉じる前の入力の続き")])])
+    }
+
+    @Test(arguments: [false, true])
+    func theEditorOfTheCopyThatSyncMadeShowsTheDraftThatCouldNotBeSaved(copyAppearsFirst: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, loaded) = try await acceptedNote()
+        let sync = Sync(store: store, library: library)
+        let (original, _, _) = await openEditor(of: loaded.id, in: library)
+        library.edit(Body([.text("端末の編集")]), in: original)
+        library.flush()
+        await library.written()
+        let large = Body([.text(String(repeating: "a", count: Body.maxEncodedBytes))])
+        library.edit(large, in: original)
+        let remote = Note(id: loaded.id, body: Body([.text("他の端末の編集")]), revision: RevisionID(),
+                          createdAt: loaded.createdAt, modifiedAt: loaded.modifiedAt.addingTimeInterval(60))
+        try await sync.applyFetched([try NoteRecord.record(for: remote, systemFields: nil, zoneID: Sync.zoneID)], deleted: [])
+        let copyID = try #require(library.selection)
+        try #require(copyID != loaded.id)
+
+        // 選択が複製に移ると、元のメモの画面が閉じて複製の画面が開く。2 つの通知の順序は決まっていない
+        let copy: EditSession
+        if copyAppearsFirst {
+            copy = library.openSession(for: copyID)
+            library.close(original)
+        } else {
+            library.close(original)
+            copy = library.openSession(for: copyID)
+        }
+        let textView = NSTextView()
+        await EditorController(library: library, session: copy).load(into: textView)
+
+        #expect(BodyText.body(from: try #require(textView.textStorage)) == large)
+        #expect(copy.failure != nil)
+        #expect(try await store.note(copyID)?.body == Body([.text("端末の編集")]))
+    }
+
+    /// 保存の層の実行を止める。戻り値を呼ぶと再開し、停止の終了を待つ
+    private func hold(_ store: NoteStore) async -> () async -> Void {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        let held = Task.detached { await store.block(until: release, started: signal) }
+        var iterator = started.makeAsyncIterator()
+        _ = await iterator.next()
+        return {
+            release.signal()
+            await held.value
+        }
+    }
+}
+
+extension NoteStore {
+    // why: 保存の層の actor の実行を止め、Library が発行した保存を保存の層の中で待たせる
+    fileprivate func block(until release: DispatchSemaphore, started: AsyncStream<Void>.Continuation) {
+        started.yield()
+        started.finish()
+        _ = release.wait(timeout: .now() + 3)
     }
 }
