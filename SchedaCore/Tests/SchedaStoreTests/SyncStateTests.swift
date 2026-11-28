@@ -112,6 +112,30 @@ struct SyncStateTests {
         #expect(try await store.engineState() == nil)
     }
 
+    @Test("T46 同期は最初に照合したアカウントだけを受理し、開き直したストアも同じアカウントだけを受理する")
+    func syncAccount() async throws {
+        do {
+            let store = try workspace.open()
+            #expect(try await store.admitSyncAccount("_first"))
+            #expect(try await !store.admitSyncAccount("_other"))
+            #expect(try await store.admitSyncAccount("_first"))
+        }
+        let store = try workspace.open()
+        #expect(try await !store.admitSyncAccount("_other"))
+        #expect(try await store.admitSyncAccount("_first"))
+    }
+
+    @Test("T47 アカウントを保存していないのに受理済みの record があるストアは、どのアカウントも受理しない")
+    func carriedStore() async throws {
+        let store = try workspace.open()
+        let id = NoteID()
+        _ = try await store.save(text("持ち込んだメモ"), for: id, basedOn: nil, at: date)
+        try await acceptSend(of: id, in: store)
+
+        #expect(try await !store.admitSyncAccount("_first"))
+        #expect(try await !store.admitSyncAccount("_other"))
+    }
+
     @Test("T25 新規のディレクトリでスキーマが作成され、新しい user_version のファイルは拒否されて変更されない")
     func schema() throws {
         _ = try workspace.open()

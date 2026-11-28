@@ -120,6 +120,19 @@ extension NoteStore {
         }
     }
 
+    /// 最初に照合したアカウントを保存し、以後はそのアカウントだけを受理する。
+    /// アカウントを保存していないのに受理済みの record がある場合は、別の環境から持ち込んだストアで、
+    /// record のアカウントが分からないので受理しない
+    public func admitSyncAccount(_ name: String) throws -> Bool {
+        try database.transaction {
+            if let admitted = try meta("sync_account") { return admitted == Data(name.utf8) }
+            guard try database.rows("SELECT 1 FROM sync_record WHERE system_fields IS NOT NULL LIMIT 1").isEmpty
+            else { return false }
+            try database.run("INSERT INTO meta (key, value) VALUES ('sync_account', ?)", [.blob(Data(name.utf8))])
+            return true
+        }
+    }
+
     private func localState(of id: NoteID) throws -> LocalState? {
         guard let note = try self.note(id) else { return nil }
         let record = try required(database.rows(
