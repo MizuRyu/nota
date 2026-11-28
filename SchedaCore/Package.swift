@@ -15,8 +15,9 @@ let package = Package(
         .target(name: "SchedaStore", dependencies: ["SchedaModel"]),
         .target(name: "SchedaCloud", dependencies: ["SchedaModel"]),
         .target(name: "SchedaFixtures", dependencies: ["SchedaModel"], resources: [.copy("sample.png")]),
+        .executableTarget(name: "SchedaCrashProbe", dependencies: ["SchedaModel", "SchedaStore"]),
         .testTarget(name: "SchedaModelTests", dependencies: ["SchedaModel", "SchedaFixtures"]),
-        .testTarget(name: "SchedaStoreTests", dependencies: ["SchedaStore", "SchedaFixtures"]),
+        .testTarget(name: "SchedaStoreTests", dependencies: ["SchedaStore", "SchedaFixtures", "SchedaCrashProbe"]),
         .testTarget(name: "SchedaCloudTests", dependencies: ["SchedaCloud", "SchedaFixtures"]),
     ]
 )

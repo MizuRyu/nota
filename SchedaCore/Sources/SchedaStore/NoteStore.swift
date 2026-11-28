@@ -16,6 +16,7 @@ public enum StoreError: Error {
     case newerSchema(found: Int)
     case bodyTooLarge
     case attachmentHashMismatch
+    case attachmentFileMissing
     case sqlite(code: Int32, message: String)
 }
 
@@ -33,7 +34,7 @@ public actor NoteStore {
         try fileManager.createDirectory(at: temporary, withIntermediateDirectories: true)
         let file = directory.appending(path: "scheda.sqlite")
         let database = try Database(path: file.path)
-        try migrate(database, file: file)
+        try migrate(database)
         for item in try fileManager.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil) {
             try fileManager.removeItem(at: item)
         }
@@ -142,16 +143,11 @@ public actor NoteStore {
         ])
     }
 
-    /// どのメモも参照していない添付は送信しないので、添付はメモの保存を契機に送信待ちにする
     func markPending(_ note: Note) throws {
         try database.run("""
             INSERT INTO sync_record (record_name, kind, pending) VALUES (?, 0, 1)
             ON CONFLICT (record_name) DO UPDATE SET pending = 1
             """, [.text(note.id.description)])
-        for id in note.body.attachmentIDs {
-            try database.run("UPDATE sync_record SET pending = 1 WHERE record_name = ? AND system_fields IS NULL",
-                             [.text(id.description)])
-        }
     }
 
     private func decodeNote(_ row: [SQLValue]) throws -> Note {

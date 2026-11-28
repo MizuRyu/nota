@@ -4,10 +4,8 @@ import SchedaModel
 extension NoteStore {
     public func pendingItems() throws -> [SyncItem] {
         // kind の 1 は添付。添付を、参照するメモより先に返す
-        try database.rows("""
-            SELECT record_name, kind FROM sync_record WHERE pending = 1 AND unreadable = 0
-            ORDER BY kind DESC, record_name
-            """).map { row in
+        try database.rows("SELECT record_name, kind FROM sync_record WHERE \(isPending) ORDER BY kind DESC, record_name")
+            .map { row in
             let name = try required(row[0].text)
             return try row[1].integer == 1 ? .attachment(required(AttachmentID(name))) : .note(required(NoteID(name)))
         }
@@ -16,8 +14,7 @@ extension NoteStore {
     public func beginSend(_ item: SyncItem) throws -> Outgoing? {
         try database.transaction {
             let rows = try database.rows(
-                "SELECT system_fields FROM sync_record WHERE record_name = ? AND pending = 1 AND unreadable = 0",
-                [.text(item.recordName)])
+                "SELECT system_fields FROM sync_record WHERE record_name = ? AND \(isPending)", [.text(item.recordName)])
             guard let row = rows.first else { return nil }
             switch item {
             case .note(let id):
@@ -77,9 +74,11 @@ extension NoteStore {
             guard AttachmentID(contentOf: data) == attachment.id else { throw StoreError.attachmentHashMismatch }
             try storeBlob(data, as: attachment.id)
         }
+        // 添付の行は実体と同時にだけ存在させる。実体の無い行を受理済みにすると、再送信で存在しないファイルを返す
+        guard attachmentFile(attachment.id) != nil else { throw StoreError.attachmentFileMissing }
         try database.transaction {
             try insert(attachment)
-            try database.run("UPDATE sync_record SET pending = 0, system_fields = ? WHERE record_name = ?",
+            try database.run("UPDATE sync_record SET system_fields = ? WHERE record_name = ?",
                              [.blob(systemFields), .text(attachment.id.description)])
         }
     }
@@ -89,8 +88,12 @@ extension NoteStore {
     }
 
     public func forgetServerVersions(of items: [SyncItem]?) throws {
-        // サーバーが保持していた record だけを再送信する。どのメモも参照していない添付は送信しない
-        let forget = "UPDATE sync_record SET pending = (pending OR system_fields IS NOT NULL), system_fields = NULL"
+        // 読めない版の保留も解除する。システムフィールドの無い保存は、サーバーに record が残っていれば
+        // serverRecordChanged で失敗するので、読めない版を上書きしない
+        let forget = """
+            UPDATE sync_record SET pending = (pending OR (kind = 0 AND system_fields IS NOT NULL)),
+              unreadable = 0, system_fields = NULL
+            """
         try database.transaction {
             guard let items else { return try database.run(forget) }
             for item in items {
@@ -132,6 +135,14 @@ extension NoteStore {
         try database.rows("SELECT value FROM meta WHERE key = ?", [.text(key)]).first?.first?.blob
     }
 }
+
+/// メモの送信待ちは pending の列が保持する。添付の送信待ちは保持せず、未受理の添付をメモが参照しているかどうかから求める。
+/// 保持すると、参照の追加と消去のたびに更新が必要になり、参照と一致しない状態が発生する
+private let isPending = """
+    ((kind = 0 AND pending = 1 AND unreadable = 0) OR (kind = 1 AND system_fields IS NULL AND EXISTS (
+        SELECT 1 FROM note, json_each(note.body) AS run
+        WHERE json_extract(run.value, '$.image') = sync_record.record_name)))
+    """
 
 extension SyncItem {
     var recordName: String {

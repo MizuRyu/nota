@@ -7,7 +7,7 @@ public enum Resolution: Equatable, Sendable {
 /// 時刻は判定に使用しない。端末の時計の誤差で古い版が優先されることを防止するため
 public func resolve(local: LocalState?, server: Note) -> Resolution {
     guard let local else { return .takeServer }
-    if !local.hasPendingChange { return .takeServer }
+    if !local.hasPendingChange || local.note.conflict?.localRevision == local.note.revision { return .takeServer }
     if server.revision == local.note.revision { return .takeServer }
     if local.sentRevisions.contains(server.revision) { return .keepLocal }
     if server.revision == local.baseRevision { return .keepLocal }

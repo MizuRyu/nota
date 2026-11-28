@@ -18,7 +18,7 @@ let migrations = [
     CREATE TABLE sync_record (                -- 行は note か attachment と 1 対 1
       record_name     TEXT PRIMARY KEY,
       kind            INTEGER NOT NULL,       -- 0 はメモ、1 は添付
-      pending         INTEGER NOT NULL,       -- 1 は未送信の保存がある
+      pending         INTEGER NOT NULL,       -- 1 は未送信の保存がある。メモだけ。添付は参照から求める
       unreadable      INTEGER NOT NULL DEFAULT 0, -- 1 は、このビルドが読めない版をサーバーが保持している
       system_fields   BLOB,                   -- 最後に受理された record。NULL は未受理
       server_revision TEXT                    -- 最後に受理されたサーバーの版。メモだけ
@@ -32,19 +32,12 @@ let migrations = [
 ]
 
 /// コードより新しい版のファイルには何も書き込まずに拒否する
-func migrate(_ database: Database, file: URL) throws {
+func migrate(_ database: Database) throws {
     let version = Int(try database.rows("PRAGMA user_version").first?.first?.integer ?? 0)
     guard version <= migrations.count else { throw StoreError.newerSchema(found: version) }
     try database.execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;")
     guard version < migrations.count else { return }
 
-    if version > 0 {
-        try database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        let backup = file.deletingLastPathComponent().appending(path: "\(file.lastPathComponent).v\(version).bak")
-        // 前回の移行が失敗した場合の複製は、移行の前の同じ内容なので置換してよい
-        try? FileManager.default.removeItem(at: backup)
-        try FileManager.default.copyItem(at: file, to: backup)
-    }
     try database.transaction {
         for sql in migrations[version...] { try database.execute(sql) }
         try database.execute("PRAGMA user_version = \(migrations.count)")
