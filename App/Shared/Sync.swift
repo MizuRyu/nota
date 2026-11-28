@@ -156,7 +156,10 @@ actor Sync: CKSyncEngineDelegate {
             let note: Note
             do {
                 note = try NoteRecord.note(from: record)
-            } catch is BodyError {
+            } catch let error as BodyError {
+                // why: malformed も unsupportedFormat と同じく保留し、このビルドが読めないサーバーの record を、
+                // 端末内のメモの送信で上書きしない
+                Self.log.error("読めない record の送信を保留する: \(id.description, privacy: .public) \(String(describing: error), privacy: .public)")
                 return try await store.markUnreadable(id)
             }
             if case .keptBoth(let copy) = try await store.applyServer(note, systemFields: systemFields(of: record)) {
