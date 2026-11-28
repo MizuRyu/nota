@@ -20,10 +20,14 @@ final class EditorController: NSObject {
         self.session = session
     }
 
-    /// 最初の表示と、同期がメモの別の版を適用した後の読み直しで呼ぶ
+    /// 最初の表示で呼ぶ
     func load(into textView: PlatformTextView) async {
+        await load(into: textView, since: session.generation)
+    }
+
+    /// generation は読み込みを決めた時点の入力の世代。同期の後の読み直しには、Library が予約した時点の世代を渡す
+    func load(into textView: PlatformTextView, since generation: Int) async {
         let storage = storage(of: textView)
-        let shown = BodyText.body(from: storage)
         guard let note = await library.note(session.note) else { return }
         var contents: [AttachmentID: (data: Data, typeIdentifier: String)] = [:]
         for attachmentID in note.body.attachmentIDs {
@@ -32,15 +36,15 @@ final class EditorController: NSObject {
                   let data = try? Data(contentsOf: file) else { continue }
             contents[attachmentID] = (data, attachment.typeIdentifier)
         }
-        // why: 閉じた画面の読み込みの結果は捨てる。読み込みの間の入力と変換中の文字列を消去しない。
+        // why: 閉じた画面の読み込みの結果は捨てる。読み込みを決めた後の入力と変換中の文字列を消去しない。
         // 読み直さなければ、次の保存が読み込んだ版を比較して複製にする
-        guard session.isOpen, !isComposing(textView), BodyText.body(from: storage) == shown else { return }
+        guard session.isOpen, session.generation == generation, !isComposing(textView) else { return }
         storage.setAttributedString(BodyText.attributedString(for: note.body) { contents[$0] })
         textView.typingAttributes = BodyText.baseAttributes
         textView.isEditable = true
-        library.didLoad(note, in: session) { [weak self, weak textView] in
+        library.didLoad(note, in: session) { [weak self, weak textView] generation in
             guard let self, let textView else { return }
-            Task { await self.load(into: textView) }
+            Task { await self.load(into: textView, since: generation) }
         }
         guard note.body.runs.isEmpty else { return }
         #if os(macOS)

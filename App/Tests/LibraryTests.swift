@@ -45,7 +45,7 @@ struct LibraryTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, loaded) = try await acceptedNote()
         let session = library.openSession(for: loaded.id)
-        library.didLoad(loaded, in: session) {}
+        library.didLoad(loaded, in: session) { _ in }
         let server = try await applyServerEdit(of: loaded, "他の端末の編集", in: store)
 
         library.edit(Body([.text("端末の編集")]), in: session)
@@ -73,7 +73,7 @@ struct LibraryTests {
         var reloads = 0
         let (library, store, loaded) = try await acceptedNote()
         let session = library.openSession(for: loaded.id)
-        library.didLoad(loaded, in: session) { reloads += 1 }
+        library.didLoad(loaded, in: session) { _ in reloads += 1 }
 
         await library.syncDidApply()
         #expect(reloads == 0)
@@ -83,13 +83,35 @@ struct LibraryTests {
         #expect(reloads == 1)
 
         // 読み直した編集画面に未保存の入力がある間は、読み直さない
-        library.didLoad(server, in: session) { reloads += 1 }
+        library.didLoad(server, in: session) { _ in reloads += 1 }
         _ = try await applyServerEdit(of: server, "他の端末の 2 回目の編集", in: store)
         library.edit(Body([.text("端末の編集")]), in: session)
         await library.syncDidApply()
         #expect(reloads == 1)
         library.flush()
         await library.written()
+    }
+
+    @Test func aReloadReservedBySyncKeepsInputThatArrivedBeforeTheReloadStarted() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, loaded) = try await acceptedNote()
+        let (session, editor, textView) = await openEditor(of: loaded.id, in: library)
+        // 読み直しの Task の開始を、入力の後まで遅らせる
+        var reserved: Int?
+        library.didLoad(loaded, in: session) { reserved = $0 }
+        _ = try await applyServerEdit(of: loaded, "他の端末の編集", in: store)
+        await library.syncDidApply()
+        let generation = try #require(reserved)
+
+        textView.textStorage?.setAttributedString(NSAttributedString(string: "消えてはいけない入力"))
+        editor.didEdit(textView)
+        await editor.load(into: textView, since: generation)
+
+        #expect(textView.string == "消えてはいけない入力")
+        library.flush()
+        await library.written()
+        let copyID = try #require(library.selection)
+        #expect(try await store.note(copyID)?.body == Body([.text("消えてはいけない入力")]))
     }
 
     @Test func aClosedEditorsLateLoadDoesNotChangeTheBaseOfTheVisibleEditor() async throws {

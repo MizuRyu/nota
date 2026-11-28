@@ -76,6 +76,7 @@ final class Library {
     /// 編集の 1 秒後に保存する
     func edit(_ body: Body, in session: EditSession) {
         session.draft = body
+        session.generation += 1
         autosave?.cancel()
         autosave = Task {
             try? await Task.sleep(for: .seconds(1))
@@ -99,8 +100,8 @@ final class Library {
     }
 
     /// 編集画面が本文を表示した時点で呼ぶ。以後のセッションの保存は、note の版を読み込んだ時点の版として渡す。
-    /// reload は、同期がこのメモの別の版を適用し、未保存の入力が無い場合に呼ぶ
-    func didLoad(_ note: Note, in session: EditSession, reload: @escaping () -> Void) {
+    /// reload は、同期がこのメモの別の版を適用し、未保存の入力が無い場合に、その時点の入力の世代を渡して呼ぶ
+    func didLoad(_ note: Note, in session: EditSession, reload: @escaping (_ generation: Int) -> Void) {
         session.revision = note.revision
         session.reload = reload
     }
@@ -126,7 +127,7 @@ final class Library {
             // note は保存中の書き込みの完了を待つ。保存中の入力は、保存が版を比較して複製にする
             guard let current = await note(session.note), current.revision != session.revision,
                   session.isOpen, session.draft == nil else { continue }
-            session.reload?()
+            session.reload?(session.generation)
         }
     }
 
@@ -203,9 +204,11 @@ final class EditSession {
     fileprivate(set) var revision: RevisionID?
     /// 未保存の下書き
     fileprivate(set) var draft: Body?
+    /// 入力のたびに 1 増える。読み込みは、読み込みを決めた時点から変わっていない場合だけ表示を置換する
+    fileprivate(set) var generation = 0
     /// 閉じたセッションには読み込みの結果を適用しない
     fileprivate(set) var isOpen = true
-    fileprivate var reload: (() -> Void)?
+    fileprivate var reload: ((_ generation: Int) -> Void)?
 
     fileprivate init(note: NoteID) {
         self.note = note
