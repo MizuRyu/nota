@@ -28,6 +28,11 @@ private let schema = """
 
 /// 一時ファイルに全部を作成してから rename で置換する。読み取るプロセスが作成の途中の索引を読まないようにするため
 func writeIndex(of notes: [Note], to root: URL) throws {
+    // 作成の途中でプロセスが終了した場合の一時ファイルを消去する
+    for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+    where file.lastPathComponent.hasPrefix(".index-") {
+        try FileManager.default.removeItem(at: file)
+    }
     let temporary = root.appending(path: ".index-\(UUID().uuidString).sqlite")
     defer { try? FileManager.default.removeItem(at: temporary) }
     // rename の前に接続を閉じるので、接続はこの範囲の外に出さない

@@ -39,12 +39,16 @@ public func export(from store: NoteStore, to root: URL) async throws -> ExportSu
     try writeIndex(of: notes, to: root)
 
     // 索引の置換の後に削除する。置換の前の索引を読んでいるプロセスが、索引の指すファイルを置換まで読めるようにするため
+    // 出力先は利用者が選択するディレクトリなので、名前が書き出しの形式と一致するファイルだけを削除する
     let noteNames = Set(notes.map { "\($0.id).md" })
     let attachmentFiles = Set(attachmentNames.values)
-    let staleNotes = try fileManager.contentsOfDirectory(at: notesDirectory, includingPropertiesForKeys: nil)
-        .filter { $0.pathExtension == "md" && !noteNames.contains($0.lastPathComponent) }
-    let staleAttachments = try fileManager.contentsOfDirectory(at: attachmentsDirectory, includingPropertiesForKeys: nil)
-        .filter { !attachmentFiles.contains($0.lastPathComponent) }
+    let staleNotes = try fileManager.contentsOfDirectory(at: notesDirectory, includingPropertiesForKeys: nil).filter {
+        $0.pathExtension == "md" && NoteID($0.deletingPathExtension().lastPathComponent) != nil
+            && !noteNames.contains($0.lastPathComponent)
+    }
+    let staleAttachments = try fileManager.contentsOfDirectory(at: attachmentsDirectory, includingPropertiesForKeys: nil).filter {
+        AttachmentID($0.deletingPathExtension().lastPathComponent) != nil && !attachmentFiles.contains($0.lastPathComponent)
+    }
     for file in staleNotes + staleAttachments { try fileManager.removeItem(at: file) }
 
     let missingAttachments = notes.flatMap(\.body.runs).count { run in

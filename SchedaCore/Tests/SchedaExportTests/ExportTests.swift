@@ -98,6 +98,23 @@ struct ExportTests {
         #expect(try workspace.names(in: "attachments").isEmpty)
     }
 
+    @Test("E12 書き出しの形式と一致しない名前のファイルは削除されず、作成の途中で残った索引の一時ファイルは消去される")
+    func foreignFilesSurvive() async throws {
+        let store = try workspace.open()
+        try await store.save(text("メモ"), for: NoteID())
+        _ = try await workspace.export(from: store)
+        for path in ["notes/利用者のメモ.md", "attachments/利用者の画像.png", ".index-残骸.sqlite"] {
+            try Data("利用者のファイル".utf8).write(to: workspace.file(path))
+        }
+
+        let summary = try await workspace.export(from: store)
+
+        #expect(summary.removed == 0)
+        #expect(try workspace.names(in: "notes").contains("利用者のメモ.md"))
+        #expect(try workspace.names(in: "attachments") == ["利用者の画像.png"])
+        #expect(try workspace.names(in: "").filter { $0.hasPrefix(".index-") }.isEmpty)
+    }
+
     @Test("E09 衝突の複製は独立したファイルになり、front matter の conflict_of と索引の conflict_of が元のメモの ID である")
     func conflictCopy() async throws {
         let store = try workspace.open()
