@@ -1,4 +1,3 @@
-import AppIntents
 import AppKit
 import SchedaModel
 import SwiftUI
@@ -50,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let library = try Library.open()
         let exporter = Exporter(store: library.store, root: Exporter.root)
         library.didWrite = { exporter.schedule() }
-        AppDependencyManager.shared.add(dependency: library)
+        NewNoteIntent.library = library
         return (library, exporter)
     }
 

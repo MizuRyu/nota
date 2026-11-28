@@ -1,4 +1,3 @@
-import AppIntents
 import SchedaModel
 import SwiftUI
 
@@ -7,10 +6,10 @@ struct SchedaApp: App {
     @State private var launch: Result<Library, any Error>
     @Environment(\.scenePhase) private var scenePhase
 
-    // why: ショートカットがアプリを起動した場合、NewNoteIntent の実行より先に Library を登録する
+    // why: ショートカットがアプリを起動した場合、NewNoteIntent の実行より先に Library を設定する
     init() {
         let launch = Result { try Library.open() }
-        if case .success(let library) = launch { AppDependencyManager.shared.add(dependency: library) }
+        if case .success(let library) = launch { NewNoteIntent.library = library }
         _launch = State(initialValue: launch)
     }
 
