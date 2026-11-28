@@ -1,0 +1,24 @@
+import SchedaModel
+import SwiftUI
+
+/// 編集画面。表示している間、Library の編集のセッションを 1 つ開く
+struct NoteEditor: View {
+    let library: Library
+    let id: NoteID
+    @State private var session: EditSession?
+
+    var body: some View {
+        // why: セッションを開く前の画面にも表示の開始と終了の契機が要るので、画面の領域を占める Color.clear に付ける
+        Color.clear
+            .overlay {
+                if let session { NoteText(library: library, session: session) }
+            }
+            .onAppear {
+                if session == nil { session = library.openSession(for: id) }
+            }
+            .onDisappear {
+                if let session { library.close(session) }
+                session = nil
+            }
+    }
+}

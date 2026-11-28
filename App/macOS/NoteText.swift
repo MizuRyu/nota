@@ -1,13 +1,12 @@
 import AppKit
-import SchedaModel
 import SwiftUI
 
-struct NoteEditor: NSViewRepresentable {
+struct NoteText: NSViewRepresentable {
     let library: Library
-    let id: NoteID
+    let session: EditSession
 
     func makeCoordinator() -> EditorController {
-        EditorController(library: library, id: id)
+        EditorController(library: library, session: session)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -27,10 +26,6 @@ struct NoteEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {}
-
-    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: EditorController) {
-        coordinator.library.flush()
-    }
 }
 
 extension EditorController: NSTextViewDelegate {

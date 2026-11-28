@@ -67,6 +67,7 @@ targets:
       - Tests
       - Shared/BodyText.swift
       - Shared/Demo.swift
+      - Shared/EditorController.swift
       - Shared/Library.swift
       - Shared/NewNoteIntent.swift
       - Shared/Sync.swift

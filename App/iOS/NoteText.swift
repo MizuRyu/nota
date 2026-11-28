@@ -1,13 +1,12 @@
-import SchedaModel
 import SwiftUI
 import UIKit
 
-struct NoteEditor: UIViewRepresentable {
+struct NoteText: UIViewRepresentable {
     let library: Library
-    let id: NoteID
+    let session: EditSession
 
     func makeCoordinator() -> EditorController {
-        EditorController(library: library, id: id)
+        EditorController(library: library, session: session)
     }
 
     func makeUIView(context: Context) -> UITextView {
@@ -24,10 +23,6 @@ struct NoteEditor: UIViewRepresentable {
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {}
-
-    static func dismantleUIView(_ textView: UITextView, coordinator: EditorController) {
-        coordinator.library.flush()
-    }
 }
 
 private final class BodyTextView: UITextView {

@@ -12,19 +12,19 @@ typealias PlatformTextView = UITextView
 @MainActor
 final class EditorController: NSObject {
     let library: Library
-    let id: NoteID
+    let session: EditSession
     private var seen: Set<NSTextAttachment> = []
 
-    init(library: Library, id: NoteID) {
+    init(library: Library, session: EditSession) {
         self.library = library
-        self.id = id
+        self.session = session
     }
 
     /// 最初の表示と、同期がメモの別の版を適用した後の読み直しで呼ぶ
     func load(into textView: PlatformTextView) async {
         let storage = storage(of: textView)
         let shown = BodyText.body(from: storage)
-        guard let note = await library.note(id) else { return }
+        guard let note = await library.note(session.note) else { return }
         var contents: [AttachmentID: (data: Data, typeIdentifier: String)] = [:]
         for attachmentID in note.body.attachmentIDs {
             guard let attachment = await library.attachment(attachmentID),
@@ -32,12 +32,13 @@ final class EditorController: NSObject {
                   let data = try? Data(contentsOf: file) else { continue }
             contents[attachmentID] = (data, attachment.typeIdentifier)
         }
-        // why: 読み込みの間の入力と変換中の文字列を消去しない。読み直さなければ、次の保存が読み込んだ版を比較して複製にする
-        guard !isComposing(textView), BodyText.body(from: storage) == shown else { return }
+        // why: 閉じた画面の読み込みの結果は捨てる。読み込みの間の入力と変換中の文字列を消去しない。
+        // 読み直さなければ、次の保存が読み込んだ版を比較して複製にする
+        guard session.isOpen, !isComposing(textView), BodyText.body(from: storage) == shown else { return }
         storage.setAttributedString(BodyText.attributedString(for: note.body) { contents[$0] })
         textView.typingAttributes = BodyText.baseAttributes
         textView.isEditable = true
-        library.didLoad(note) { [weak self, weak textView] in
+        library.didLoad(note, in: session) { [weak self, weak textView] in
             guard let self, let textView else { return }
             Task { await self.load(into: textView) }
         }
@@ -57,7 +58,7 @@ final class EditorController: NSObject {
         BodyText.normalize(storage)
         storage.endEditing()
         importPastedImages(in: textView)
-        library.edit(BodyText.body(from: storage), of: id)
+        library.edit(BodyText.body(from: storage), in: session)
     }
 
     // why: 名前の付いたリンクの直後に入力した文字が、リンクの一部にならないようにする
@@ -80,7 +81,7 @@ final class EditorController: NSObject {
                     return
                 }
                 storage.addAttribute(.attachment, value: ImageAttachment(id: attachment.id, content: content), range: range)
-                library.edit(BodyText.body(from: storage), of: id)
+                library.edit(BodyText.body(from: storage), in: session)
             }
         }
     }
