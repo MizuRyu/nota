@@ -2,3 +2,4 @@ decisions.tsv
 .build/
 App/*.xcodeproj/
 App/build/
+App/Signing.xcconfig
