@@ -139,6 +139,7 @@ public enum Saved: Equatable, Sendable {
     case saved(RevisionID)       // 置換した。編集画面は次の保存にこの版を渡す
     case unchanged(RevisionID)   // 本文が同じで何も変更しなかった
     case forked(NoteID)          // 読み込んだ後に別の版が保存されていたので、本文を衝突の複製として保存した
+    case redirected(NoteID, RevisionID)  // 同期の keepBoth が読み込んだ版を複製に移していたので、その複製に保存した
 }
 ```
 
@@ -147,6 +148,7 @@ public enum Saved: Equatable, Sendable {
 | 行が無い | 新規に作成して `saved` |
 | 行の版が `revision` と等しい | 本文が同じなら `unchanged`、異なれば置換して `saved`。削除済みの行は復活する |
 | 行の版が `revision` と異なり、本文が同じで、削除済みでない | `unchanged` |
+| 行の版が `revision` と異なり、`conflict.originalID` が `id` で `conflict.localRevision` と版が `revision` と等しい複製がある | その複製に通常の保存を行い `redirected`。同期の `keepBoth` が、編集画面の読み込んだ版を複製に移した場合である |
 | 行の版が `revision` と異なる。上の行以外 | 元の行を変更せず、本文を衝突の複製として保存して `forked`。複製の ID と `ConflictOrigin` は衝突の規則の `keepBoth` と同じ規則で作る |
 
 読み込んだ版を受け取る理由は、編集画面が読み込んだ後に同期が適用したサーバーの版を、古い本文で警告無しに置換しないためである。版を受け取らない `save` で置換すると、次の送信は規則 5 で `keepLocal` になり、相手の端末の編集が消える。`beginSend` は、メモとシステムフィールドの読み出しと、送信した版の記録を 1 つのトランザクションで実行する。
@@ -367,6 +369,8 @@ Swift Testing で作成し、macOS を対象にした `swift test` で実行す�
 | T38 | Store | 復元の後に、受理済みのままの版は、サーバーの新しい編集で置換され、複製は作成されない |
 | T39 | Store | 復元の後に、受理済みのままの版は、サーバーの削除で削除され、再送信されない |
 | T40 | Store | 取り込みが先、参照が後の添付は送信待ちになり、参照が消えると送信待ちから外れる |
+| T48 | Store | 基準のアカウントが無く、`server_revision`、`sent_revision`、エンジンの状態のどれかを持つストアを、`admitSyncAccount` が拒否する |
+| T49 | Store | `keepBoth` の後に元の ID と端末の版で `save` すると、既存の複製への保存の `redirected` になり、メモが 2 件のままである |
 | T46 と T47 | Store | `admitSyncAccount` が初回のアカウントを保存して同じアカウントだけを受理し、基準のアカウントが無くシステムフィールドを持つストアを拒否する |
 | T41 から T45 | Store | `save` の読み込んだ版の判定。一致する版での置換、異なる版での複製の作成と元の行の不変、本文が同じ場合の `unchanged`、新規、削除済みの行 |
 
