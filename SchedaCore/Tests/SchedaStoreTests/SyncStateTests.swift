@@ -136,6 +136,30 @@ struct SyncStateTests {
         #expect(try await !store.admitSyncAccount("_other"))
     }
 
+    @Test("T48 アカウントを保存していないストアは、システムフィールドを消去した後のサーバーの版、結果が未確定の送信、エンジンの状態のどれかがあれば、どのアカウントも受理しない")
+    func carriedStoreWithoutSystemFields() async throws {
+        let forgotten = Workspace(), sending = Workspace(), engine = Workspace()
+        do {
+            let store = try forgotten.open()
+            let id = NoteID()
+            _ = try await store.save(text("受理済みのメモ"), for: id, basedOn: nil, at: date)
+            let accepted = try await acceptSend(of: id, in: store)
+            _ = try await store.save(text("未送信の編集"), for: id, basedOn: accepted.revision, at: date)
+            try await store.forgetServerVersions(of: nil)
+        }
+        do {
+            let store = try sending.open()
+            let id = NoteID()
+            _ = try await store.save(text("送信中のメモ"), for: id, basedOn: nil, at: date)
+            #expect(try await store.beginSend(.note(id)) != nil)
+        }
+        try await engine.open().setEngineState(Data("engine-state".utf8))
+
+        for workspace in [forgotten, sending, engine] {
+            #expect(try await !workspace.open().admitSyncAccount("_other"))
+        }
+    }
+
     @Test("T25 新規のディレクトリでスキーマが作成され、新しい user_version のファイルは拒否されて変更されない")
     func schema() throws {
         _ = try workspace.open()

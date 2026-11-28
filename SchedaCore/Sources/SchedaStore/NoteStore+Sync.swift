@@ -121,12 +121,19 @@ extension NoteStore {
     }
 
     /// 最初に照合したアカウントを保存し、以後はそのアカウントだけを受理する。
-    /// アカウントを保存していないのに受理済みの record がある場合は、別の環境から持ち込んだストアで、
-    /// record のアカウントが分からないので受理しない
+    /// アカウントを保存していないのに同期した痕跡がある場合は、別の環境から持ち込んだストアで、
+    /// 痕跡のアカウントが分からないので受理しない
     public func admitSyncAccount(_ name: String) throws -> Bool {
         try database.transaction {
             if let admitted = try meta("sync_account") { return admitted == Data(name.utf8) }
-            guard try database.rows("SELECT 1 FROM sync_record WHERE system_fields IS NOT NULL LIMIT 1").isEmpty
+            // why: forgetServerVersions はシステムフィールドだけを消去し、サーバーの版を残す。
+            // 送信の開始とエンジンの状態の保存は、受理の応答より先に記録される
+            guard try database.rows("""
+                SELECT 1 FROM sync_record WHERE system_fields IS NOT NULL OR server_revision IS NOT NULL
+                UNION ALL SELECT 1 FROM sent_revision
+                UNION ALL SELECT 1 FROM meta WHERE key = 'engine_state'
+                LIMIT 1
+                """).isEmpty
             else { return false }
             try database.run("INSERT INTO meta (key, value) VALUES ('sync_account', ?)", [.blob(Data(name.utf8))])
             return true
