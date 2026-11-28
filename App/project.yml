@@ -57,9 +57,12 @@ targets:
     sources:
       - Tests
       - Shared/BodyText.swift
+      - Shared/Demo.swift
+      - Shared/Library.swift
+      - Shared/NewNoteIntent.swift
     dependencies:
       - package: SchedaCore
-        products: [SchedaModel, SchedaFixtures]
+        products: [SchedaModel, SchedaStore, SchedaFixtures]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID).tests
