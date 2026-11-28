@@ -76,12 +76,14 @@ final class Library {
         retire(session)
     }
 
-    /// 編集の 1 秒後に保存する
+    /// 編集の 1 秒後に保存する。閉じた画面の画像の取り込みの結果は即時に保存する
     func edit(_ body: Body, in session: EditSession) {
         session.draft = body
         session.generation += 1
         // 自動保存の失敗を待たずに表示する
         if body.json().count > Body.maxEncodedBytes { session.failure = Self.tooLarge }
+        // why: 自動保存は表示中の画面のセッションだけを保存する
+        guard session.isOpen else { return save(session) }
         autosave?.cancel()
         autosave = Task {
             try? await Task.sleep(for: .seconds(1))
@@ -130,10 +132,15 @@ final class Library {
         store.attachmentFile(id)
     }
 
-    func importAttachment(_ data: Data, typeIdentifier: String) async -> Attachment? {
-        let attachment = await attempt { try await store.importAttachment(data, typeIdentifier: typeIdentifier) }
-        await sync?.registerPending()
-        return attachment
+    /// 貼り付けた画像を書き込みの列で取り込み、insert が返す本文をセッションの下書きにする。
+    /// insert は取り込んだ添付を画面の本文に挿入した結果を返し、挿入できなければ nil を返す
+    func importAttachment(_ data: Data, typeIdentifier: String, in session: EditSession,
+                          insert: @escaping @MainActor (Attachment) -> Body?) {
+        perform(in: session) { [self] store in
+            guard let attachment = await attempt({ try await store.importAttachment(data, typeIdentifier: typeIdentifier) }),
+                  let body = insert(attachment) else { return }
+            edit(body, in: session)
+        }
     }
 
     /// 同期が元のメモの端末の版を衝突の複製にした。その版を読み込んだセッションの続きの入力を複製に保存し、選択も複製に移す。

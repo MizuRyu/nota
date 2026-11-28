@@ -78,16 +78,16 @@ final class EditorController: NSObject {
         storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
             guard let pasted = value as? NSTextAttachment, !(pasted is ImageAttachment),
                   seen.insert(pasted).inserted, let content = BodyText.importable(pasted) else { return }
-            Task {
-                guard let attachment = await library.importAttachment(content.data,
-                                                                      typeIdentifier: content.typeIdentifier),
-                      let range = range(of: pasted, in: storage) else { return }
+            // why: 取り込みの完了より先に画面を閉じても、この画面の本文に挿入してセッションの下書きにする。
+            // 開き直した画面は、取り込みの完了を待ってから下書きを表示する
+            library.importAttachment(content.data, typeIdentifier: content.typeIdentifier, in: session) { [self] attachment in
+                guard let range = range(of: pasted, in: storage) else { return nil }
                 guard !isComposing(textView) else {
                     seen.remove(pasted)
-                    return
+                    return nil
                 }
                 storage.addAttribute(.attachment, value: ImageAttachment(id: attachment.id, content: content), range: range)
-                library.edit(BodyText.body(from: storage), in: session)
+                return BodyText.body(from: storage)
             }
         }
     }

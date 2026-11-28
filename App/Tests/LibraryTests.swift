@@ -2,6 +2,7 @@ import AppKit
 import CloudKit
 import Foundation
 import SchedaCloud
+import SchedaFixtures
 import SchedaModel
 import SchedaStore
 import Testing
@@ -292,6 +293,37 @@ struct LibraryTests {
         #expect(BodyText.body(from: try #require(textView.textStorage)) == large)
         #expect(copy.failure != nil)
         #expect(try await store.note(copyID)?.body == Body([.text("端末の編集")]))
+    }
+
+    @Test func anImagePastedJustBeforeClosingTheEditorIsShownAndSavedAfterReopening() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, loaded) = try await acceptedNote()
+        let (closed, editor, textView) = await openEditor(of: loaded.id, in: library)
+        let pasted = NSTextAttachment(data: SampleNote.image, ofType: SampleNote.imageTypeIdentifier)
+        textView.textStorage?.append(NSAttributedString(attachment: pasted))
+        editor.didEdit(textView)
+        // 画像の取り込みの完了より先に画面を閉じて、開き直す
+        library.close(closed)
+        let (reopened, _, reopenedView) = await openEditor(of: loaded.id, in: library)
+
+        let withImage = Body([.image(AttachmentID(contentOf: SampleNote.image))])
+        #expect(BodyText.body(from: try #require(reopenedView.textStorage)) == withImage)
+        library.close(reopened)
+        await library.written()
+        #expect(try await store.note(loaded.id)?.body == withImage)
+    }
+
+    @Test func anImagePastedJustBeforeClosingTheEditorIsSavedWithoutReopening() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, loaded) = try await acceptedNote()
+        let (closed, editor, textView) = await openEditor(of: loaded.id, in: library)
+        let pasted = NSTextAttachment(data: SampleNote.image, ofType: SampleNote.imageTypeIdentifier)
+        textView.textStorage?.append(NSAttributedString(attachment: pasted))
+        editor.didEdit(textView)
+        library.close(closed)
+        await library.written()
+
+        #expect(try await store.note(loaded.id)?.body == Body([.image(AttachmentID(contentOf: SampleNote.image))]))
     }
 
     /// 保存の層の実行を止める。戻り値を呼ぶと再開し、停止の終了を待つ
