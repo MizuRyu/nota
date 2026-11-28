@@ -1,10 +1,98 @@
+import AppKit
+import SchedaModel
 import SwiftUI
 
 @main
 struct SchedaApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+
     var body: some Scene {
         Window("Scheda", id: "main") {
-            Text("Scheda")
+            switch delegate.launch {
+            case .success(let session):
+                LibraryView(library: session.library)
+            case .failure(let error):
+                Text("保存の層を開けません\n\(String(describing: error))").padding()
+            }
         }
+        .defaultSize(width: 900, height: 600)
+        .commands {
+            let session = try? delegate.launch.get()
+            CommandGroup(replacing: .newItem) {
+                Button("新規メモ") { session?.library.newNote() }
+                    .keyboardShortcut("n")
+                    .disabled(session == nil)
+            }
+            CommandGroup(after: .newItem) {
+                Divider()
+                Button("書き出し") { Task { await session?.exporter.run() } }
+                    .disabled(session == nil)
+                if let exporter = session?.exporter {
+                    ExportStatus(exporter: exporter)
+                }
+            }
+        }
+    }
+}
+
+private struct ExportStatus: View {
+    let exporter: Exporter
+
+    var body: some View {
+        Text(exporter.lastResult)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let launch = Result { () throws -> (library: Library, exporter: Exporter) in
+        let library = try Library.open()
+        let exporter = Exporter(store: library.store, root: Exporter.root)
+        library.didWrite = { exporter.schedule() }
+        return (library, exporter)
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        (try? launch.get())?.library.flush()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let session = try? launch.get() else { return .terminateNow }
+        session.library.flush()
+        Task {
+            await session.library.written()
+            await session.exporter.finish()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
+private struct LibraryView: View {
+    @Bindable var library: Library
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $library.selection) {
+                ForEach(library.notes) { note in
+                    NoteRow(note: note).tag(note.id)
+                }
+            }
+            .contextMenu(forSelectionType: NoteID.self) { ids in
+                Button("削除") { ids.forEach(library.delete) }
+            }
+            .onDeleteCommand {
+                if let id = library.selection { library.delete(id) }
+            }
+            .searchable(text: $library.query, placement: .sidebar, prompt: "検索")
+            .navigationSplitViewColumnWidth(min: 220, ideal: 280)
+        } detail: {
+            if let id = library.selection {
+                NoteEditor(library: library, id: id).id(id)
+            } else {
+                Text("メモを選択してください").foregroundStyle(.secondary)
+            }
+        }
+        .failureAlert(library)
     }
 }
