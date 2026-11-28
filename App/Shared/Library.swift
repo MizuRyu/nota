@@ -12,10 +12,13 @@ final class Library {
     var selection: NoteID?
     /// 直近に失敗した操作。画面が表示して nil に戻す
     var failure: String?
+    /// iCloud のアカウントが最初に同期したアカウントと異なるため、同期を停止している
+    var accountMismatch = false
 
     @ObservationIgnored let store: NoteStore
-    /// 保存と削除が完了するたびに呼ぶ
+    /// 保存、削除、同期の適用が完了するたびに呼ぶ
     @ObservationIgnored var didWrite: () -> Void = {}
+    @ObservationIgnored var sync: Sync?
     @ObservationIgnored private var draft: (id: NoteID, body: Body)?
     @ObservationIgnored private var autosave: Task<Void, Never>?
     @ObservationIgnored private var writing: Task<Void, Never>?
@@ -35,7 +38,9 @@ final class Library {
             return library
         }
         #endif
-        return Library(store: try NoteStore(directory: .applicationSupportDirectory.appending(path: "Scheda/store")))
+        let library = Library(store: try NoteStore(directory: .applicationSupportDirectory.appending(path: "Scheda/store")))
+        library.startSync()
+        return library
     }
 
     func newNote() {
@@ -88,7 +93,14 @@ final class Library {
     }
 
     func importAttachment(_ data: Data, typeIdentifier: String) async -> Attachment? {
-        await attempt { try await store.importAttachment(data, typeIdentifier: typeIdentifier) }
+        let attachment = await attempt { try await store.importAttachment(data, typeIdentifier: typeIdentifier) }
+        await sync?.registerPending()
+        return attachment
+    }
+
+    func syncDidApply() async {
+        await reload()
+        didWrite()
     }
 
     // why: 自動保存、画面を離れるときの保存、削除が同じメモに続けて届くので、開始の順に 1 件ずつ書き込む
@@ -97,6 +109,7 @@ final class Library {
         writing = Task {
             await previous?.value
             await attempt { try await operation(store) }
+            await sync?.registerPending()
             await reload()
             didWrite()
         }

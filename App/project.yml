@@ -23,7 +23,7 @@ targets:
     sources: [Shared, macOS]
     dependencies:
       - package: SchedaCore
-        products: [SchedaModel, SchedaStore, SchedaExport, SchedaFixtures]
+        products: [SchedaModel, SchedaStore, SchedaCloud, SchedaExport, SchedaFixtures]
     settings:
       base:
         PRODUCT_NAME: Scheda
@@ -40,7 +40,7 @@ targets:
     sources: [Shared, iOS]
     dependencies:
       - package: SchedaCore
-        products: [SchedaModel, SchedaStore, SchedaFixtures]
+        products: [SchedaModel, SchedaStore, SchedaCloud, SchedaFixtures]
     settings:
       base:
         PRODUCT_NAME: Scheda
@@ -60,9 +60,10 @@ targets:
       - Shared/Demo.swift
       - Shared/Library.swift
       - Shared/NewNoteIntent.swift
+      - Shared/Sync.swift
     dependencies:
       - package: SchedaCore
-        products: [SchedaModel, SchedaStore, SchedaFixtures]
+        products: [SchedaModel, SchedaStore, SchedaCloud, SchedaFixtures]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID).tests

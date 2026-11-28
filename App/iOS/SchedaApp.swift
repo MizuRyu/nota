@@ -43,6 +43,7 @@ private struct LibraryView: View {
                     ids.forEach(library.delete)
                 }
             }
+            .accountMismatchNotice(library)
             .navigationTitle("メモ")
             .searchable(text: $library.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "検索")
             .navigationDestination(for: NoteID.self) { id in

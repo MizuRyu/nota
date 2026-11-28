@@ -86,6 +86,7 @@ private struct LibraryView: View {
             .onDeleteCommand {
                 if let id = library.selection { library.delete(id) }
             }
+            .accountMismatchNotice(library)
             .searchable(text: $library.query, placement: .sidebar, prompt: "検索")
             .navigationSplitViewColumnWidth(min: 220, ideal: 280)
         } detail: {

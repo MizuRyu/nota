@@ -48,4 +48,15 @@ extension View {
             Text(library.failure ?? "")
         }
     }
+
+    func accountMismatchNotice(_ library: Library) -> some View {
+        safeAreaInset(edge: .top) {
+            if library.accountMismatch {
+                Text("iCloud のアカウントが最初に同期したアカウントと異なるため、同期を停止しています")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(8)
+            }
+        }
+    }
 }
