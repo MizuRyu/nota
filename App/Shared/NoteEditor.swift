@@ -11,7 +11,18 @@ struct NoteEditor: View {
         // why: セッションを開く前の画面にも表示の開始と終了の契機が要るので、画面の領域を占める Color.clear に付ける
         Color.clear
             .overlay {
-                if let session { NoteText(library: library, session: session) }
+                if let session {
+                    VStack(spacing: 0) {
+                        if let failure = session.failure {
+                            Text(failure)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity)
+                                .padding(8)
+                        }
+                        NoteText(library: library, session: session)
+                    }
+                }
             }
             .onAppear {
                 if session == nil { session = library.openSession(for: id) }

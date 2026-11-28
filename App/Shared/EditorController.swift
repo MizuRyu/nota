@@ -29,8 +29,10 @@ final class EditorController: NSObject {
     func load(into textView: PlatformTextView, since generation: Int) async {
         let storage = storage(of: textView)
         guard let note = await library.note(session.note) else { return }
+        // 閉じた画面が保存できなかった下書きを引き継いだセッションは、下書きを表示する
+        let body = session.draft ?? note.body
         var contents: [AttachmentID: (data: Data, typeIdentifier: String)] = [:]
-        for attachmentID in note.body.attachmentIDs {
+        for attachmentID in body.attachmentIDs {
             guard let attachment = await library.attachment(attachmentID),
                   let file = library.attachmentFile(attachmentID),
                   let data = try? Data(contentsOf: file) else { continue }
@@ -39,14 +41,14 @@ final class EditorController: NSObject {
         // why: 閉じた画面の読み込みの結果は捨てる。読み込みを決めた後の入力と変換中の文字列を消去しない。
         // 読み直さなければ、次の保存が読み込んだ版を比較して複製にする
         guard session.isOpen, session.generation == generation, !isComposing(textView) else { return }
-        storage.setAttributedString(BodyText.attributedString(for: note.body) { contents[$0] })
+        storage.setAttributedString(BodyText.attributedString(for: body) { contents[$0] })
         textView.typingAttributes = BodyText.baseAttributes
         textView.isEditable = true
         library.didLoad(note, in: session) { [weak self, weak textView] generation in
             guard let self, let textView else { return }
             Task { await self.load(into: textView, since: generation) }
         }
-        guard note.body.runs.isEmpty else { return }
+        guard body.runs.isEmpty else { return }
         #if os(macOS)
         textView.window?.makeFirstResponder(textView)
         #else

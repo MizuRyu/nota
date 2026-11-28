@@ -58,18 +58,30 @@ final class Library {
         write { try await $0.delete(id) }
     }
 
-    /// 編集画面を表示する時点で呼ぶ。前の編集画面の下書きを、この画面の読み込みより先に保存する
+    /// 編集画面を表示する時点で呼ぶ。前の編集画面の下書きを、この画面の読み込みより先に保存する。
+    /// 閉じた画面が保存していない同じメモの下書きは、このセッションが引き継いで保存し直す
     func openSession(for id: NoteID) -> EditSession {
         flush()
         let session = EditSession(note: id)
+        if let unsaved = sessions.first(where: { !$0.isOpen && $0.note == id }) {
+            // why: 閉じた画面の保存の結果を待たずに移す。閉じた画面にも残すと、閉じた画面の保存が進めた版を
+            // このセッションが知らないまま次の入力を保存し、衝突の複製を作る
+            session.revision = unsaved.revision
+            session.draft = unsaved.draft
+            session.failure = unsaved.failure
+            unsaved.draft = nil
+            sessions.removeAll { $0 === unsaved }
+        }
         sessions.append(session)
+        save(session)
         return session
     }
 
-    /// 編集画面を閉じる時点で呼ぶ。下書きを即時に保存し、以後の読み込みの結果をセッションに適用しない
+    /// 編集画面を閉じる時点で呼ぶ。下書きを即時に保存し、以後の読み込みの結果をセッションに適用しない。
+    /// 保存できなかった下書きは、同じメモの次の編集画面が引き継ぐまで保持する
     func close(_ session: EditSession) {
         session.isOpen = false
-        sessions.removeAll { $0 === session }
+        guard session.draft != nil else { return sessions.removeAll { $0 === session } }
         save(session)
     }
 
@@ -77,6 +89,8 @@ final class Library {
     func edit(_ body: Body, in session: EditSession) {
         session.draft = body
         session.generation += 1
+        // 自動保存の失敗を待たずに表示する
+        if body.json().count > Body.maxEncodedBytes { session.failure = Self.tooLarge }
         autosave?.cancel()
         autosave = Task {
             try? await Task.sleep(for: .seconds(1))
@@ -86,7 +100,7 @@ final class Library {
 
     func flush() {
         autosave?.cancel()
-        sessions.forEach(save)
+        for session in sessions where session.isOpen { save(session) }
     }
 
     /// 開始した書き込みがすべて完了するまで待つ
@@ -102,7 +116,8 @@ final class Library {
     /// 編集画面が本文を表示した時点で呼ぶ。以後のセッションの保存は、note の版を読み込んだ時点の版として渡す。
     /// reload は、同期がこのメモの別の版を適用し、未保存の入力が無い場合に、その時点の入力の世代を渡して呼ぶ
     func didLoad(_ note: Note, in session: EditSession, reload: @escaping (_ generation: Int) -> Void) {
-        session.revision = note.revision
+        // 引き継いだ下書きの保存には、閉じた画面が下書きを読み込んだ時点の版を渡す
+        if session.draft == nil { session.revision = note.revision }
         session.reload = reload
     }
 
@@ -147,25 +162,47 @@ final class Library {
     }
 
     private func save(_ session: EditSession) {
-        guard let body = session.draft else { return }
-        session.draft = nil
-        write { [self] store in try await commit(body, of: session, to: store) }
+        guard session.draft != nil else { return }
+        enqueue { [self] store in await commit(session, to: store) }
     }
 
-    // why: 保存先と版は書き込みの開始の時点で読む。先に開始した保存が、完了の時点でセッションの版を進めるため
-    private func commit(_ body: Body, of session: EditSession, to store: NoteStore) async throws {
+    // why: 下書き、保存先、版は書き込みの開始の時点で読む。先に開始した保存が、完了の時点でセッションの版を進めるため。
+    // 下書きはコミットの成功まで消さない。消した後に失敗すると、画面を離れた時点で本文を回収できない
+    private func commit(_ session: EditSession, to store: NoteStore) async {
+        guard let body = session.draft else { return }
+        let generation = session.generation
         let target = session.note
-        switch try await store.save(body, for: target, basedOn: session.revision) {
+        let saved: Saved
+        do {
+            saved = try await store.save(body, for: target, basedOn: session.revision)
+        } catch {
+            session.failure = Self.saveFailure(error)
+            // 閉じた画面には表示できないので、一覧の画面に表示する
+            if !session.isOpen { failure = session.failure }
+            return
+        }
+        switch saved {
         case .saved(let revision), .unchanged(let revision):
             session.revision = revision
         case .forked(let copy):
             // 同じ編集画面の続きの入力も複製に保存し、利用者が自分の本文の続きを複製で編集できるようにする
-            if let note = try await store.note(copy) {
+            if let note = await attempt({ try await store.note(copy) }) ?? nil {
                 session.note = copy
                 session.revision = note.revision
             }
             if selection == target { selection = copy }
         }
+        session.failure = nil
+        // 保存の間の入力は、次の保存まで下書きに残す
+        if session.generation == generation { session.draft = nil }
+        if !session.isOpen, session.draft == nil { sessions.removeAll { $0 === session } }
+    }
+
+    private static let tooLarge = "本文が上限の大きさを超えているため、保存できません"
+
+    private static func saveFailure(_ error: any Error) -> String {
+        if case .bodyTooLarge? = error as? StoreError { return tooLarge }
+        return "保存できません。\(error)"
     }
 
     // why: 自動保存、画面を離れるときの保存、削除が同じメモに続けて届くので、開始の順に 1 件ずつ書き込む
@@ -196,14 +233,16 @@ final class Library {
 
 /// 編集画面 1 つの状態。Library が作成と破棄を管理し、画面ごとの読み込みと保存はこのセッションの値だけを使う
 // why: 状態をアプリ全体で 1 つにすると、閉じた画面の読み込みや別の画面の入力が、表示中の画面の保存の基準を置換する
-@MainActor
+@MainActor @Observable
 final class EditSession {
     /// 保存先。保存が衝突の複製を作った後は複製
     fileprivate(set) var note: NoteID
     /// 読み込んだ版。保存のたびに保存した版に進める。読み込みの前は nil
     fileprivate(set) var revision: RevisionID?
-    /// 未保存の下書き
+    /// 未保存の下書き。保存のコミットの成功まで保持する
     fileprivate(set) var draft: Body?
+    /// 下書きを保存できない理由。編集画面が表示する
+    fileprivate(set) var failure: String?
     /// 入力のたびに 1 増える。読み込みは、読み込みを決めた時点から変わっていない場合だけ表示を置換する
     fileprivate(set) var generation = 0
     /// 閉じたセッションには読み込みの結果を適用しない

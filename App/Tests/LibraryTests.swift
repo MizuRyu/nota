@@ -114,6 +114,50 @@ struct LibraryTests {
         #expect(try await store.note(copyID)?.body == Body([.text("消えてはいけない入力")]))
     }
 
+    @Test func aDraftThatCannotBeSavedIsKeptAndShownByTheNextEditorOfTheNote() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, loaded) = try await acceptedNote()
+        let session = library.openSession(for: loaded.id)
+        library.didLoad(loaded, in: session) { _ in }
+        let large = Body([.text(String(repeating: "a", count: Body.maxEncodedBytes))])
+
+        library.edit(large, in: session)
+        #expect(session.failure != nil)
+        library.flush()
+        await library.written()
+        #expect(session.draft == large)
+        #expect(session.failure != nil)
+
+        // 別のメモへ移動する
+        library.close(session)
+        try await library.newNote()
+        await library.written()
+        #expect(library.failure != nil)
+
+        let (reopened, _, textView) = await openEditor(of: loaded.id, in: library)
+        #expect(BodyText.body(from: try #require(textView.textStorage)) == large)
+        #expect(reopened.failure != nil)
+        #expect(try await store.note(loaded.id) == loaded)
+    }
+
+    @Test func reopeningANoteBeforeTheClosedEditorSavesContinuesWithoutACopy() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, loaded) = try await acceptedNote()
+        let closed = library.openSession(for: loaded.id)
+        library.didLoad(loaded, in: closed) { _ in }
+        library.edit(Body([.text("閉じる前の入力")]), in: closed)
+        library.close(closed)
+
+        let (session, editor, textView) = await openEditor(of: loaded.id, in: library)
+        #expect(textView.string == "閉じる前の入力")
+        textView.textStorage?.append(NSAttributedString(string: "の続き"))
+        editor.didEdit(textView)
+        library.close(session)
+        await library.written()
+
+        #expect(try await store.notes().map(\.body) == [Body([.text("閉じる前の入力の続き")])])
+    }
+
     @Test func aClosedEditorsLateLoadDoesNotChangeTheBaseOfTheVisibleEditor() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, loaded) = try await acceptedNote()
