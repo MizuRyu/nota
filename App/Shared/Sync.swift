@@ -68,8 +68,7 @@ actor Sync: CKSyncEngineDelegate {
                 guard changes.deletions.contains(where: { $0.zoneID == Self.zoneID }) else { return }
                 try await zoneLost(syncEngine)
             case .fetchedRecordZoneChanges(let changes):
-                try await applyFetched(changes.modifications.map(\.record),
-                                       deleted: changes.deletions.compactMap { Self.item(of: $0.recordID) })
+                try await applyFetched(changes.modifications.map(\.record), deleted: changes.deletions.map(\.recordID))
             case .sentRecordZoneChanges(let sent):
                 let failed = sent.failedRecordSaves.map { (record: $0.record, error: $0.error) }
                 if try await applySent(saved: sent.savedRecords, failed: failed) { try await zoneLost(syncEngine) }
@@ -95,9 +94,11 @@ actor Sync: CKSyncEngineDelegate {
     // MARK: - 事象の適用。CKSyncEngine を作成せずに単体テストで呼ぶ
 
     /// fetchedRecordZoneChanges。受信した削除は、端末内のデータを再送信する
-    func applyFetched(_ records: [CKRecord], deleted: [SyncItem]) async throws {
-        for record in records { try await apply(record) }
-        if !deleted.isEmpty { try await store.forgetServerVersions(of: deleted) }
+    func applyFetched(_ records: [CKRecord], deleted: [CKRecord.ID]) async throws {
+        // why: 保存の層は record を名前だけで照合するので、別のゾーンに残った同じ名前の record が Notes の本文を置換する
+        for record in records where record.recordID.zoneID == Self.zoneID { try await apply(record) }
+        let items = deleted.filter { $0.zoneID == Self.zoneID }.compactMap(Self.item(of:))
+        if !items.isEmpty { try await store.forgetServerVersions(of: items) }
     }
 
     /// sentRecordZoneChanges。ゾーンが無いために失敗した保存があれば true を返す

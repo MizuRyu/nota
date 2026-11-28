@@ -99,8 +99,20 @@ final class SyncTests: Sendable {
         #expect(resent.recordChangeTag == nil)
 
         try await sync.applyFetched([record], deleted: [])
-        try await sync.applyFetched([], deleted: [.note(note.id)])
+        try await sync.applyFetched([], deleted: [record.recordID])
         #expect(try await store.pendingItems() == [.note(note.id)])
+    }
+
+    @Test func changesInAnotherZoneLeaveTheNotesZoneUntouched() async throws {
+        let note = serverNote(NoteID(), "Notes の本文")
+        try await sync.applyFetched([try NoteRecord.record(for: note, systemFields: nil, zoneID: Sync.zoneID)], deleted: [])
+        let otherZone = CKRecordZone.ID(zoneName: "Old")
+        let legacy = try NoteRecord.record(for: serverNote(note.id, "旧ゾーンの本文"), systemFields: nil, zoneID: otherZone)
+
+        try await sync.applyFetched([legacy], deleted: [CKRecord.ID(recordName: note.id.description, zoneID: otherZone)])
+
+        #expect(try await store.note(note.id) == note)
+        #expect(try await store.pendingItems().isEmpty)
     }
 
     @Test func zoneNotFoundIsReportedToTheCaller() async throws {
