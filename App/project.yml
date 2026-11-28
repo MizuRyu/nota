@@ -1,0 +1,52 @@
+name: Scheda
+options:
+  developmentLanguage: ja
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+packages:
+  SchedaCore:
+    path: ../SchedaCore
+settings:
+  base:
+    SCHEDA_BUNDLE_ID: dev.local.scheda
+    SWIFT_VERSION: "6.0"
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_CFBundleDisplayName: Scheda
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    DEAD_CODE_STRIPPING: YES
+targets:
+  Scheda-macOS:
+    type: application
+    platform: macOS
+    sources: [Shared, macOS]
+    dependencies:
+      - package: SchedaCore
+        products: [SchedaModel, SchedaStore, SchedaExport, SchedaFixtures]
+    settings:
+      base:
+        PRODUCT_NAME: Scheda
+        PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID)
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO
+    scheme: {}
+  Scheda-iOS:
+    type: application
+    platform: iOS
+    sources: [Shared, iOS]
+    dependencies:
+      - package: SchedaCore
+        products: [SchedaModel, SchedaStore, SchedaFixtures]
+    settings:
+      base:
+        PRODUCT_NAME: Scheda
+        PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID)
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        CODE_SIGNING_ALLOWED: NO
+    scheme: {}
