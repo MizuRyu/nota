@@ -44,10 +44,11 @@ final class Library {
         return library
     }
 
-    func newNote() {
+    /// 空のメモを作成して選択する。保存のコミットの完了を待ち、失敗を投げる
+    func newNote() async throws {
         flush()
         let id = NoteID()
-        write { _ = try await $0.save(.empty, for: id, basedOn: nil) }
+        try await enqueue { _ = try await $0.save(.empty, for: id, basedOn: nil) }.value
         selection = id
     }
 
@@ -115,15 +116,18 @@ final class Library {
         loaded.reload()
     }
 
-    // why: 自動保存、画面を離れるときの保存、削除が同じメモに続けて届くので、開始の順に 1 件ずつ書き込む
-    func write(_ operation: @escaping @Sendable (NoteStore) async throws -> Void) {
-        let previous = writing
-        writing = Task {
-            await previous?.value
-            await attempt { try await operation(store) }
-            await sync?.registerPending()
-            await reload()
-            didWrite()
+    /// 書き込みの失敗を failure に表示する
+    func write(_ operation: @escaping @MainActor (NoteStore) async throws -> Void) {
+        enqueue { [self] store in _ = await attempt { try await operation(store) } }
+    }
+
+    /// 操作の失敗を failure に表示する
+    func attempt<T>(_ operation: () async throws -> T) async -> T? {
+        do {
+            return try await operation()
+        } catch {
+            failure = String(describing: error)
+            return nil
         }
     }
 
@@ -142,21 +146,29 @@ final class Library {
         }
     }
 
+    // why: 自動保存、画面を離れるときの保存、削除が同じメモに続けて届くので、開始の順に 1 件ずつ書き込む
+    @discardableResult
+    private func enqueue(_ operation: @escaping @MainActor (NoteStore) async throws -> Void) -> Task<Void, any Error> {
+        let previous = writing
+        let task = Task {
+            await previous?.value
+            try await operation(store)
+        }
+        writing = Task {
+            _ = await task.result
+            await sync?.registerPending()
+            await reload()
+            didWrite()
+        }
+        return task
+    }
+
     private func reload() async {
         reloads += 1
         let generation = reloads
         guard let found = await attempt({ [store, query] in try await store.notes(matching: query) }) else { return }
         // 検索語の入力が速いと、古い検索語の結果が後から届く
         if generation == reloads { notes = found }
-    }
-
-    private func attempt<T>(_ operation: () async throws -> T) async -> T? {
-        do {
-            return try await operation()
-        } catch {
-            failure = String(describing: error)
-            return nil
-        }
     }
 }
 

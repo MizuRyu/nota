@@ -19,7 +19,10 @@ struct SchedaApp: App {
         .commands {
             let session = try? delegate.launch.get()
             CommandGroup(replacing: .newItem) {
-                Button("新規メモ") { session?.library.newNote() }
+                Button("新規メモ") {
+                    guard let library = session?.library else { return }
+                    Task { await library.attempt(library.newNote) }
+                }
                     .keyboardShortcut("n")
                     .disabled(session == nil)
             }

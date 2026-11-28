@@ -10,15 +10,27 @@ struct NewNoteIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard let library = Self.library else { throw LibraryUnavailable() }
-        library.newNote()
+        guard let library = Self.library else { throw NewNoteFailure.libraryUnavailable }
+        do {
+            try await library.newNote()
+        } catch {
+            throw NewNoteFailure.notSaved(String(describing: error))
+        }
         return .result()
     }
 }
 
 /// ショートカットは、perform が投げた CustomLocalizedStringResourceConvertible のエラーの文字列を失敗として表示する
-struct LibraryUnavailable: Error, CustomLocalizedStringResourceConvertible {
-    var localizedStringResource: LocalizedStringResource { "保存の層を開けないため、新規メモを作成できません" }
+enum NewNoteFailure: Error, CustomLocalizedStringResourceConvertible {
+    case libraryUnavailable
+    case notSaved(String)
+
+    var localizedStringResource: LocalizedStringResource {
+        switch self {
+        case .libraryUnavailable: "保存の層を開けないため、新規メモを作成できません"
+        case .notSaved(let reason): "新規メモを保存できません。\(reason)"
+        }
+    }
 }
 
 struct SchedaShortcuts: AppShortcutsProvider {

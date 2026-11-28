@@ -52,7 +52,9 @@ private struct LibraryView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Spacer()
-                    Button("新規メモ", systemImage: "square.and.pencil") { library.newNote() }
+                    Button("新規メモ", systemImage: "square.and.pencil") {
+                        Task { await library.attempt(library.newNote) }
+                    }
                 }
             }
         }

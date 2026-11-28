@@ -12,8 +12,7 @@ struct LibraryTests {
     private func loadedNote(reload: @escaping () -> Void = {}) async throws -> (Library, NoteStore, Note) {
         let store = try NoteStore(directory: directory)
         let library = Library(store: store)
-        library.newNote()
-        await library.written()
+        try await library.newNote()
         let id = try #require(library.selection)
         guard case .note(let sent, _)? = try await store.beginSend(.note(id)) else {
             Issue.record("新規のメモが送信待ちでない")
