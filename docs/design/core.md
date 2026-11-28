@@ -109,6 +109,7 @@ public actor NoteStore {
     public func applyServer(_ note: Note, systemFields: Data) throws -> Applied
     public func applyServer(_ attachment: Attachment, file: URL?, systemFields: Data) throws
     public func markUnreadable(_ id: NoteID) throws
+    public func admitSyncAccount(_ account: String) throws -> Bool   // 照合の基準のアカウントと照合し、無ければ保存する
     public func forgetServerVersions(of items: [SyncItem]?) throws       // nil は全件
     public func engineState() throws -> Data?
     public func setEngineState(_ data: Data?) throws
@@ -250,7 +251,7 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 | `failedRecordSaves` の `unknownItem`、受信した record の削除 | `forgetServerVersions`。システムフィールドを消去して `pending = 1` にし、端末内のデータを再送信する |
 | `failedRecordSaves` の `zoneNotFound`、ゾーンの削除 | `.saveZone` を登録してから `forgetServerVersions(of: nil)` |
 | ゾーンの ID の変更 | `forgetServerVersions(of: nil)`。`SchedaCloud` は、システムフィールドの record の ID が引数のゾーンと一致しない場合に例外を投げる |
-| `fetchedRecordZoneChanges` の `modifications` | `applyServer`。`unsupportedFormat` の record は `markUnreadable` |
+| `fetchedRecordZoneChanges` の `modifications` | `applyServer`。本文を復号できない record は、`unsupportedFormat` と `malformed` のどちらも `markUnreadable` にしてログに記録する |
 | `applyServer` が例外を投げた | `setEngineState(nil)` を呼び、そのエンジンからの後続の `stateUpdate` を保存しない。次の起動で全件を再取得する。受信した変更を保存できないまま、エンジンの状態だけが進行することを防止する |
 | `stateUpdate` | `setEngineState` |
 
@@ -366,6 +367,7 @@ Swift Testing で作成し、macOS を対象にした `swift test` で実行す�
 | T38 | Store | 復元の後に、受理済みのままの版は、サーバーの新しい編集で置換され、複製は作成されない |
 | T39 | Store | 復元の後に、受理済みのままの版は、サーバーの削除で削除され、再送信されない |
 | T40 | Store | 取り込みが先、参照が後の添付は送信待ちになり、参照が消えると送信待ちから外れる |
+| T46 と T47 | Store | `admitSyncAccount` が初回のアカウントを保存して同じアカウントだけを受理し、基準のアカウントが無くシステムフィールドを持つストアを拒否する |
 | T41 から T45 | Store | `save` の読み込んだ版の判定。一致する版での置換、異なる版での複製の作成と元の行の不変、本文が同じ場合の `unchanged`、新規、削除済みの行 |
 
 P1 の合格条件の「保存と送信待ちの登録の間の終了」は T10 と T37 が検証する。コミットの途中の終了は検証していない。本文と送信待ちが同じトランザクションであることを根拠にする。
@@ -374,7 +376,7 @@ P1 の合格条件の「保存と送信待ちの登録の間の終了」は T10 
 
 - 添付の record と blob の削除、削除済みのメモの record の削除は実装しない。追加する条件は、`blobs/` の合計が実測で 1 GB を超えた時点か、iCloud の容量の警告が表示された時点である。
 - 変更の通知の API は作成しない。P3 で、同期の適用の後に一覧を再読込する契機が必要になった時点で追加する。
-- iCloud のアカウントの切り替えの処理は P5 の設計で決定する。別のアカウントに本人のメモを送信しないために、同期を開始したアカウントの識別子を `meta` に保存して起動時に照合する案を候補とする。`meta` はキーと値の表なので、スキーマの移行は不要である。アカウントの照合は、送信待ちの登録より先に実行する。
+- iCloud のアカウントの切り替えの処理は実装済みで、[sync.md](sync.md) が正である。以下はこの節の作成の時点の案である。iCloud のアカウントの切り替えの処理は P5 の設計で決定する。別のアカウントに本人のメモを送信しないために、同期を開始したアカウントの識別子を `meta` に保存して起動時に照合する案を候補とする。`meta` はキーと値の表なので、スキーマの移行は不要である。アカウントの照合は、送信待ちの登録より先に実行する。
 
 ## 設計の経緯
 
