@@ -30,6 +30,7 @@ let notations = [
     Notation(character: "=", text: "見出し\n="),
     Notation(character: ".", text: "買う物\n1. 牛乳"),
     Notation(character: ")", text: "12) 項目"),
+    Notation(character: "!", text: "警告!"),
 ]
 
 struct MarkdownTests {
@@ -65,17 +66,22 @@ struct MarkdownTests {
         #expect(bare == 0)
     }
 
-    @Test("E03 表示文字列が URL と等しいリンクは <URL> になり、URL の中の空白と山括弧はパーセントエンコードされる")
+    @Test("E03 リンクは [表示文字列](<URL>) になり、直前の ! で画像にならず、URL の中の & が文字参照として解釈されない")
     func link() throws {
-        let url = try #require(URL(string: "https://example.com/a b<c>"))
+        let url = try #require(URL(string: "https://example.com/?x=&copy;"))
 
-        let document = markdown(for: note(.link(text: url.absoluteString, url: url), .text("\n"),
-                                          .link(text: "[x] *店*", url: url))) { _ in nil }
+        let document = markdown(for: note(.text("警告!"), .link(text: "[x] *店*", url: url), .text("\n"),
+                                          .link(text: url.absoluteString, url: url))) { _ in nil }
 
         #expect(body(of: document) == """
-            <https://example.com/a%20b%3Cc%3E>
-            [\\[x\\] \\*店\\*](<https://example.com/a%20b%3Cc%3E>)
+            警告\\![\\[x\\] \\*店\\*](<https://example.com/?x=&amp;copy;>)
+            [https://example.com/?x=\\&copy;](<https://example.com/?x=&amp;copy;>)
             """)
+        // Foundation の Markdown のパーサーで、宛先と種別が保存した値と一致することを確認する
+        let parsed = try AttributedString(markdown: body(of: document))
+        #expect(Set(parsed.runs.compactMap(\.link)) == [url])
+        #expect(parsed.runs.allSatisfy { $0.imageURL == nil })
+        #expect(String(parsed.characters).contains("警告![x] *店*"))
     }
 
     @Test("E04 実体が未受信の画像は、画像の記法ではなく missing-attachment のコメントになる")

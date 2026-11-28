@@ -13,7 +13,7 @@ private let searchHint = """
 /// DELETE のジャーナルは書き込みの後に消え、`-wal` と `-shm` のファイルを作成しない
 private let schema = """
     PRAGMA journal_mode = DELETE;
-    CREATE TABLE note (
+    CREATE TABLE IF NOT EXISTS note (
       id          TEXT PRIMARY KEY,
       path        TEXT NOT NULL,      -- root からの相対パス。notes/<NoteID>.md
       title       TEXT NOT NULL,      -- Body.title
@@ -22,43 +22,31 @@ private let schema = """
       modified    TEXT NOT NULL,
       conflict_of TEXT
     ) STRICT;
-    CREATE VIRTUAL TABLE note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
-    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+    CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     """
 
-/// 一時ファイルに全部を作成してから rename で置換する。読み取るプロセスが作成の途中の索引を読まないようにするため
+/// 全部の行を 1 つのトランザクションで置換する。読み取るプロセスは、置換の前か後の索引だけを読む。
+/// ファイルを置換する方式は、開いたままの読み取りの接続が古いファイルを読み続けるので使用しない
 func writeIndex(of notes: [Note], to root: URL) throws {
-    // 作成の途中でプロセスが終了した場合の一時ファイルを消去する
-    for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-    where file.lastPathComponent.hasPrefix(".index-") {
-        try FileManager.default.removeItem(at: file)
+    let database = try IndexDatabase(path: root.appending(path: "index.sqlite").path)
+    try database.execute(schema)
+    try database.execute("BEGIN IMMEDIATE; DELETE FROM note; DELETE FROM note_fts; DELETE FROM meta;")
+    for note in notes {
+        let id = note.id.description
+        try database.run("""
+            INSERT INTO note (id, path, title, body, created, modified, conflict_of) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, [
+            id, "notes/\(id).md", note.body.title, note.body.searchText,
+            iso8601(note.createdAt), iso8601(note.modifiedAt), note.conflict?.originalID.description,
+        ])
+        try database.run("INSERT INTO note_fts (id, title, body) VALUES (?, ?, ?)",
+                         [id, note.body.title, note.body.searchText])
     }
-    let temporary = root.appending(path: ".index-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: temporary) }
-    // rename の前に接続を閉じるので、接続はこの範囲の外に出さない
-    do {
-        let database = try IndexDatabase(path: temporary.path)
-        try database.execute(schema)
-        try database.execute("BEGIN")
-        for note in notes {
-            let id = note.id.description
-            try database.run("""
-                INSERT INTO note (id, path, title, body, created, modified, conflict_of) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, [
-                id, "notes/\(id).md", note.body.title, note.body.searchText,
-                iso8601(note.createdAt), iso8601(note.modifiedAt), note.conflict?.originalID.description,
-            ])
-            try database.run("INSERT INTO note_fts (id, title, body) VALUES (?, ?, ?)",
-                             [id, note.body.title, note.body.searchText])
-        }
-        for (key, value) in [("schema_version", "1"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
-            try database.run("INSERT INTO meta (key, value) VALUES (?, ?)", [key, value])
-        }
-        try database.execute("COMMIT")
+    for (key, value) in [("schema_version", "1"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
+        try database.run("INSERT INTO meta (key, value) VALUES (?, ?)", [key, value])
     }
-    guard rename(temporary.path, root.appending(path: "index.sqlite").path) == 0 else {
-        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-    }
+    try database.execute("COMMIT")
 }
 
 /// 索引を作成する SQLite の接続。SchedaStore の接続の型は internal なので、索引の作成に必要な呼び出しだけを持つ
@@ -74,6 +62,8 @@ private final class IndexDatabase {
             throw StoreError.sqlite(code: code, message: message)
         }
         self.handle = handle
+        // 読み取るプロセスが問い合わせの途中でも、失敗させずに終了を待つ
+        sqlite3_busy_timeout(handle, 5000)
     }
 
     /// 確定していないトランザクションは、閉じる時点で SQLite が取り消してジャーナルを消す
@@ -92,7 +82,8 @@ private final class IndexDatabase {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         for (offset, value) in values.enumerated() {
             let index = Int32(offset + 1)
-            try check(value.map { sqlite3_bind_text(statement, index, $0, -1, transient) }
+            // 長さを渡す。-1 は最初の NUL までを本文として扱い、後続の文字を失う
+            try check(value.map { sqlite3_bind_text(statement, index, $0, Int32($0.utf8.count), transient) }
                 ?? sqlite3_bind_null(statement, index))
         }
         let code = sqlite3_step(statement)

@@ -6,56 +6,78 @@ import UniformTypeIdentifiers
 public struct ExportSummary: Equatable, Sendable {
     /// 書き出しの後に存在するメモのファイルの件数
     public let notes: Int
-    /// 内容が変化して書き込んだファイルの件数
+    /// 内容が変化して書き込んだメモと画像のファイルの件数。索引は毎回更新するので数えない
     public let written: Int
-    /// 対応するメモが無くなって削除したファイルの件数
+    /// 対応するメモが無くなって削除したメモと画像のファイルの件数
     public let removed: Int
     /// 実体が未受信の画像の参照の件数
     public let missingAttachments: Int
 }
 
-/// 呼び出すのは NoteStore を開いているアプリのプロセスだけとする。アプリの外のプロセスは、書き出した結果だけを読む。
-/// 毎回、削除済みでない全部のメモを書き出す。所要時間が実測で 1 秒を超えた時点で差分の方式を追加する
-public func export(from store: NoteStore, to root: URL) async throws -> ExportSummary {
-    let fileManager = FileManager.default
-    let notesDirectory = root.appending(path: "notes", directoryHint: .isDirectory)
-    let attachmentsDirectory = root.appending(path: "attachments", directoryHint: .isDirectory)
-    try fileManager.createDirectory(at: notesDirectory, withIntermediateDirectories: true)
-    try fileManager.createDirectory(at: attachmentsDirectory, withIntermediateDirectories: true)
+public enum ExportError: Error, Equatable {
+    /// 出力先に、書き出しが作成していない項目がある
+    case foreignDirectory
+}
 
-    let notes = try await store.notes()
-    var written = 0
-    var attachmentNames: [AttachmentID: String] = [:]
-    for id in Set(notes.flatMap(\.body.attachmentIDs)) {
-        guard let attachment = try await store.attachment(id), let blob = store.attachmentFile(id) else { continue }
-        let name = "\(id).\(UTType(attachment.typeIdentifier)?.preferredFilenameExtension ?? "bin")"
-        if try writeIfChanged(Data(contentsOf: blob), to: attachmentsDirectory.appending(path: name)) { written += 1 }
-        attachmentNames[id] = name
-    }
-    for note in notes {
-        let document = markdown(for: note) { attachmentNames[$0].map { "../attachments/\($0)" } }
-        if try writeIfChanged(Data(document.utf8), to: notesDirectory.appending(path: "\(note.id).md")) { written += 1 }
-    }
-    try writeIndex(of: notes, to: root)
+/// 書き出しが作成した出力先であることを示す空のファイル
+private let marker = ".scheda-export"
 
-    // 索引の置換の後に削除する。置換の前の索引を読んでいるプロセスが、索引の指すファイルを置換まで読めるようにするため
-    // 出力先は利用者が選択するディレクトリなので、名前が書き出しの形式と一致するファイルだけを削除する
-    let noteNames = Set(notes.map { "\($0.id).md" })
-    let attachmentFiles = Set(attachmentNames.values)
-    let staleNotes = try fileManager.contentsOfDirectory(at: notesDirectory, includingPropertiesForKeys: nil).filter {
-        $0.pathExtension == "md" && NoteID($0.deletingPathExtension().lastPathComponent) != nil
-            && !noteNames.contains($0.lastPathComponent)
-    }
-    let staleAttachments = try fileManager.contentsOfDirectory(at: attachmentsDirectory, includingPropertiesForKeys: nil).filter {
-        AttachmentID($0.deletingPathExtension().lastPathComponent) != nil && !attachmentFiles.contains($0.lastPathComponent)
-    }
-    for file in staleNotes + staleAttachments { try fileManager.removeItem(at: file) }
+extension NoteStore {
+    /// 途中に中断点を持たないので、同じストアからの書き出しは 1 件ずつ実行され、各回は同じ時点のメモと添付を出力する。
+    /// 毎回、削除済みでない全部のメモを書き出す。所要時間が実測で 1 秒を超えた時点で差分の方式を追加する
+    public func export(to root: URL) throws -> ExportSummary {
+        let fileManager = FileManager.default
+        let notesDirectory = root.appending(path: "notes", directoryHint: .isDirectory)
+        let attachmentsDirectory = root.appending(path: "attachments", directoryHint: .isDirectory)
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        if !fileManager.fileExists(atPath: root.appending(path: marker).path) {
+            // 出力先は利用者が選択する。既存の項目を上書きも削除もしないように、空のディレクトリだけを受理する
+            let existing = try fileManager.contentsOfDirectory(atPath: root.path).filter { $0 != ".DS_Store" }
+            guard existing.isEmpty else { throw ExportError.foreignDirectory }
+            try Data().write(to: root.appending(path: marker))
+        }
+        try fileManager.createDirectory(at: notesDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: attachmentsDirectory, withIntermediateDirectories: true)
 
-    let missingAttachments = notes.flatMap(\.body.runs).count { run in
-        if case .image(let id) = run { attachmentNames[id] == nil } else { false }
+        let notes = try notes()
+        var written = 0
+        var attachmentNames: [AttachmentID: String] = [:]
+        for id in Set(notes.flatMap(\.body.attachmentIDs)) {
+            guard let attachment = try attachment(id), let blob = attachmentFile(id) else { continue }
+            let name = "\(id).\(UTType(attachment.typeIdentifier)?.preferredFilenameExtension ?? "bin")"
+            if try writeIfChanged(Data(contentsOf: blob), to: attachmentsDirectory.appending(path: name)) { written += 1 }
+            attachmentNames[id] = name
+        }
+        for note in notes {
+            let document = markdown(for: note) { attachmentNames[$0].map { "../attachments/\($0)" } }
+            if try writeIfChanged(Data(document.utf8), to: notesDirectory.appending(path: "\(note.id).md")) { written += 1 }
+        }
+        try writeIndex(of: notes, to: root)
+
+        // 索引の更新の後に削除する。索引が指すファイルが、索引の更新まで存在するようにするため
+        let noteNames = Set(notes.map { "\($0.id).md" })
+        let attachmentFiles = Set(attachmentNames.values)
+        let staleNotes = try exportedFiles(in: notesDirectory).filter {
+            $0.pathExtension == "md" && NoteID($0.deletingPathExtension().lastPathComponent) != nil
+                && !noteNames.contains($0.lastPathComponent)
+        }
+        let staleAttachments = try exportedFiles(in: attachmentsDirectory).filter {
+            AttachmentID($0.deletingPathExtension().lastPathComponent) != nil && !attachmentFiles.contains($0.lastPathComponent)
+        }
+        for file in staleNotes + staleAttachments { try fileManager.removeItem(at: file) }
+
+        let missingAttachments = notes.flatMap(\.body.runs).count { run in
+            if case .image(let id) = run { attachmentNames[id] == nil } else { false }
+        }
+        return ExportSummary(notes: notes.count, written: written, removed: staleNotes.count + staleAttachments.count,
+                             missingAttachments: missingAttachments)
     }
-    return ExportSummary(notes: notes.count, written: written, removed: staleNotes.count + staleAttachments.count,
-                         missingAttachments: missingAttachments)
+}
+
+/// 書き出しが作成するのは通常のファイルだけなので、ディレクトリとリンクは削除の候補にしない
+private func exportedFiles(in directory: URL) throws -> [URL] {
+    try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+        .filter { try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
 }
 
 /// 内容が同じファイルには書き込まない。読み取る側が更新時刻で変更を判定するため。

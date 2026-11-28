@@ -13,13 +13,13 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) 
         case .image(let id):
             document += attachmentPath(id).map { "![](\($0))" } ?? "<!-- missing-attachment: \(id) -->"
         case .link(let text, let url):
-            let destination = url.absoluteString.unicodeScalars.map { destinationEncoding[$0] ?? String($0) }.joined()
-            document += text == url.absoluteString
-                ? "<\(destination)>"
-                : "[\(escaped(text, atLineStart: false))](<\(destination)>)"
+            // 山括弧で囲む宛先は文字参照を解釈するので、& を文字参照にする。URL の型が空白と山括弧を符号化済みである
+            let destination = url.absoluteString.replacing("&", with: "&amp;")
+            document += "[\(escaped(text, atLineStart: false))](<\(destination)>)"
         }
     }
     return document
+
 }
 
 /// ISO8601FormatStyle は小数の秒を切り捨てるので、ミリ秒に切り捨て済みの時刻を浮動小数点の誤差で 1 ミリ秒小さく出力する。
@@ -45,12 +45,11 @@ private enum Position {
 private let escapes: [Unicode.Scalar: Position] = [
     "\\": .anywhere, "`": .anywhere, "*": .anywhere, "_": .anywhere, "[": .anywhere, "]": .anywhere,
     "<": .anywhere, ">": .anywhere, "&": .anywhere, "|": .anywhere, "~": .anywhere,
+    // テキストの末尾の ! は、直後のリンクを画像の記法にする
+    "!": .anywhere,
     "#": .lineStart, "+": .lineStart, "-": .lineStart, "=": .lineStart,
     ".": .afterLeadingDigits, ")": .afterLeadingDigits,
 ]
-
-/// 自動リンクは空白を、山括弧で囲む宛先は `<` と `>` を含められない
-private let destinationEncoding: [Unicode.Scalar: String] = [" ": "%20", "<": "%3C", ">": "%3E"]
 
 /// CommonMark は Unicode のスカラー値の単位で記法を解釈するので、結合文字が続く記号も書記素ではなくスカラー値で判定する
 private func escaped(_ text: String, atLineStart: Bool) -> String {

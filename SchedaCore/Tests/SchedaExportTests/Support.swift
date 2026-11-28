@@ -16,7 +16,7 @@ final class Workspace: Sendable {
     var root: URL { directory.appending(path: "export", directoryHint: .isDirectory) }
 
     func export(from store: NoteStore) async throws -> ExportSummary {
-        try await SchedaExport.export(from: store, to: root)
+        try await store.export(to: root)
     }
 
     func file(_ path: String) -> URL { root.appending(path: path) }

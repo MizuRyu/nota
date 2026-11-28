@@ -1,6 +1,7 @@
 import Foundation
 import SchedaFixtures
 import SchedaModel
+import SQLite3
 import Testing
 
 struct IndexTests {
@@ -39,11 +40,44 @@ struct IndexTests {
 
         _ = try await workspace.export(from: store)
 
-        let files: Set = ["attachments", "index.sqlite", "notes"]
+        let files: Set = [".scheda-export", "attachments", "index.sqlite", "notes"]
         #expect(try workspace.names(in: "") == files)
         #expect(try workspace.query("SELECT id FROM note") == [[kept.description]])
         #expect(try workspace.query("SELECT id FROM note_fts") == [[kept.description]])
         #expect(try workspace.query("PRAGMA journal_mode") == [["delete"]])
         #expect(try workspace.names(in: "") == files)
+    }
+    @Test("E14 本文の途中に NUL があっても、索引の本文は後続の文字を保持する")
+    func embeddedNUL() async throws {
+        let store = try workspace.open()
+        try await store.save(text("before\u{0}after の文字"), for: NoteID())
+        _ = try await workspace.export(from: store)
+
+        #expect(try workspace.query("SELECT count(*) FROM note WHERE instr(body, ?) > 0", "after の") == [["1"]])
+        #expect(try workspace.query("SELECT count(*) FROM note_fts WHERE note_fts MATCH ?", "\"after\"") == [["1"]])
+    }
+
+    @Test("E16 再実行の前から開いている読み取りの接続が、再実行の後に新しい内容を読める")
+    func openReaderSeesNewContent() async throws {
+        let store = try workspace.open()
+        let id = NoteID()
+        try await store.save(text("最初の本文"), for: id)
+        _ = try await workspace.export(from: store)
+        var reader: OpaquePointer?
+        defer { sqlite3_close_v2(reader) }
+        #expect(sqlite3_open_v2(workspace.file("index.sqlite").path, &reader, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
+        func body() -> String? {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_prepare_v2(reader, "SELECT body FROM note", -1, &statement, nil) == SQLITE_OK,
+                  sqlite3_step(statement) == SQLITE_ROW else { return nil }
+            return sqlite3_column_text(statement, 0).map { String(cString: $0) }
+        }
+        #expect(body() == "最初の本文")
+
+        try await store.save(text("編集の後の本文"), for: id)
+        _ = try await workspace.export(from: store)
+
+        #expect(body() == "編集の後の本文")
     }
 }
