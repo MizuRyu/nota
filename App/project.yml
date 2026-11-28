@@ -32,7 +32,8 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: NO
-    scheme: {}
+    scheme:
+      testTargets: [SchedaTests]
   Scheda-iOS:
     type: application
     platform: iOS
@@ -50,3 +51,17 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         CODE_SIGNING_ALLOWED: NO
     scheme: {}
+  SchedaTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests
+      - Shared/BodyText.swift
+    dependencies:
+      - package: SchedaCore
+        products: [SchedaModel, SchedaFixtures]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID).tests
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
