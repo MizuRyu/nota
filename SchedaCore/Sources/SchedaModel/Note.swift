@@ -1,0 +1,73 @@
+import Foundation
+
+public struct ConflictOrigin: Equatable, Sendable {
+    public let originalID: NoteID
+    public let baseRevision: RevisionID?
+    public let serverRevision: RevisionID
+    public let localRevision: RevisionID
+
+    public init(originalID: NoteID, baseRevision: RevisionID?, serverRevision: RevisionID, localRevision: RevisionID) {
+        self.originalID = originalID
+        self.baseRevision = baseRevision
+        self.serverRevision = serverRevision
+        self.localRevision = localRevision
+    }
+}
+
+public struct Note: Equatable, Sendable, Identifiable {
+    public let id: NoteID
+    public var body: Body
+    public var revision: RevisionID
+    // SQLite と CloudKit はミリ秒までしか保持しないので、往復で値が変化しないように切り捨てる
+    public var createdAt: Date { didSet { createdAt = truncatedToMilliseconds(createdAt) } }
+    public var modifiedAt: Date { didSet { modifiedAt = truncatedToMilliseconds(modifiedAt) } }
+    public var deletedAt: Date? { didSet { deletedAt = deletedAt.map(truncatedToMilliseconds) } }
+    public let conflict: ConflictOrigin?
+
+    public init(id: NoteID, body: Body, revision: RevisionID, createdAt: Date, modifiedAt: Date,
+                deletedAt: Date? = nil, conflict: ConflictOrigin? = nil) {
+        self.id = id
+        self.body = body
+        self.revision = revision
+        self.createdAt = truncatedToMilliseconds(createdAt)
+        self.modifiedAt = truncatedToMilliseconds(modifiedAt)
+        self.deletedAt = deletedAt.map(truncatedToMilliseconds)
+        self.conflict = conflict
+    }
+}
+
+public struct Attachment: Equatable, Sendable, Identifiable {
+    public let id: AttachmentID
+    public let typeIdentifier: String
+
+    public init(id: AttachmentID, typeIdentifier: String) {
+        self.id = id
+        self.typeIdentifier = typeIdentifier
+    }
+}
+
+public enum SyncItem: Hashable, Sendable {
+    case note(NoteID)
+    case attachment(AttachmentID)
+}
+
+public struct LocalState: Sendable {
+    public let note: Note
+    public let hasPendingChange: Bool
+    public let baseRevision: RevisionID?
+    public let sentRevisions: Set<RevisionID>
+
+    public init(note: Note, hasPendingChange: Bool, baseRevision: RevisionID?, sentRevisions: Set<RevisionID>) {
+        self.note = note
+        self.hasPendingChange = hasPendingChange
+        self.baseRevision = baseRevision
+        self.sentRevisions = sentRevisions
+    }
+}
+
+private func truncatedToMilliseconds(_ date: Date) -> Date {
+    let milliseconds = date.timeIntervalSince1970 * 1000
+    // 切り捨て済みの値を再度 1000 倍すると、浮動小数点の誤差で 1 ミリ秒小さく切り捨てる場合がある
+    if Date(timeIntervalSince1970: milliseconds.rounded() / 1000) == date { return date }
+    return Date(timeIntervalSince1970: milliseconds.rounded(.down) / 1000)
+}
