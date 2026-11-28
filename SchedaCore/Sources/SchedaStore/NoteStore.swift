@@ -19,6 +19,9 @@ public enum Saved: Equatable, Sendable {
     case unchanged(RevisionID)
     /// 読み込んだ後に別の版が保存されていたので、本文を衝突の複製として保存した
     case forked(NoteID)
+    /// 同期の keepBoth が読み込んだ版を衝突の複製に移していたので、その複製に保存した。戻り値は複製の ID と版。
+    /// 編集画面は以後の保存先を複製にする
+    case redirected(NoteID, RevisionID)
 }
 
 public enum StoreError: Error {
@@ -58,15 +61,18 @@ public actor NoteStore {
             let existing = try note(id)
             // 自動保存が送信待ちを増加させないように、同じ本文の保存は何も変更しない
             if let existing, existing.deletedAt == nil, existing.body == body { return .unchanged(existing.revision) }
-            // 読み込んだ後に保存された別の版を、その版を見ていない本文で置換しない
-            if let existing, existing.revision != revision {
-                return .forked(try fork(body, of: existing, basedOn: revision, at: date))
+            guard let existing, existing.revision != revision else {
+                return .saved(try replace(existing, id: id, with: body, at: date))
             }
-            let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
-                            modifiedAt: date, conflict: existing?.conflict)
-            try write(note)
-            try markPending(note)
-            return .saved(note.revision)
+            // why: 同期の keepBoth は、端末の版を同じ版のままの複製に移し、元の ID をサーバーの版にする。
+            // その版を読み込んだ編集画面への通知より先に届いた保存を、同じ衝突の 2 件目の複製にしない
+            if let revision, let copy = try note(conflictCopyID(of: id, localRevision: revision)),
+               copy.conflict?.originalID == id, copy.conflict?.localRevision == revision, copy.revision == revision {
+                if copy.deletedAt == nil, copy.body == body { return .redirected(copy.id, copy.revision) }
+                return .redirected(copy.id, try replace(copy, id: copy.id, with: body, at: date))
+            }
+            // 読み込んだ後に保存された別の版を、その版を見ていない本文で置換しない
+            return .forked(try fork(body, of: existing, basedOn: revision, at: date))
         }
     }
 
@@ -155,6 +161,15 @@ public actor NoteStore {
             .optional(note.conflict?.localRevision),
             .text(searchKey(note.body.searchText)),
         ])
+    }
+
+    /// 行の本文を置換して送信待ちにし、新しい版を返す。行が無ければ作成する
+    private func replace(_ existing: Note?, id: NoteID, with body: Body, at date: Date) throws -> RevisionID {
+        let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
+                        modifiedAt: date, conflict: existing?.conflict)
+        try write(note)
+        try markPending(note)
+        return note.revision
     }
 
     /// 本文を、元の行と同じ規則の ID と ConflictOrigin を持つ送信待ちの複製として書き込む

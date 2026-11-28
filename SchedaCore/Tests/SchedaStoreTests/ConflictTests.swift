@@ -46,6 +46,39 @@ struct ConflictTests {
         #expect(try await store.pendingItems() == [.note(copyID)])
     }
 
+    @Test("T49 keepBoth が端末の版を複製に移した後に、元の ID と端末の版で save すると、既存の複製に保存して redirected を返し、メモは 2 件のままである")
+    func saveAfterKeepBoth() async throws {
+        let store = try workspace.open()
+        let (base, local) = try await editedAfterSync(store)
+        let server = serverEdit(of: base, "サーバーの編集")
+        let copyID = conflictCopyID(of: id, localRevision: local.revision)
+        #expect(try await store.applyServer(server, systemFields: systemFields) == .keptBoth(copy: copyID))
+
+        // 複製と同じ本文は、複製を変更しない
+        #expect(try await store.save(local.body, for: id, basedOn: local.revision) == .redirected(copyID, local.revision))
+        let saved = try await store.save(text("端末の編集の続き"), for: id, basedOn: local.revision,
+                                         at: date.addingTimeInterval(20))
+
+        let copy = try await savedNote(copyID, in: store)
+        #expect(saved == .redirected(copyID, copy.revision))
+        #expect(copy.revision != local.revision)
+        #expect(copy.body == text("端末の編集の続き"))
+        #expect(copy.conflict == ConflictOrigin(originalID: id, baseRevision: base.revision,
+                                                serverRevision: server.revision, localRevision: local.revision))
+        #expect(try await store.note(id) == server)
+        #expect(try await store.notes().count == 2)
+        #expect(try await store.pendingItems() == [.note(copyID)])
+
+        // 複製の版が進んだ後に同じ端末の版から保存した本文は、複製を置換せずに別の複製にする
+        guard case .forked(let another) = try await store.save(text("古い版からの編集"), for: id, basedOn: local.revision)
+        else {
+            Issue.record("複製の版が進んだ後の保存が別の複製にならない")
+            return
+        }
+        #expect(another != copyID)
+        #expect(try await store.note(copyID) == copy)
+    }
+
     @Test("T15 同じサーバーの版を 2 回適用しても、メモと送信待ちの件数が変化しない。ストアを開き直した後も同じである")
     func repeatedApply() async throws {
         let server: Note

@@ -195,6 +195,10 @@ final class Library {
         switch saved {
         case .saved(let revision), .unchanged(let revision):
             session.revision = revision
+        case .redirected(let copy, let revision):
+            session.note = copy
+            session.revision = revision
+            if selection == target { selection = copy }
         case .forked(let copy):
             // 同じ編集画面の続きの入力も複製に保存し、利用者が自分の本文の続きを複製で編集できるようにする
             if let note = await attempt({ try await store.note(copy) }) ?? nil {

@@ -208,4 +208,29 @@ struct LibraryTests {
         #expect(copy.body == Body([.text("古い版からの編集")]))
         #expect(copy.conflict?.originalID == loaded.id)
     }
+
+    @Test func aDraftSavedBeforeTheKeepBothNotificationGoesToTheCopyThatSyncMade() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, loaded) = try await acceptedNote()
+        let (session, _, _) = await openEditor(of: loaded.id, in: library)
+        library.edit(Body([.text("端末の編集")]), in: session)
+        library.flush()
+        await library.written()
+        let local = try #require(try await store.note(loaded.id))
+        library.edit(Body([.text("端末の編集の続き")]), in: session)
+
+        // 同期が端末の版を複製にした通知より先に、自動保存が元の ID と端末の版で保存する
+        let copyID = conflictCopyID(of: loaded.id, localRevision: local.revision)
+        let remote = Note(id: loaded.id, body: Body([.text("他の端末の編集")]), revision: RevisionID(),
+                          createdAt: loaded.createdAt, modifiedAt: loaded.modifiedAt.addingTimeInterval(60))
+        #expect(try await store.applyServer(remote, systemFields: Data("system-fields-2".utf8)) == .keptBoth(copy: copyID))
+        library.flush()
+        await library.written()
+
+        #expect(try await store.notes().count == 2)
+        #expect(try await store.note(copyID)?.body == Body([.text("端末の編集の続き")]))
+        #expect(try await store.note(loaded.id)?.body == remote.body)
+        #expect(session.note == copyID)
+        #expect(library.selection == copyID)
+    }
 }
