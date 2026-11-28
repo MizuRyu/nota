@@ -6,9 +6,11 @@ let package = Package(
     platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "SchedaModel", targets: ["SchedaModel"]),
+        .library(name: "SchedaFixtures", targets: ["SchedaFixtures"]),
     ],
     targets: [
         .target(name: "SchedaModel"),
-        .testTarget(name: "SchedaModelTests", dependencies: ["SchedaModel"]),
+        .target(name: "SchedaFixtures", dependencies: ["SchedaModel"], resources: [.copy("sample.png")]),
+        .testTarget(name: "SchedaModelTests", dependencies: ["SchedaModel", "SchedaFixtures"]),
     ]
 )
