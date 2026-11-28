@@ -43,7 +43,7 @@ struct SyncStateTests {
         let id = NoteID()
         let image = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
         let unused = try await store.importAttachment(Data("参照されない".utf8), typeIdentifier: "public.data")
-        try await store.save(SampleNote.body, for: id, at: date)
+        _ = try await store.save(SampleNote.body, for: id, basedOn: nil, at: date)
         guard case .attachment(let attachment, let file, _)? = try await store.beginSend(.attachment(image.id)) else {
             Issue.record("添付が送信待ちでない")
             return
@@ -75,9 +75,9 @@ struct SyncStateTests {
     func unreadable() async throws {
         let store = try workspace.open()
         let id = NoteID()
-        try await store.save(text("分岐の元"), for: id, at: date)
+        _ = try await store.save(text("分岐の元"), for: id, basedOn: nil, at: date)
         let base = try await acceptSend(of: id, in: store)
-        try await store.save(text("端末の編集"), for: id, at: date.addingTimeInterval(10))
+        _ = try await store.save(text("端末の編集"), for: id, basedOn: base.revision, at: date.addingTimeInterval(10))
 
         try await store.markUnreadable(id)
         #expect(try await store.pendingItems().isEmpty)

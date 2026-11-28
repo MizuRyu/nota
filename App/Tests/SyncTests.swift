@@ -41,7 +41,7 @@ final class SyncTests: Sendable {
 
     @Test func recordInANewerFormatHoldsBackTheLocalNote() async throws {
         let id = NoteID()
-        try await store.save(Body([.text("端末の編集")]), for: id)
+        _ = try await store.save(Body([.text("端末の編集")]), for: id, basedOn: nil)
         let record = try NoteRecord.record(for: serverNote(id, "新しい形式"), systemFields: nil, zoneID: Sync.zoneID)
         record["formatVersion"] = Int64(Body.formatVersion + 1)
 
@@ -53,7 +53,7 @@ final class SyncTests: Sendable {
 
     @Test func serverRecordChangedKeepsBothVersions() async throws {
         let id = NoteID()
-        try await store.save(Body([.text("端末の編集")]), for: id)
+        _ = try await store.save(Body([.text("端末の編集")]), for: id, basedOn: nil)
         let sent = try #require(try await sync.outgoingRecord(CKRecord.ID(recordName: id.description, zoneID: Sync.zoneID)))
         let server = try NoteRecord.record(for: serverNote(id, "他の端末の編集"), systemFields: nil, zoneID: Sync.zoneID)
 
@@ -74,7 +74,7 @@ final class SyncTests: Sendable {
     @Test func serverRecordChangedForAnAttachmentAcceptsTheExistingContent() async throws {
         let attachment = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
         let id = NoteID()
-        try await store.save(Body([.image(attachment.id)]), for: id)
+        _ = try await store.save(Body([.image(attachment.id)]), for: id, basedOn: nil)
         let recordID = CKRecord.ID(recordName: attachment.id.description, zoneID: Sync.zoneID)
         let sent = try #require(try await sync.outgoingRecord(recordID))
         let server = try AttachmentRecord.record(for: attachment, file: try file(SampleNote.image), systemFields: nil,
@@ -116,7 +116,7 @@ final class SyncTests: Sendable {
         let recordID = CKRecord.ID(recordName: note.id.description, zoneID: Sync.zoneID)
         #expect(try await sync.outgoingRecord(recordID) == nil)
 
-        try await store.save(Body([.text("端末の編集")]), for: note.id)
+        _ = try await store.save(Body([.text("端末の編集")]), for: note.id, basedOn: note.revision)
         let record = try #require(try await sync.outgoingRecord(recordID))
 
         #expect(record.recordID == recordID)

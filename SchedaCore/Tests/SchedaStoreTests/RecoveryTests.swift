@@ -10,9 +10,9 @@ struct RecoveryTests {
 
     /// 衝突を発生させ、生成された複製を返す。複製は生成時のままで送信待ちである
     private func conflictCopy(in store: NoteStore) async throws -> Note {
-        try await store.save(text("分岐の元"), for: id, at: date)
+        _ = try await store.save(text("分岐の元"), for: id, basedOn: nil, at: date)
         let base = try await acceptSend(of: id, in: store)
-        try await store.save(text("端末の編集"), for: id, at: date.addingTimeInterval(10))
+        _ = try await store.save(text("端末の編集"), for: id, basedOn: base.revision, at: date.addingTimeInterval(10))
         guard case .keptBoth(let copyID) = try await store.applyServer(serverEdit(of: base, "他の端末の編集"), systemFields: systemFields) else {
             Issue.record("衝突にならない")
             throw CancellationError()
@@ -49,10 +49,10 @@ struct RecoveryTests {
     @Test("T34 読めない版として保留したメモは、forgetServerVersions の後に送信待ちに復帰する")
     func forgetReleasesUnreadable() async throws {
         let store = try workspace.open()
-        try await store.save(text("送信した版"), for: id, at: date)
-        try await acceptSend(of: id, in: store)
+        _ = try await store.save(text("送信した版"), for: id, basedOn: nil, at: date)
+        let accepted = try await acceptSend(of: id, in: store)
         try await store.markUnreadable(id)
-        try await store.save(text("端末の編集"), for: id, at: date.addingTimeInterval(10))
+        _ = try await store.save(text("端末の編集"), for: id, basedOn: accepted.revision, at: date.addingTimeInterval(10))
         #expect(try await store.pendingItems().isEmpty)
 
         try await store.forgetServerVersions(of: nil)
@@ -81,13 +81,14 @@ struct RecoveryTests {
         let imageID = AttachmentID(contentOf: SampleNote.image)
 
         // 参照が先、取り込みが後
-        try await store.save(SampleNote.body, for: id, at: date)
+        _ = try await store.save(SampleNote.body, for: id, basedOn: nil, at: date)
         #expect(try await store.pendingItems() == [.note(id)])
         _ = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
         #expect(try await store.pendingItems() == [.attachment(imageID), .note(id)])
 
         // 参照が消えた添付は送信しない
-        try await store.save(text("画像を消去した本文"), for: id, at: date.addingTimeInterval(10))
+        let referencing = try await savedNote(id, in: store)
+        _ = try await store.save(text("画像を消去した本文"), for: id, basedOn: referencing.revision, at: date.addingTimeInterval(10))
         #expect(try await store.pendingItems() == [.note(id)])
         #expect(try await store.beginSend(.attachment(imageID)) == nil)
     }
@@ -117,7 +118,7 @@ struct RestoreTests {
     /// バックアップの復元の後の状態。受理済みの版が、再送信のために送信待ちになっている
     private func restoredStore() async throws -> (NoteStore, accepted: Note) {
         let store = try workspace.open()
-        try await store.save(text("受理済みの版"), for: id, at: date)
+        _ = try await store.save(text("受理済みの版"), for: id, basedOn: nil, at: date)
         let accepted = try await acceptSend(of: id, in: store)
         try await store.forgetServerVersions(of: nil)
         try await store.setEngineState(nil)
@@ -149,10 +150,11 @@ struct RestoreTests {
         let image = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
         #expect(try await store.pendingItems().isEmpty)
 
-        try await store.save(SampleNote.body, for: id, at: date)
+        _ = try await store.save(SampleNote.body, for: id, basedOn: nil, at: date)
         #expect(try await store.pendingItems() == [.attachment(image.id), .note(id)])
 
-        try await store.save(text("画像を消去した本文"), for: id, at: date.addingTimeInterval(10))
+        let referencing = try await savedNote(id, in: store)
+        _ = try await store.save(text("画像を消去した本文"), for: id, basedOn: referencing.revision, at: date.addingTimeInterval(10))
         #expect(try await store.pendingItems() == [.note(id)])
     }
 }

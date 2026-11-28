@@ -9,16 +9,16 @@ struct ConflictTests {
 
     /// サーバーが受理した版を分岐の元にして、端末で未送信の編集をした状態
     func editedAfterSync(_ store: NoteStore) async throws -> (base: Note, local: Note) {
-        try await store.save(text("分岐の元"), for: id, at: date)
+        _ = try await store.save(text("分岐の元"), for: id, basedOn: nil, at: date)
         let base = try await acceptSend(of: id, in: store)
-        try await store.save(text("端末の編集"), for: id, at: date.addingTimeInterval(10))
+        _ = try await store.save(text("端末の編集"), for: id, basedOn: base.revision, at: date.addingTimeInterval(10))
         return (base, try await savedNote(id, in: store))
     }
 
     @Test("T13 未送信の変更が無いメモは、サーバーの版で上書きされる")
     func noPendingChange() async throws {
         let store = try workspace.open()
-        try await store.save(text("端末"), for: id, at: date)
+        _ = try await store.save(text("端末"), for: id, basedOn: nil, at: date)
         let accepted = try await acceptSend(of: id, in: store)
         let server = serverEdit(of: accepted, "サーバーの編集")
 
@@ -71,7 +71,7 @@ struct ConflictTests {
         let backup = Workspace()
         do {
             let store = try workspace.open()
-            try await store.save(text("端末の編集"), for: id, at: date)
+            _ = try await store.save(text("端末の編集"), for: id, basedOn: nil, at: date)
         }
         try FileManager.default.copyItem(at: workspace.directory, to: backup.directory)
 
@@ -83,7 +83,8 @@ struct ConflictTests {
                 Issue.record("keepBoth にならない")
                 return
             }
-            try await store.save(text("複製の編集"), for: copyID, at: date.addingTimeInterval(10))
+            let copy = try await savedNote(copyID, in: store)
+            _ = try await store.save(text("複製の編集"), for: copyID, basedOn: copy.revision, at: date.addingTimeInterval(10))
             guard case .note(let note, _)? = try await store.beginSend(.note(copyID)) else {
                 Issue.record("複製が送信待ちでない")
                 return
@@ -103,12 +104,12 @@ struct ConflictTests {
     @Test("T17 beginSend の後に編集し、送信した版がサーバーから戻った場合、新しい編集が残り、複製は作成されない")
     func editAfterSend() async throws {
         let store = try workspace.open()
-        try await store.save(text("送信した版"), for: id, at: date)
+        _ = try await store.save(text("送信した版"), for: id, basedOn: nil, at: date)
         guard case .note(let sent, _)? = try await store.beginSend(.note(id)) else {
             Issue.record("送信待ちでない")
             return
         }
-        try await store.save(text("送信後の編集"), for: id, at: date.addingTimeInterval(10))
+        _ = try await store.save(text("送信後の編集"), for: id, basedOn: sent.revision, at: date.addingTimeInterval(10))
 
         #expect(try await store.applyServer(sent, systemFields: systemFields) == .keptLocal)
         #expect(try await store.note(id)?.body == text("送信後の編集"))
@@ -119,15 +120,15 @@ struct ConflictTests {
     @Test("T31 送信の結果が未確定の間に分岐の元の版を再度受信し、その後に編集しても、送信した版が戻った時点で複製は作成されない")
     func baseRedeliveredWhileSending() async throws {
         let store = try workspace.open()
-        try await store.save(text("分岐の元"), for: id, at: date)
+        _ = try await store.save(text("分岐の元"), for: id, basedOn: nil, at: date)
         let base = try await acceptSend(of: id, in: store)
-        try await store.save(text("送信した版"), for: id, at: date.addingTimeInterval(10))
+        _ = try await store.save(text("送信した版"), for: id, basedOn: base.revision, at: date.addingTimeInterval(10))
         guard case .note(let sent, _)? = try await store.beginSend(.note(id)) else {
             Issue.record("送信待ちでない")
             return
         }
         #expect(try await store.applyServer(base, systemFields: systemFields) == .keptLocal)
-        try await store.save(text("送信後の編集"), for: id, at: date.addingTimeInterval(20))
+        _ = try await store.save(text("送信後の編集"), for: id, basedOn: sent.revision, at: date.addingTimeInterval(20))
 
         #expect(try await store.applyServer(sent, systemFields: systemFields) == .keptLocal)
         #expect(try await store.note(id)?.body == text("送信後の編集"))
@@ -137,11 +138,11 @@ struct ConflictTests {
     @Test("T18 送信した版と端末内の版が等しい場合、applyServer の後に送信待ちが空になり、次の編集の beginSend が保存したシステムフィールドを返す")
     func sendAccepted() async throws {
         let store = try workspace.open()
-        try await store.save(text("送信した版"), for: id, at: date)
-        try await acceptSend(of: id, in: store)
+        _ = try await store.save(text("送信した版"), for: id, basedOn: nil, at: date)
+        let accepted = try await acceptSend(of: id, in: store)
         #expect(try await store.pendingItems().isEmpty)
 
-        try await store.save(text("次の編集"), for: id, at: date.addingTimeInterval(10))
+        _ = try await store.save(text("次の編集"), for: id, basedOn: accepted.revision, at: date.addingTimeInterval(10))
         guard case .note(let note, let fields)? = try await store.beginSend(.note(id)) else {
             Issue.record("送信待ちでない")
             return
@@ -173,7 +174,7 @@ struct ConflictTests {
 
         // 端末で削除し、サーバーで編集された
         let other = NoteID()
-        try await store.save(text("分岐の元"), for: other, at: date)
+        _ = try await store.save(text("分岐の元"), for: other, basedOn: nil, at: date)
         let otherBase = try await acceptSend(of: other, in: store)
         try await store.delete(other)
         let edited = serverEdit(of: otherBase, "サーバーの編集")
@@ -182,10 +183,11 @@ struct ConflictTests {
 
         // 端末で削除してから同じ本文で復活させ、サーバーで削除された
         let revived = NoteID()
-        try await store.save(text("復活した本文"), for: revived, at: date)
+        _ = try await store.save(text("復活した本文"), for: revived, basedOn: nil, at: date)
         let revivedBase = try await acceptSend(of: revived, in: store)
         try await store.delete(revived)
-        try await store.save(text("復活した本文"), for: revived, at: date.addingTimeInterval(20))
+        let deleted = try await savedNote(revived, in: store)
+        _ = try await store.save(text("復活した本文"), for: revived, basedOn: deleted.revision, at: date.addingTimeInterval(20))
         #expect(try await store.applyServer(serverEdit(of: revivedBase, "復活した本文", deleted: true),
                                             systemFields: systemFields) == .keptLocal)
         #expect(try await store.note(revived)?.deletedAt == nil)

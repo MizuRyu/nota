@@ -13,7 +13,7 @@ struct ExportTests {
     func missingAttachmentFile() async throws {
         let store = try workspace.open()
         let id = NoteID()
-        try await store.save(SampleNote.body, for: id)
+        _ = try await store.save(SampleNote.body, for: id, basedOn: nil)
 
         let summary = try await workspace.export(from: store)
 
@@ -29,9 +29,9 @@ struct ExportTests {
         let store = try workspace.open()
         _ = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
         let sample = NoteID(), plain = NoteID(), deleted = NoteID()
-        try await store.save(SampleNote.body, for: sample)
-        try await store.save(text("別のメモ"), for: plain)
-        try await store.save(text("削除したメモ"), for: deleted)
+        _ = try await store.save(SampleNote.body, for: sample, basedOn: nil)
+        _ = try await store.save(text("別のメモ"), for: plain, basedOn: nil)
+        _ = try await store.save(text("削除したメモ"), for: deleted, basedOn: nil)
         try await store.delete(deleted)
 
         let summary = try await workspace.export(from: store)
@@ -47,7 +47,7 @@ struct ExportTests {
     func unchanged() async throws {
         let store = try workspace.open()
         _ = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
-        try await store.save(SampleNote.body, for: NoteID())
+        _ = try await store.save(SampleNote.body, for: NoteID(), basedOn: nil)
         _ = try await workspace.export(from: store)
         try workspace.backdate()
         let before = try workspace.modificationDates()
@@ -63,12 +63,13 @@ struct ExportTests {
     func edited() async throws {
         let store = try workspace.open()
         let edited = NoteID(), other = NoteID()
-        try await store.save(text("古い本文"), for: edited)
-        try await store.save(text("別のメモ"), for: other)
+        _ = try await store.save(text("古い本文"), for: edited, basedOn: nil)
+        _ = try await store.save(text("別のメモ"), for: other, basedOn: nil)
         _ = try await workspace.export(from: store)
         try workspace.backdate()
 
-        try await store.save(text("新しい本文"), for: edited)
+        let old = try #require(try await store.note(edited))
+        _ = try await store.save(text("新しい本文"), for: edited, basedOn: old.revision)
         let summary = try await workspace.export(from: store)
 
         #expect(summary == ExportSummary(notes: 2, written: 1, removed: 0, missingAttachments: 0))
@@ -85,8 +86,8 @@ struct ExportTests {
         let store = try workspace.open()
         _ = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
         let deleted = NoteID(), kept = NoteID()
-        try await store.save(SampleNote.body, for: deleted)
-        try await store.save(text("残すメモ"), for: kept)
+        _ = try await store.save(SampleNote.body, for: deleted, basedOn: nil)
+        _ = try await store.save(text("残すメモ"), for: kept, basedOn: nil)
         _ = try await workspace.export(from: store)
         #expect(try workspace.names(in: "attachments") == ["\(image).png"])
 
@@ -101,7 +102,7 @@ struct ExportTests {
     @Test("E12 書き出しの形式と一致しない名前のファイルと、名前が一致するディレクトリは削除されない")
     func foreignItemsSurvive() async throws {
         let store = try workspace.open()
-        try await store.save(text("メモ"), for: NoteID())
+        _ = try await store.save(text("メモ"), for: NoteID(), basedOn: nil)
         _ = try await workspace.export(from: store)
         let directories = ["notes/\(NoteID()).md", "attachments/\(image)", ".index-finances"]
         for path in directories {
@@ -123,7 +124,7 @@ struct ExportTests {
     @Test("E13 書き出しの印が無く、既存の項目がある出力先は拒否され、何も変更されない")
     func foreignDirectoryIsRefused() async throws {
         let store = try workspace.open()
-        try await store.save(text("メモ"), for: NoteID())
+        _ = try await store.save(text("メモ"), for: NoteID(), basedOn: nil)
         try FileManager.default.createDirectory(at: workspace.root, withIntermediateDirectories: true)
         try Data("利用者の索引".utf8).write(to: workspace.file("index.sqlite"))
 
@@ -137,7 +138,7 @@ struct ExportTests {
     func conflictCopy() async throws {
         let store = try workspace.open()
         let original = NoteID()
-        try await store.save(text("端末の編集"), for: original, at: date)
+        _ = try await store.save(text("端末の編集"), for: original, basedOn: nil, at: date)
         let server = Note(id: original, body: text("サーバーの編集"), revision: RevisionID(), createdAt: date,
                           modifiedAt: date.addingTimeInterval(60))
         let applied = try await store.applyServer(server, systemFields: Data("system-fields".utf8))

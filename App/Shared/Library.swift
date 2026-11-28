@@ -46,7 +46,7 @@ final class Library {
     func newNote() {
         flush()
         let id = NoteID()
-        write { try await $0.save(.empty, for: id) }
+        write { _ = try await $0.save(.empty, for: id, basedOn: nil) }
         selection = id
     }
 
@@ -71,7 +71,7 @@ final class Library {
         autosave?.cancel()
         guard let draft else { return }
         self.draft = nil
-        write { try await $0.save(draft.body, for: draft.id) }
+        write { store in _ = try await store.save(draft.body, for: draft.id, basedOn: store.note(draft.id)?.revision) }
     }
 
     /// 開始した書き込みがすべて完了するまで待つ

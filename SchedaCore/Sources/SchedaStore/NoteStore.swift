@@ -12,6 +12,15 @@ public enum Applied: Equatable, Sendable {
     case keptBoth(copy: NoteID)
 }
 
+public enum Saved: Equatable, Sendable {
+    /// 置換した。戻り値は新しい版。編集画面は次の保存にこの版を渡す
+    case saved(RevisionID)
+    /// 本文が同じで何も変更しなかった。現在の版を返す
+    case unchanged(RevisionID)
+    /// 読み込んだ後に別の版が保存されていたので、本文を衝突の複製として保存した
+    case forked(NoteID)
+}
+
 public enum StoreError: Error {
     case newerSchema(found: Int)
     case bodyTooLarge
@@ -43,16 +52,21 @@ public actor NoteStore {
         self.temporary = temporary
     }
 
-    public func save(_ body: Body, for id: NoteID, at date: Date = .now) throws {
+    public func save(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, at date: Date = .now) throws -> Saved {
         guard body.json().count <= Body.maxEncodedBytes else { throw StoreError.bodyTooLarge }
-        try database.transaction {
+        return try database.transaction {
             let existing = try note(id)
             // 自動保存が送信待ちを増加させないように、同じ本文の保存は何も変更しない
-            if let existing, existing.deletedAt == nil, existing.body == body { return }
+            if let existing, existing.deletedAt == nil, existing.body == body { return .unchanged(existing.revision) }
+            // 読み込んだ後に保存された別の版を、その版を見ていない本文で置換しない
+            if let existing, existing.revision != revision {
+                return .forked(try fork(body, of: existing, basedOn: revision, at: date))
+            }
             let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
                             modifiedAt: date, conflict: existing?.conflict)
             try write(note)
             try markPending(note)
+            return .saved(note.revision)
         }
     }
 
@@ -141,6 +155,18 @@ public actor NoteStore {
             .optional(note.conflict?.localRevision),
             .text(searchKey(note.body.searchText)),
         ])
+    }
+
+    /// 本文を、元の行と同じ規則の ID と ConflictOrigin を持つ送信待ちの複製として書き込む
+    private func fork(_ body: Body, of original: Note, basedOn revision: RevisionID?, at date: Date) throws -> NoteID {
+        let local = RevisionID()
+        let copy = Note(id: conflictCopyID(of: original.id, localRevision: local), body: body, revision: local,
+                        createdAt: original.createdAt, modifiedAt: date,
+                        conflict: ConflictOrigin(originalID: original.id, baseRevision: revision,
+                                                 serverRevision: original.revision, localRevision: local))
+        try write(copy)
+        try markPending(copy)
+        return copy.id
     }
 
     func markPending(_ note: Note) throws {

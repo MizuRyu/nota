@@ -11,8 +11,8 @@ struct IndexTests {
     func search() async throws {
         let store = try workspace.open()
         let sample = NoteID()
-        try await store.save(SampleNote.body, for: sample)
-        try await store.save(text("別のメモ"), for: NoteID())
+        _ = try await store.save(SampleNote.body, for: sample, basedOn: nil)
+        _ = try await store.save(text("別のメモ"), for: NoteID(), basedOn: nil)
         _ = try await workspace.export(from: store)
 
         let fts = "SELECT note.id, note.path FROM note_fts JOIN note ON note.id = note_fts.id WHERE note_fts MATCH ?"
@@ -33,8 +33,8 @@ struct IndexTests {
     func rebuilt() async throws {
         let store = try workspace.open()
         let deleted = NoteID(), kept = NoteID()
-        try await store.save(text("削除するメモ"), for: deleted)
-        try await store.save(text("残すメモ"), for: kept)
+        _ = try await store.save(text("削除するメモ"), for: deleted, basedOn: nil)
+        _ = try await store.save(text("残すメモ"), for: kept, basedOn: nil)
         _ = try await workspace.export(from: store)
         try await store.delete(deleted)
 
@@ -50,7 +50,7 @@ struct IndexTests {
     @Test("E14 本文の途中に NUL があっても、索引の本文は後続の文字を保持する")
     func embeddedNUL() async throws {
         let store = try workspace.open()
-        try await store.save(text("before\u{0}after の文字"), for: NoteID())
+        _ = try await store.save(text("before\u{0}after の文字"), for: NoteID(), basedOn: nil)
         _ = try await workspace.export(from: store)
 
         #expect(try workspace.query("SELECT count(*) FROM note WHERE instr(body, ?) > 0", "after の") == [["1"]])
@@ -61,7 +61,7 @@ struct IndexTests {
     func openReaderSeesNewContent() async throws {
         let store = try workspace.open()
         let id = NoteID()
-        try await store.save(text("最初の本文"), for: id)
+        _ = try await store.save(text("最初の本文"), for: id, basedOn: nil)
         _ = try await workspace.export(from: store)
         var reader: OpaquePointer?
         defer { sqlite3_close_v2(reader) }
@@ -75,7 +75,8 @@ struct IndexTests {
         }
         #expect(body() == "最初の本文")
 
-        try await store.save(text("編集の後の本文"), for: id)
+        let first = try #require(try await store.note(id))
+        _ = try await store.save(text("編集の後の本文"), for: id, basedOn: first.revision)
         _ = try await workspace.export(from: store)
 
         #expect(body() == "編集の後の本文")
