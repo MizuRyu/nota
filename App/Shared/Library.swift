@@ -19,7 +19,7 @@ final class Library {
     /// 保存、削除、同期の適用が完了するたびに呼ぶ
     @ObservationIgnored var didWrite: () -> Void = {}
     @ObservationIgnored var sync: Sync?
-    /// 開いている編集画面のセッション
+    /// 開いている編集画面のセッションと、閉じた画面のうち下書きをまだ保存していないセッション
     @ObservationIgnored private var sessions: [EditSession] = []
     @ObservationIgnored private var autosave: Task<Void, Never>?
     @ObservationIgnored private var writing: Task<Void, Never>?
@@ -246,7 +246,7 @@ final class Library {
 // why: 状態をアプリ全体で 1 つにすると、閉じた画面の読み込みや別の画面の入力が、表示中の画面の保存の基準を置換する
 @MainActor @Observable
 final class EditSession {
-    /// 保存先。保存が衝突の複製を作った後は複製
+    /// 保存先。保存が下書きを衝突の複製にした後と、同期がこのセッションの版を衝突の複製にした後は複製
     fileprivate(set) var note: NoteID
     /// 読み込んだ版。保存のたびに保存した版に進める。読み込みの前は nil
     fileprivate(set) var revision: RevisionID?
