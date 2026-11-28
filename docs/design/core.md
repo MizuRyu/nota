@@ -1,0 +1,367 @@
+# 核のパッケージ `SchedaCore` の設計
+
+対象は [plan.md](../plan.md) の段階 P1 である。端末内の保存の形式は、P0b の同期の試作の結果で変更する可能性がある。変更の影響は `SchedaStore` の内部と移行の手順に収まる。
+
+## 構成
+
+Swift Package は 1 つで、置き場は `SchedaCore/`。`platforms` は `.macOS(.v14)` と `.iOS(.v17)`、言語モードは Swift 6、外部のパッケージへの依存は 0 個である。
+
+| ターゲット | 所有する状態 | import する OS の framework | 役割 |
+|---|---|---|---|
+| `SchedaModel` | 無し。値の型と純粋関数だけ | Foundation、CryptoKit | ID、本文、メモ、衝突の判定 |
+| `SchedaStore` | 引数で受け取るディレクトリの `scheda.sqlite`、`blobs/`、`tmp/`。書き込むプロセスは 1 つ | SQLite3 | 保存、検索、送信待ち、同期用の永続データ |
+| `SchedaCloud` | 無し | CloudKit | モデルと `CKRecord` の相互変換 |
+| `SchedaFixtures` | 無し | 無し | 日本語の本文、PNG 1 枚、リンク 1 個を含む共通の見本のメモ |
+
+`SchedaStore` と `SchedaCloud` は相互に依存しない。`SchedaStore` の公開の API には SQL の型もテーブルの名前も出現しない。`CKSyncEngine` のインスタンスは P5 のアプリが所有し、核はエンジンの状態を不透明な `Data` として保存する。`SchedaFixtures` は、P2、P5、P7 が同じ画像付きのメモで検証するための入力である。
+
+## 型と関数
+
+```swift
+// ---- SchedaModel ----
+public struct NoteID: Hashable, Sendable, LosslessStringConvertible {
+    public init()                          // 乱数の UUID
+    public init?(_ description: String)    // 小文字の UUID 文字列だけを受理する
+}
+public struct RevisionID: Hashable, Sendable, LosslessStringConvertible {
+    public init()
+    public init?(_ description: String)
+}
+public struct AttachmentID: Hashable, Sendable, LosslessStringConvertible {
+    public init(contentOf data: Data)      // SHA-256
+    public init?(_ description: String)    // 小文字の 16 進 64 文字だけを受理する
+}
+public enum Run: Equatable, Sendable {
+    case text(String)
+    case image(AttachmentID)
+    case link(text: String, url: URL)
+}
+public enum BodyError: Error, Equatable { case unsupportedFormat(Int), malformed }
+public struct Body: Equatable, Sendable {
+    public static let formatVersion = 1
+    public static let maxEncodedBytes = 800_000
+    public static let empty: Body
+    public let runs: [Run]
+    public init(_ runs: [Run])                                  // 正規化を適用する
+    public init(json: Data, formatVersion: Int) throws(BodyError)
+    public func json() -> Data
+    public var title: String { get }                            // 空白でない最初の行
+    public var searchText: String { get }                       // テキスト、リンクの表示文字列、URL
+    public var attachmentIDs: [AttachmentID] { get }            // 出現順、重複無し
+}
+public struct ConflictOrigin: Equatable, Sendable {
+    public let originalID: NoteID
+    public let baseRevision: RevisionID?    // 分岐の元。端末が最後に受理したサーバーの版
+    public let serverRevision: RevisionID   // 元の ID に残った版
+    public let localRevision: RevisionID    // 複製になった版
+}
+public struct Note: Equatable, Sendable, Identifiable {
+    public let id: NoteID
+    public var body: Body
+    public var revision: RevisionID         // 端末での保存と削除のたびに新しい値
+    public var createdAt: Date              // ミリ秒に切り捨てる
+    public var modifiedAt: Date
+    public var deletedAt: Date?
+    public let conflict: ConflictOrigin?
+}
+public struct Attachment: Equatable, Sendable, Identifiable {
+    public let id: AttachmentID
+    public let typeIdentifier: String       // UTType の識別子
+}
+public enum SyncItem: Hashable, Sendable { case note(NoteID), attachment(AttachmentID) }
+public struct LocalState: Sendable {
+    public let note: Note
+    public let hasPendingChange: Bool
+    public let baseRevision: RevisionID?
+    public let sentRevisions: Set<RevisionID>
+}
+public enum Resolution: Equatable, Sendable {
+    case takeServer, keepLocal, keepBoth(copy: Note)
+}
+public func resolve(local: LocalState?, server: Note) -> Resolution
+public func conflictCopyID(of original: NoteID, localRevision: RevisionID) -> NoteID
+
+// ---- SchedaStore ----
+public enum Outgoing: Sendable {
+    case note(Note, systemFields: Data?)
+    case attachment(Attachment, file: URL, systemFields: Data?)
+}
+public enum Applied: Equatable, Sendable { case tookServer, keptLocal, keptBoth(copy: NoteID) }
+public enum StoreError: Error {
+    case newerSchema(found: Int), bodyTooLarge, attachmentHashMismatch
+    case sqlite(code: Int32, message: String)
+}
+public actor NoteStore {
+    public init(directory: URL) throws      // 作成、移行、tmp/ の消去を実行する
+
+    // 編集と表示
+    public func save(_ body: Body, for id: NoteID, at date: Date = .now) throws
+    public func delete(_ id: NoteID, at date: Date = .now) throws
+    public func note(_ id: NoteID) throws -> Note?
+    public func notes(matching query: String = "") throws -> [Note]
+    public func importAttachment(_ data: Data, typeIdentifier: String) throws -> Attachment
+    public func attachment(_ id: AttachmentID) throws -> Attachment?
+    public nonisolated func attachmentFile(_ id: AttachmentID) -> URL?   // 実体が無ければ nil
+
+    // 同期。呼び出すのは P5 だけ
+    public func pendingItems() throws -> [SyncItem]                      // 添付が先、メモが後
+    public func beginSend(_ item: SyncItem) throws -> Outgoing?          // 送信待ちでなければ nil
+    public func applyServer(_ note: Note, systemFields: Data) throws -> Applied
+    public func applyServer(_ attachment: Attachment, file: URL?, systemFields: Data) throws
+    public func markUnreadable(_ id: NoteID) throws
+    public func forgetServerVersions(of items: [SyncItem]?) throws       // nil は全件
+    public func engineState() throws -> Data?
+    public func setEngineState(_ data: Data?) throws
+}
+
+// ---- SchedaCloud ----
+public enum NoteRecord {
+    public static let recordType = "Note"
+    public static func record(for note: Note, systemFields: Data?, zoneID: CKRecordZone.ID) throws -> CKRecord
+    public static func note(from record: CKRecord) throws -> Note        // BodyError を投げる
+}
+public enum AttachmentRecord {
+    public static let recordType = "Attachment"
+    public static func record(for attachment: Attachment, file: URL, systemFields: Data?,
+                              zoneID: CKRecordZone.ID) throws -> CKRecord
+    public static func attachment(from record: CKRecord) throws -> (Attachment, file: URL?)
+}
+public func syncItem(of record: CKRecord) -> SyncItem?
+public func recordID(of item: SyncItem, zoneID: CKRecordZone.ID) -> CKRecord.ID
+public func systemFields(of record: CKRecord) -> Data
+```
+
+`save` は新規の作成と更新を兼用する。保存済みの本文と同一の `save` は何も変更しない。この規則で、自動保存が送信待ちを増加させない。削除済みのメモへの `save` はメモを復活させる。`beginSend` は、メモとシステムフィールドの読み出しと、送信した版の記録を 1 つのトランザクションで実行する。
+
+## ID
+
+| 対象 | 値 | 文字列の表現 |
+|---|---|---|
+| メモ | 作成した端末が 1 回生成する乱数の UUID | 小文字の 36 文字。record の名前と Markdown のファイル名に使用する |
+| 版 | 端末での保存と削除のたびに生成する乱数の UUID。受信の適用ではサーバーの値を複製する | 小文字の 36 文字。record のフィールド `revision` |
+| 衝突の複製 | `SHA-256("scheda-conflict-1" ‖ 元のメモの UUID 16 バイト ‖ 端末の版の UUID 16 バイト)` の先頭 16 バイトに、RFC 9562 の版 8 と variant のビットを設定した UUID | メモと同じ |
+| 添付 | ファイルの全バイトの SHA-256 | 小文字の 16 進 64 文字。record の名前と blob のファイル名に使用する |
+
+record の名前の長さが 36 文字と 64 文字で異なるので、メモと添付の名前は重複しない。添付は内容が変化しないので、添付の衝突は「同じ内容が既に存在する」の 1 種類だけである。
+
+## 本文
+
+本文は `Run` の配列で、配列の順序がテキスト、画像、リンクの順序である。改行は `text` の中の `\n` で表現する。段落、太字、見出しは範囲外である。
+
+`Body.init` の正規化は 3 つである。隣接する `text` を結合する。空の `text` を除去する。表示文字列が空の `link` は、表示文字列を URL の文字列にする。
+
+保存と送信の符号化は JSON の配列である。run は次の 3 つの形のどれかで、未知のキーと未知の種別は `BodyError.malformed`、`Body.formatVersion` を超える版は `BodyError.unsupportedFormat` で拒否する。
+
+```json
+[{"text":"買う物\n"},{"image":"9f86d081884c7d65…"},{"link":"https://example.com/a","text":"店のページ"}]
+```
+
+キーの集合が `{text}` なら `text`、`{image}` なら `image`、`{link, text}` なら `link` である。`json()` は `sortedKeys` で出力する。
+
+編集画面の方式への依存は無い。属性付き文字列の方式は、添付の属性を `image`、リンクの属性の範囲を `link`、残りを `text` に変換する。ブロックの一覧の方式は、ブロックの境界を `\n` に変換する。変換のコードは編集画面が所有し、核は UI の型を import しない。
+
+## 端末内の保存
+
+```
+<directory>/
+  scheda.sqlite        WAL、synchronous=FULL
+  blobs/<添付の ID>    画像の実体。拡張子は付与しない。追加だけで、上書きも削除もしない
+  tmp/                 blob を書き込む途中のファイル。init が空にする
+```
+
+```sql
+-- PRAGMA user_version = 1
+CREATE TABLE note (
+  id          TEXT PRIMARY KEY,
+  body        TEXT NOT NULL,              -- 本文の JSON
+  search_text TEXT NOT NULL,              -- Body.searchText の大文字と小文字、全角と半角を統一した文字列
+  revision    TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,           -- 1970 年からのミリ秒
+  modified_at INTEGER NOT NULL,
+  deleted_at  INTEGER,
+  conflict_original_id TEXT, conflict_base_revision TEXT,
+  conflict_server_revision TEXT, conflict_local_revision TEXT
+) STRICT;
+CREATE TABLE attachment (id TEXT PRIMARY KEY, type_identifier TEXT NOT NULL) STRICT;
+CREATE TABLE sync_record (                -- メモと添付の両方。行は note か attachment と 1 対 1
+  record_name     TEXT PRIMARY KEY,
+  kind            INTEGER NOT NULL,       -- 0 はメモ、1 は添付
+  pending         INTEGER NOT NULL,       -- 1 は未送信の保存がある
+  unreadable      INTEGER NOT NULL DEFAULT 0, -- 1 は、このビルドが読めない版をサーバーが保持している
+  system_fields   BLOB,                   -- 最後に受理された record。NULL は未受理
+  server_revision TEXT                    -- 最後に受理されたサーバーの版。メモだけ
+) STRICT;
+CREATE TABLE sent_revision (              -- 送信を開始し、結果が未確定の版
+  record_name TEXT NOT NULL, revision TEXT NOT NULL,
+  PRIMARY KEY (record_name, revision)
+) STRICT;
+CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB) STRICT;  -- engine_state、engine_state_format
+```
+
+画像の取り込みは、`tmp/` への書き込み、`fsync`、`blobs/<ID>` への rename、`attachment` と `sync_record` の行の挿入の順で実行する。受信した `CKAsset` のファイルは、`applyServer` が `tmp/` に複製し、SHA-256 を ID と照合してから同じ手順で確定する。不一致は `attachmentHashMismatch` で拒否する。同じ ID の blob が既にあれば、複製を消去して成功を返す。
+
+検索は `instr(search_text, ?)` の全件走査で、空白で分割した語のすべてを含むメモを `modified_at` の降順で返す。削除済みのメモは返さない。2 文字の日本語の検索語も一致する。走査の時間が実測で 100 ms を超えた時点で FTS5 に変更する。
+
+符号化した本文が `Body.maxEncodedBytes` を超える `save` は `bodyTooLarge` で拒否する。
+
+### 版と移行
+
+| 版 | 保持する場所 | 上げる条件 | 移行の方法 |
+|---|---|---|---|
+| SQLite のスキーマ | `PRAGMA user_version` | テーブルと列の変更 | `init` が、番号順の移行を 1 つのトランザクションで実行する。実行の前に WAL を反映し、`scheda.sqlite.v<旧版>.bak` に複製する。コードより新しい版のファイルは `newerSchema` で拒否し、書き込まない |
+| 本文の形式 | record の `formatVersion` | run の種別とキーの変更 | 読み込みは過去の全部の版に対応し、書き込みは最新の版だけにする |
+| record の定義 | CloudKit のスキーマ | フィールドの追加 | 追加だけを行う。確定は P5 の承認の事項である |
+
+このビルドが読めない版の record を受信した場合、P5 は `markUnreadable` を呼ぶ。`pendingItems` と `beginSend` は `unreadable = 1` のメモを返さないので、古いビルドは新しい版を上書きしない。`setEngineState` はエンジンの状態と同時に `Body.formatVersion` を保存し、`engineState` は保存した版がコードの版より古い場合に nil を返す。更新後のビルドはエンジンを初期の状態で開始して全件を再取得し、`applyServer` の成功が `unreadable` を 0 に戻す。端末内の未送信の編集は、通常の衝突の規則で処理される。
+
+バックアップは、アプリを終了した状態でディレクトリの全体を複製する。復元は、アプリを終了した状態でディレクトリの全体を置換し、次の起動で P5 が `forgetServerVersions(of: nil)` と `setEngineState(nil)` を呼ぶ。
+
+## 同期用の永続データ
+
+変更の記録は操作の履歴ではなく、record ごとの `pending` の 1 ビットである。`CKSyncEngine` は `.saveRecord(recordID)` に対して現在の record の全体を要求するので、操作の順序を保存する必要が無い。
+
+`save` と `delete` は 1 つのトランザクションで、`note` の行の更新、メモの `pending = 1`、本文が参照する添付のうち `system_fields` が NULL の添付の `pending = 1` を実行する。どのメモも参照していない添付は送信しない。
+
+P5 が核を呼ぶ箇所は次の表で全部である。
+
+| `CKSyncEngine` の事象 | 核の呼び出し |
+|---|---|
+| 起動の直後、`save` と `delete` の直後、`applyServer` の直後 | `pendingItems()` の全件を `state.add(pendingRecordZoneChanges:)` に渡す。エンジンは重複を除去する |
+| `nextRecordZoneChangeBatch` | `beginSend`。nil の場合は `state.remove` を呼ぶ |
+| `sentRecordZoneChanges` の `savedRecords` | `applyServer` |
+| `failedRecordSaves` の `serverRecordChanged` | エラーの `serverRecord` を `applyServer` に渡す。添付の場合も同じで、同じ内容が既に存在するので成功として扱う |
+| `failedRecordSaves` の `unknownItem`、受信した record の削除 | `forgetServerVersions`。システムフィールドを消去して `pending = 1` にし、端末内のデータを再送信する |
+| `failedRecordSaves` の `zoneNotFound`、ゾーンの削除 | `.saveZone` を登録してから `forgetServerVersions(of: nil)` |
+| `fetchedRecordZoneChanges` の `modifications` | `applyServer`。`unsupportedFormat` の record は `markUnreadable` |
+| `applyServer` が例外を投げた | `setEngineState(nil)`。次の起動で全件を再取得する。受信した変更を保存できないまま、エンジンの状態だけが進行することを防止する |
+| `stateUpdate` | `setEngineState` |
+
+プロセスが終了する時点ごとの復元は次のとおりである。
+
+| 終了の時点 | 再起動の時点の状態 | 復元 |
+|---|---|---|
+| `save` のコミットの前 | メモの変更も送信待ちも無い | 復元の対象が無い |
+| `save` のコミットの後、`state.add` の前 | `pending = 1` が SQLite にある | 起動の直後の `pendingItems()` と `state.add` が登録する |
+| サーバーが保存を受理した後、`applyServer` の前 | `pending = 1`、`sent_revision` に送信した版がある | 受信か再送信の衝突で同じ版が戻る。規則 3 か規則 4 が適用され、複製は作成されない |
+| `applyServer` のコミットの後、`setEngineState` の前 | エンジンが同じ record を再度配信する | `pending = 0` なので規則 2 になり、同じ内容で上書きする |
+| blob の rename の後、行の挿入の前 | 行の無い blob が残る | 同じ画像の再取り込みは同じパスになる。処置は不要である |
+
+## 衝突の規則
+
+`applyServer(_ note:systemFields:)` は、1 つのトランザクションで `resolve` の判定と結果の書き込みを実行する。受信、送信の成功、送信の衝突の 3 つの経路が同じ関数を通過する。`resolve` は上の行から判定し、最初に成立した行の結果を返す。
+
+| 順序 | 条件 | 結果 | 理由 |
+|---|---|---|---|
+| 1 | 端末内に行が無い | `takeServer` | 新規の受信 |
+| 2 | 端末内に未送信の変更が無い | `takeServer` | 端末に失う変更が無い |
+| 3 | サーバーの版が端末内の版と等しい | `takeServer` | 自端末の送信が受理された |
+| 4 | サーバーの版が `sentRevisions` にある | `keepLocal` | 自端末の過去の送信が受理され、その後に編集した |
+| 5 | サーバーの版が `baseRevision` と等しい | `keepLocal` | サーバーは分岐の元から変化していない |
+| 6 | サーバーの版が削除済みで、端末内の版が削除済みでない | `keepLocal` | 編集が削除より優先する |
+| 7 | 端末内の版が削除済み | `takeServer` | 編集が削除より優先する。両方が削除済みの場合は結果が同じ |
+| 8 | 両方の本文が等しい | `takeServer` | 失う内容が無い |
+| 9 | 上のどれでもない | `keepBoth` | 両方が分岐の元から別々に変更された |
+
+どの結果でも、`system_fields` と `server_revision` をサーバーの版に更新する。`takeServer` は本文、時刻、版をサーバーの値にして `pending = 0` にする。`keepLocal` は本文を変更せず `pending = 1` を維持し、次の送信でサーバーを上書きする。`sent_revision` は、規則 4 では一致した 1 行だけを削除し、それ以外ではそのメモの全行を削除する。時刻は判定に使用しない。端末の時計の誤差で古い版が優先される事象を防止するためである。
+
+`keepBoth` は 1 つのトランザクションで次を書き込む。元の ID の行は、サーバーの版で置換して `pending = 0` にする。複製の行は、ID が `conflictCopyID(of: 元の ID, localRevision: 端末内の版)`、本文、時刻、版が端末内の値、`conflict` が分岐の元、サーバーの版、端末内の版の 3 つを保持し、`pending = 1` で送信される。同じ ID の行が既に存在する場合は書き込まない。存在の判定は削除済みの行を含む。利用者が複製を編集した後の再処理で、編集を上書きしないためである。
+
+版が増加しない根拠は 3 つある。処理は 1 つのトランザクションなので、途中の終了は処理の全体を取り消す。処理の後の元の行は `pending = 0` なので、同じサーバーの版の再配信は規則 2 になる。複製の ID は元の ID と端末内の版だけで決定するので、どの経路で同じ衝突を処理しても同じ行になる。
+
+削除は `deletedAt` を設定した保存として送信し、record の削除は送信しない。削除済みの行は本文と添付の参照を保持し、`notes(matching:)` は返さない。
+
+添付の `applyServer` は、実体が `blobs/` に無い場合だけファイルを取り込み、`pending = 0` にする。
+
+## 対応の表
+
+`CKRecord` への対応。ゾーンの ID は P5 が引数で指定する。この表は Development 用の案で、Production への昇格の前に本人の承認を得る。
+
+| record の種別 | フィールド | CloudKit の型 | 値 |
+|---|---|---|---|
+| `Note` | record の名前 | 文字列 | `NoteID` の文字列 |
+| `Note` | `formatVersion` | Int64 | `Body.formatVersion`。本文の復号の前に判定する |
+| `Note` | `body` | String、`encryptedValues` | 本文の JSON |
+| `Note` | `revision` | String | `RevisionID` の文字列 |
+| `Note` | `createdAt`、`modifiedAt` | Date | 利用者の操作の時刻 |
+| `Note` | `deletedAt` | Date | 削除済みでなければ設定しない |
+| `Note` | `conflictOriginalID`、`conflictBaseRevision`、`conflictServerRevision`、`conflictLocalRevision` | String | `ConflictOrigin` の各値。複製でなければ設定しない |
+| `Attachment` | record の名前 | 文字列 | `AttachmentID` の文字列 |
+| `Attachment` | `typeIdentifier` | String | UTType の識別子 |
+| `Attachment` | `asset` | `CKAsset` | `blobs/<ID>` のファイル |
+
+`record(for:systemFields:zoneID:)` は、`systemFields` がある場合はシステムフィールドから record を復元してフィールドを設定し、無い場合は新規の record を生成する。メモから添付への `CKRecord.Reference` は設定しない。
+
+Markdown への対応。生成のコードは P7 のパッケージが所有する。
+
+| モデル | Markdown |
+|---|---|
+| メモ 1 件 | ファイル 1 個。名前は `NoteID` の文字列に `.md` を付与する |
+| `id`、`createdAt`、`modifiedAt`、`conflict.originalID` | YAML の front matter の `id`、`created`、`modified`、`conflict_of`。時刻は ISO 8601 |
+| `Run.text` | CommonMark が記法として解釈する文字の前に `\` を付与する。対象は `\`、`` ` ``、`*`、`_`、`[`、`]`、`<`、`#` を含み、P7 で一覧を確定する。改行は変更しない |
+| `Run.image` | `![](attachments/<ID>.<拡張子>)`。拡張子は `typeIdentifier` から求める。実体が未受信の場合は `<!-- missing-attachment: <ID> -->` を併記する |
+| `Run.link` | `[表示文字列](<URL>)`。表示文字列が URL と等しい場合は `<URL>` |
+| 削除済みのメモ | ファイルを生成せず、既存のファイルを削除する |
+
+## テスト
+
+Swift Testing で作成し、macOS を対象にした `swift test` で実行する。`NoteStore` のテストはテストごとの一時ディレクトリを使用する。
+
+| 番号 | ターゲット | 検証する振る舞い |
+|---|---|---|
+| T01 | Model | `Body.init` が隣接するテキストを結合し、空のテキストを除去する |
+| T02 | Model | 見本のメモの JSON の往復で、テキスト、画像、リンクの順序と値が一致する |
+| T03 | Model | 未知のキーは `malformed`、新しい版は `unsupportedFormat` になる |
+| T04 | Model | `NoteID` と `RevisionID` は小文字の文字列と往復して大文字を拒否し、`AttachmentID` は既知の SHA-256 の値と一致する |
+| T05 | Model | `conflictCopyID` は同じ入力で同じ ID、異なる版で異なる ID を返し、UUID の版が 8 である |
+| T06 | Model | `resolve` が衝突の規則の 9 行を、各行で最初に成立する入力に対して表の結果で返す |
+| T07 | Model | `keepBoth` の複製が端末内の本文と、3 つの版を保持する `ConflictOrigin` を持つ |
+| T08 | Store | 見本のメモを保存し、ストアを開き直した後に同じ `Note` を取得できる |
+| T09 | Store | 同一の本文の `save` は版も `modifiedAt` も送信待ちも変更しない |
+| T10 | Store | `save` の直後にストアを破棄して開き直すと、メモと未受理の添付が `pendingItems()` に含まれ、添付が先に並ぶ |
+| T11 | Store | 同じ画像の 2 回の取り込みは同じ ID を返し、blob は 1 個である |
+| T12 | Store | 2 文字の日本語、大文字と小文字、全角と半角の検索語が一致し、削除済みのメモは一致しない |
+| T13 | Store | 未送信の変更が無いメモは、サーバーの版で上書きされる |
+| T14 | Store | 未送信の編集と内容が異なるサーバーの版で、元の ID がサーバーの版、複製が端末内の版になり、複製だけが送信待ちになる |
+| T15 | Store | 同じサーバーの版を 2 回適用しても、メモと送信待ちの件数が変化しない。ストアを開き直した後も同じである |
+| T16 | Store | 複製を編集した後に同じ衝突を再度処理しても、複製の本文が残る |
+| T17 | Store | `beginSend` の後に編集し、送信した版がサーバーから戻った場合、新しい編集が残り、複製は作成されない |
+| T18 | Store | 送信した版と端末内の版が等しい場合、`applyServer` の後に送信待ちが空になり、次の編集の `beginSend` が保存したシステムフィールドを返す |
+| T19 | Store | 未送信の編集がある状態で分岐の元の版を再度受信しても、編集が残り、複製は作成されない |
+| T20 | Store | 編集と削除の競合の 3 通りで、編集が残り、メモの件数が増加しない |
+| T21 | Store | 受信した添付のファイルが `blobs/` に複製され、ハッシュが一致しないファイルは拒否されて行もファイルも残らない |
+| T22 | Store | `forgetServerVersions` の後に、対象が送信待ちになり、システムフィールドが nil になる |
+| T23 | Store | `markUnreadable` のメモは `pendingItems` と `beginSend` から除外され、`applyServer` の成功で復帰する |
+| T24 | Store | エンジンの状態が往復し、nil の設定で消去され、古い本文の版で保存した状態は nil になる |
+| T25 | Store | 新規のディレクトリでスキーマが作成され、新しい `user_version` のファイルは拒否されて変更されない |
+| T26 | Store | 上限を超える本文の `save` は `bodyTooLarge` になり、何も書き込まれない |
+| T27 | Cloud | 複製と削除済みを含むメモが `CKRecord` と往復し、`body` が `encryptedValues` にだけ存在する |
+| T28 | Cloud | システムフィールドから復元した record が、同じ record の ID とゾーンを保持する |
+| T29 | Cloud | `formatVersion` が 2 の record は `unsupportedFormat` になる |
+| T30 | Cloud | 添付の record の `CKAsset` が blob のファイルを指し、逆変換で同じ `Attachment` になる |
+
+P1 の合格条件の「保存と送信待ちの登録の間の終了」は T10 が検証する。
+
+## 省略した機能と追加の条件
+
+- 添付の record と blob の削除、削除済みのメモの record の削除は実装しない。追加する条件は、`blobs/` の合計が実測で 1 GB を超えた時点か、iCloud の容量の警告が表示された時点である。
+- 変更の通知の API は作成しない。P3 で、同期の適用の後に一覧を再読込する契機が必要になった時点で追加する。
+- iCloud のアカウントの切り替えの処理は P5 の設計で決定する。別のアカウントに本人のメモを送信しないために、同期を開始したアカウントの識別子を `meta` に保存して起動時に照合する案を候補とする。`meta` はキーと値の表なので、スキーマの移行は不要である。
+
+## 設計の経緯
+
+pstack の `arena` の手順で、Fable 5.2、Opus 5.5、Gemini 4 Neon の 3 つが同じ課題の設計書を作成し、Codex の `gpt-6.2-sol` が 6 つの基準で採点した。
+
+| 項目 | 内容 |
+|---|---|
+| 土台 | Fable 5.2 の案。サーバーの版の適用が 1 つの関数に集約され、公開の API が最小だった。採点者の推奨と一致した |
+| Opus 5.5 の案から移植 | 保存ごとの版の ID と `ConflictOrigin`。土台は CloudKit の更新日時の大小と内容のハッシュで自端末の送信を判別していたが、更新日時の単調な増加は Apple の仕様で確認できず、内容のハッシュは他の端末が同じ内容を送信した場合にも一致する。時刻のミリ秒への切り捨ても移植した |
+| Gemini 4 Neon の案から移植 | 画像の書き込みの `fsync` の順序と、Markdown での未受信の添付の明示 |
+| 採用しなかった要素 | 削除で本文を空にする規則。FTS5 と LIKE の併用。画像の寸法とキャプション。読めない record の保留用の表。エンジンに登録済みかを記録する列 |
+| 採点者が挙げた 3 案に共通する抜け | ゾーンの再作成、受信の保存に失敗した場合の再取得、読めない版を受信した古いビルドの送信の停止、Markdown のエスケープを反映した。アカウントの切り替えは P5 の設計に送った |
+
+## 未確認
+
+- `CKSyncEngine` が、同じ record の古い版を新しい版の後に配信することがあるか。ある場合、規則 2 が新しい版を古い版で上書きする。確認方法は P0b の試作で、該当する場合は変更タグの照合を `applyServer` の内部に追加する。
+- record の上限の 1 MB という値。`Body.maxEncodedBytes` はこの値を前提にしている。確認方法は Apple の公式ドキュメント。
+- バックアップから復元した後の再同期の挙動。確認方法は P5 の実機の確認。
+- `body` を `encryptedValues` に置く場合の制約。確認方法は P0b の試作。
