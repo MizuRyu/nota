@@ -88,7 +88,7 @@ public enum Outgoing: Sendable {
 }
 public enum Applied: Equatable, Sendable { case tookServer, keptLocal, keptBoth(copy: NoteID) }
 public enum StoreError: Error {
-    case newerSchema(found: Int), bodyTooLarge, attachmentHashMismatch
+    case newerSchema(found: Int), bodyTooLarge, attachmentHashMismatch, attachmentFileMissing
     case sqlite(code: Int32, message: String)
 }
 public actor NoteStore {
@@ -186,7 +186,7 @@ CREATE TABLE attachment (id TEXT PRIMARY KEY, type_identifier TEXT NOT NULL) STR
 CREATE TABLE sync_record (                -- メモと添付の両方。行は note か attachment と 1 対 1
   record_name     TEXT PRIMARY KEY,
   kind            INTEGER NOT NULL,       -- 0 はメモ、1 は添付
-  pending         INTEGER NOT NULL,       -- 1 は未送信の保存がある
+  pending         INTEGER NOT NULL,       -- 1 は未送信の保存がある。メモだけ。添付は参照から求める
   unreadable      INTEGER NOT NULL DEFAULT 0, -- 1 は、このビルドが読めない版をサーバーが保持している
   system_fields   BLOB,                   -- 最後に受理された record。NULL は未受理
   server_revision TEXT                    -- 最後に受理されたサーバーの版。メモだけ
@@ -208,11 +208,11 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB) STRICT;  -- engine_state、
 
 | 版 | 保持する場所 | 上げる条件 | 移行の方法 |
 |---|---|---|---|
-| SQLite のスキーマ | `PRAGMA user_version` | テーブルと列の変更 | `init` が、番号順の移行を 1 つのトランザクションで実行する。実行の前に WAL を反映し、`scheda.sqlite.v<旧版>.bak` に複製する。コードより新しい版のファイルは `newerSchema` で拒否し、書き込まない |
-| 本文の形式 | record の `formatVersion` | run の種別とキーの変更 | 読み込みは過去の全部の版に対応し、書き込みは最新の版だけにする |
+| SQLite のスキーマ | `PRAGMA user_version` | テーブルと列の変更 | `init` が、番号順の移行を 1 つのトランザクションで実行する。コードより新しい版のファイルは `newerSchema` で拒否し、書き込まない。移行の前の複製は、最初の移行を追加する時点で、SQLite のバックアップ用の API を使用して実装し、テストを追加する。ファイルの複製は、WAL の反映が完了していない場合にコミット済みの変更を欠落させる |
+| 本文の形式 | record の `formatVersion` | run の種別とキーの変更 | record の読み込みは過去の全部の版に対応し、書き込みは最新の版だけにする。端末内の `body` の列は版を保持しないので、同時に追加するスキーマの移行で全部の行を最新の版に書き換える |
 | record の定義 | CloudKit のスキーマ | フィールドの追加 | 追加だけを行う。確定は P5 の承認の事項である |
 
-このビルドが読めない版の record を受信した場合、P5 は `markUnreadable` を呼ぶ。`pendingItems` と `beginSend` は `unreadable = 1` のメモを返さないので、古いビルドは新しい版を上書きしない。`setEngineState` はエンジンの状態と同時に `Body.formatVersion` を保存し、`engineState` は保存した版がコードの版より古い場合に nil を返す。更新後のビルドはエンジンを初期の状態で開始して全件を再取得し、`applyServer` の成功が `unreadable` を 0 に戻す。端末内の未送信の編集は、通常の衝突の規則で処理される。
+このビルドが読めない版の record を受信した場合、P5 は `markUnreadable` を呼ぶ。`pendingItems` と `beginSend` は `unreadable = 1` のメモを返さないので、古いビルドは新しい版を上書きしない。`setEngineState` はエンジンの状態と同時に `Body.formatVersion` を保存し、`engineState` は保存した版がコードの版より古い場合に nil を返す。更新後のビルドはエンジンを初期の状態で開始して全件を再取得し、`applyServer` の成功が `unreadable` を 0 に戻す。`forgetServerVersions` も `unreadable` を 0 に戻す。ゾーンの消失の後は、保留を解除する record がサーバーに存在しないためである。システムフィールドの無い保存は、サーバーに record が残っている場合に `serverRecordChanged` で失敗するので、読めない版を上書きしない。端末内の未送信の編集は、通常の衝突の規則で処理される。
 
 バックアップは、アプリを終了した状態でディレクトリの全体を複製する。復元は、アプリを終了した状態でディレクトリの全体を置換し、次の起動で P5 が `forgetServerVersions(of: nil)` と `setEngineState(nil)` を呼ぶ。
 
@@ -220,7 +220,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB) STRICT;  -- engine_state、
 
 変更の記録は操作の履歴ではなく、record ごとの `pending` の 1 ビットである。`CKSyncEngine` は `.saveRecord(recordID)` に対して現在の record の全体を要求するので、操作の順序を保存する必要が無い。
 
-`save` と `delete` は 1 つのトランザクションで、`note` の行の更新、メモの `pending = 1`、本文が参照する添付のうち `system_fields` が NULL の添付の `pending = 1` を実行する。どのメモも参照していない添付は送信しない。
+`save` と `delete` は 1 つのトランザクションで、`note` の行の更新とメモの `pending = 1` を実行する。添付の送信待ちは保存せず、`system_fields` が NULL の添付を、削除済みを含むメモの本文が参照しているかどうかから求める。どのメモも参照していない添付は送信しない。参照の追加と取り込みの順序、参照の消去のどれでも、送信待ちは参照と一致する。
 
 P5 が核を呼ぶ箇所は次の表で全部である。
 
@@ -232,8 +232,9 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 | `failedRecordSaves` の `serverRecordChanged` | エラーの `serverRecord` を `applyServer` に渡す。添付の場合も同じで、同じ内容が既に存在するので成功として扱う |
 | `failedRecordSaves` の `unknownItem`、受信した record の削除 | `forgetServerVersions`。システムフィールドを消去して `pending = 1` にし、端末内のデータを再送信する |
 | `failedRecordSaves` の `zoneNotFound`、ゾーンの削除 | `.saveZone` を登録してから `forgetServerVersions(of: nil)` |
+| ゾーンの ID の変更 | `forgetServerVersions(of: nil)`。`SchedaCloud` は、システムフィールドの record の ID が引数のゾーンと一致しない場合に例外を投げる |
 | `fetchedRecordZoneChanges` の `modifications` | `applyServer`。`unsupportedFormat` の record は `markUnreadable` |
-| `applyServer` が例外を投げた | `setEngineState(nil)`。次の起動で全件を再取得する。受信した変更を保存できないまま、エンジンの状態だけが進行することを防止する |
+| `applyServer` が例外を投げた | `setEngineState(nil)` を呼び、そのエンジンからの後続の `stateUpdate` を保存しない。次の起動で全件を再取得する。受信した変更を保存できないまま、エンジンの状態だけが進行することを防止する |
 | `stateUpdate` | `setEngineState` |
 
 プロセスが終了する時点ごとの復元は次のとおりである。
@@ -253,7 +254,7 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 | 順序 | 条件 | 結果 | 理由 |
 |---|---|---|---|
 | 1 | 端末内に行が無い | `takeServer` | 新規の受信 |
-| 2 | 端末内に未送信の変更が無い | `takeServer` | 端末に失う変更が無い |
+| 2 | 端末内に未送信の変更が無い。または、端末内の版が生成時のままの複製である | `takeServer` | 端末に失う変更が無い。生成時のままの複製は、`conflict.localRevision` が版と等しいメモである。バックアップの復元の後に同じ衝突を再度処理すると、サーバーが保持する複製の編集や削除と、再生成した複製が対面する |
 | 3 | サーバーの版が端末内の版と等しい | `takeServer` | 自端末の送信が受理された |
 | 4 | サーバーの版が `sentRevisions` にある | `keepLocal` | 自端末の過去の送信が受理され、その後に編集した |
 | 5 | サーバーの版が `baseRevision` と等しい | `keepLocal` | サーバーは分岐の元から変化していない |
@@ -270,7 +271,7 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 
 削除は `deletedAt` を設定した保存として送信し、record の削除は送信しない。削除済みの行は本文と添付の参照を保持し、`notes(matching:)` は返さない。
 
-添付の `applyServer` は、実体が `blobs/` に無い場合だけファイルを取り込み、`pending = 0` にする。
+添付の `applyServer` は、実体が `blobs/` に無い場合だけファイルを取り込み、システムフィールドを保存する。実体もファイルも無い場合は `attachmentFileMissing` を投げ、行を作成しない。添付の行は、実体と同時にだけ存在する。
 
 ## 対応の表
 
@@ -335,18 +336,24 @@ Swift Testing で作成し、macOS を対象にした `swift test` で実行す�
 | T25 | Store | 新規のディレクトリでスキーマが作成され、新しい `user_version` のファイルは拒否されて変更されない |
 | T26 | Store | 上限を超える本文の `save` は `bodyTooLarge` になり、何も書き込まれない |
 | T27 | Cloud | 複製と削除済みを含むメモが `CKRecord` と往復し、`body` が `encryptedValues` にだけ存在する |
-| T28 | Cloud | システムフィールドから復元した record が、同じ record の ID とゾーンを保持する |
+| T28 | Cloud | システムフィールドから復元した record が、同じ record の ID とゾーンを保持し、別のゾーンの指定は拒否される |
 | T29 | Cloud | `formatVersion` が 2 の record は `unsupportedFormat` になる |
 | T30 | Cloud | 添付の record の `CKAsset` が blob のファイルを指し、逆変換で同じ `Attachment` になる |
 | T31 | Store | 送信の結果が未確定の間に分岐の元の版を再度受信し、その後に編集しても、送信した版が戻った時点で複製は作成されない |
+| T32 | Store | 生成時のままの複製は、サーバーが保持する同じ複製の編集で置換され、メモの件数が増加しない |
+| T33 | Store | 生成時のままの複製は、サーバーが保持する同じ複製の削除で削除され、再送信されない |
+| T34 | Store | 読めない版として保留したメモは、`forgetServerVersions` の後に送信待ちに復帰する |
+| T35 | Store | 実体もファイルも無い添付の適用は拒否され、行が残らない |
+| T36 | Store | 添付の送信待ちは、未受理の添付をメモが参照しているかどうかと常に一致する |
+| T37 | Store | `save` の直後にプロセスが強制終了しても、メモと送信待ちが残る。別のプロセス `SchedaCrashProbe` を SIGKILL で終了させて検証する |
 
-P1 の合格条件の「保存と送信待ちの登録の間の終了」は T10 が検証する。
+P1 の合格条件の「保存と送信待ちの登録の間の終了」は T10 と T37 が検証する。コミットの途中の終了は検証していない。本文と送信待ちが同じトランザクションであることを根拠にする。
 
 ## 省略した機能と追加の条件
 
 - 添付の record と blob の削除、削除済みのメモの record の削除は実装しない。追加する条件は、`blobs/` の合計が実測で 1 GB を超えた時点か、iCloud の容量の警告が表示された時点である。
 - 変更の通知の API は作成しない。P3 で、同期の適用の後に一覧を再読込する契機が必要になった時点で追加する。
-- iCloud のアカウントの切り替えの処理は P5 の設計で決定する。別のアカウントに本人のメモを送信しないために、同期を開始したアカウントの識別子を `meta` に保存して起動時に照合する案を候補とする。`meta` はキーと値の表なので、スキーマの移行は不要である。
+- iCloud のアカウントの切り替えの処理は P5 の設計で決定する。別のアカウントに本人のメモを送信しないために、同期を開始したアカウントの識別子を `meta` に保存して起動時に照合する案を候補とする。`meta` はキーと値の表なので、スキーマの移行は不要である。アカウントの照合は、送信待ちの登録より先に実行する。
 
 ## 設計の経緯
 
@@ -359,10 +366,11 @@ pstack の `arena` の手順で、Fable 5.2、Opus 5.5、Gemini 4 Neon の 3 つ
 | Gemini 4 Neon の案から移植 | 画像の書き込みの `fsync` の順序と、Markdown での未受信の添付の明示 |
 | 採用しなかった要素 | 削除で本文を空にする規則。FTS5 と LIKE の併用。画像の寸法とキャプション。読めない record の保留用の表。エンジンに登録済みかを記録する列 |
 | 採点者が挙げた 3 案に共通する抜け | ゾーンの再作成、受信の保存に失敗した場合の再取得、読めない版を受信した古いビルドの送信の停止、Markdown のエスケープを反映した。アカウントの切り替えは P5 の設計に送った |
+| 実装のレビュー | Codex の `gpt-6.2-sol` が実装を確認し、不具合 4 件を再現した。復元の後の複製の増加、ゾーンの消失の後に保留が解除されない事象、実体の無い添付の受理、添付の送信待ちと参照の不一致である。テスト T32 から T36 で再現してから修正した |
 
 ## 未確認
 
-- `CKSyncEngine` が、同じ record の古い版を新しい版の後に配信することがあるか。ある場合、規則 2 が新しい版を古い版で上書きする。確認方法は P0b の試作で、該当する場合は変更タグの照合を `applyServer` の内部に追加する。
+- `CKSyncEngine` が、同じ record の古い版を新しい版の後に配信することがあるか。ある場合、規則 2 が新しい版を古い版で上書きする。`applyServer` を A、B、A の順で呼ぶと本文が A に戻ることは再現済みである。確認方法は P0b の試作である。変更タグと版の ID で判定できるのは同じ版かどうかまでで、新旧は判定できない。配信の順序が保証されない場合は、P5 がサーバーの現行の版を再取得する。
 - record の上限の 1 MB という値。`Body.maxEncodedBytes` はこの値を前提にしている。確認方法は Apple の公式ドキュメント。
 - バックアップから復元した後の再同期の挙動。確認方法は P5 の実機の確認。
 - `body` を `encryptedValues` に置く場合の制約。確認方法は P0b の試作。
