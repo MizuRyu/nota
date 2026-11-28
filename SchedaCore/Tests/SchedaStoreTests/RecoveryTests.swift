@@ -83,7 +83,7 @@ struct RecoveryTests {
         // 参照が先、取り込みが後
         try await store.save(SampleNote.body, for: id, at: date)
         #expect(try await store.pendingItems() == [.note(id)])
-        try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
+        _ = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
         #expect(try await store.pendingItems() == [.attachment(imageID), .note(id)])
 
         // 参照が消えた添付は送信しない
