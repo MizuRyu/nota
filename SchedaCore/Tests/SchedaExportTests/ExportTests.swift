@@ -1,0 +1,120 @@
+import Foundation
+@testable import SchedaExport
+import SchedaFixtures
+import SchedaModel
+import SchedaStore
+import Testing
+
+struct ExportTests {
+    let workspace = Workspace()
+    let image = AttachmentID(contentOf: SampleNote.image)
+
+    @Test("E04 書き出しで、実体が未受信の画像は missing-attachment のコメントになり、件数に数えられる")
+    func missingAttachmentFile() async throws {
+        let store = try workspace.open()
+        let id = NoteID()
+        try await store.save(SampleNote.body, for: id)
+
+        let summary = try await workspace.export(from: store)
+
+        #expect(summary == ExportSummary(notes: 1, written: 1, removed: 0, missingAttachments: 1))
+        let document = try workspace.contents(of: "notes/\(id).md")
+        #expect(document.contains("<!-- missing-attachment: \(image) -->"))
+        #expect(!document.contains("!["))
+        #expect(try workspace.names(in: "attachments").isEmpty)
+    }
+
+    @Test("E05 書き出しの後に、notes/ のファイルの集合が削除済みでないメモの ID の集合と一致し、画像のファイルが attachments/ に存在して内容が一致する")
+    func files() async throws {
+        let store = try workspace.open()
+        _ = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
+        let sample = NoteID(), plain = NoteID(), deleted = NoteID()
+        try await store.save(SampleNote.body, for: sample)
+        try await store.save(text("別のメモ"), for: plain)
+        try await store.save(text("削除したメモ"), for: deleted)
+        try await store.delete(deleted)
+
+        let summary = try await workspace.export(from: store)
+
+        #expect(summary == ExportSummary(notes: 2, written: 3, removed: 0, missingAttachments: 0))
+        #expect(try workspace.names(in: "notes") == ["\(sample).md", "\(plain).md"])
+        #expect(try workspace.names(in: "attachments") == ["\(image).png"])
+        #expect(try Data(contentsOf: workspace.file("attachments/\(image).png")) == SampleNote.image)
+        #expect(try workspace.contents(of: "notes/\(sample).md").contains("![](../attachments/\(image).png)"))
+    }
+
+    @Test("E06 内容が変化していない再実行は written が 0 で、ファイルの更新時刻が変化しない")
+    func unchanged() async throws {
+        let store = try workspace.open()
+        _ = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
+        try await store.save(SampleNote.body, for: NoteID())
+        _ = try await workspace.export(from: store)
+        try workspace.backdate()
+        let before = try workspace.modificationDates()
+
+        let summary = try await workspace.export(from: store)
+
+        #expect(summary == ExportSummary(notes: 1, written: 0, removed: 0, missingAttachments: 0))
+        #expect(before.count == 2)
+        #expect(try workspace.modificationDates() == before)
+    }
+
+    @Test("E07 メモの編集の後の再実行で、そのメモのファイルだけが更新され、古い本文が残らない")
+    func edited() async throws {
+        let store = try workspace.open()
+        let edited = NoteID(), other = NoteID()
+        try await store.save(text("古い本文"), for: edited)
+        try await store.save(text("別のメモ"), for: other)
+        _ = try await workspace.export(from: store)
+        try workspace.backdate()
+
+        try await store.save(text("新しい本文"), for: edited)
+        let summary = try await workspace.export(from: store)
+
+        #expect(summary == ExportSummary(notes: 2, written: 1, removed: 0, missingAttachments: 0))
+        let dates = try workspace.modificationDates()
+        #expect(dates["notes/\(edited).md"] != past)
+        #expect(dates["notes/\(other).md"] == past)
+        let document = try workspace.contents(of: "notes/\(edited).md")
+        #expect(document.contains("新しい本文"))
+        #expect(!document.contains("古い本文"))
+    }
+
+    @Test("E08 メモの削除の後の再実行で、そのメモのファイルと、参照されなくなった画像のファイルが削除される")
+    func deleted() async throws {
+        let store = try workspace.open()
+        _ = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
+        let deleted = NoteID(), kept = NoteID()
+        try await store.save(SampleNote.body, for: deleted)
+        try await store.save(text("残すメモ"), for: kept)
+        _ = try await workspace.export(from: store)
+        #expect(try workspace.names(in: "attachments") == ["\(image).png"])
+
+        try await store.delete(deleted)
+        let summary = try await workspace.export(from: store)
+
+        #expect(summary == ExportSummary(notes: 1, written: 0, removed: 2, missingAttachments: 0))
+        #expect(try workspace.names(in: "notes") == ["\(kept).md"])
+        #expect(try workspace.names(in: "attachments").isEmpty)
+    }
+
+    @Test("E09 衝突の複製は独立したファイルになり、front matter の conflict_of と索引の conflict_of が元のメモの ID である")
+    func conflictCopy() async throws {
+        let store = try workspace.open()
+        let original = NoteID()
+        try await store.save(text("端末の編集"), for: original, at: date)
+        let server = Note(id: original, body: text("サーバーの編集"), revision: RevisionID(), createdAt: date,
+                          modifiedAt: date.addingTimeInterval(60))
+        let applied = try await store.applyServer(server, systemFields: Data("system-fields".utf8))
+        guard case .keptBoth(let copy) = applied else {
+            Issue.record("複製が作成されない: \(applied)")
+            return
+        }
+
+        _ = try await workspace.export(from: store)
+
+        #expect(try workspace.names(in: "notes") == ["\(original).md", "\(copy).md"])
+        #expect(try workspace.contents(of: "notes/\(copy).md").contains("\nconflict_of: \(original)\n"))
+        #expect(try !workspace.contents(of: "notes/\(original).md").contains("conflict_of"))
+    }
+}
