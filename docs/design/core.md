@@ -95,7 +95,7 @@ public actor NoteStore {
     public init(directory: URL) throws      // 作成、移行、tmp/ の消去を実行する
 
     // 編集と表示
-    public func save(_ body: Body, for id: NoteID, at date: Date = .now) throws
+    public func save(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, at date: Date = .now) throws -> Saved
     public func delete(_ id: NoteID, at date: Date = .now) throws
     public func note(_ id: NoteID) throws -> Note?
     public func notes(matching query: String = "") throws -> [Note]
@@ -131,7 +131,24 @@ public func recordID(of item: SyncItem, zoneID: CKRecordZone.ID) -> CKRecord.ID
 public func systemFields(of record: CKRecord) -> Data
 ```
 
-`save` は新規の作成と更新を兼用する。保存済みの本文と同一の `save` は何も変更しない。この規則で、自動保存が送信待ちを増加させない。削除済みのメモへの `save` はメモを復活させる。`beginSend` は、メモとシステムフィールドの読み出しと、送信した版の記録を 1 つのトランザクションで実行する。
+`save` は新規の作成と更新を兼用する。`revision` は、編集画面が本文を読み込んだ時点の版である。判定と書き込みは 1 つのトランザクションで行う。
+
+```swift
+public enum Saved: Equatable, Sendable {
+    case saved(RevisionID)       // 置換した。編集画面は次の保存にこの版を渡す
+    case unchanged(RevisionID)   // 本文が同じで何も変更しなかった
+    case forked(NoteID)          // 読み込んだ後に別の版が保存されていたので、本文を衝突の複製として保存した
+}
+```
+
+| 行の状態 | 結果 |
+|---|---|
+| 行が無い | 新規に作成して `saved` |
+| 行の版が `revision` と等しい | 本文が同じなら `unchanged`、異なれば置換して `saved`。削除済みの行は復活する |
+| 行の版が `revision` と異なり、本文が同じで、削除済みでない | `unchanged` |
+| 行の版が `revision` と異なる。上の行以外 | 元の行を変更せず、本文を衝突の複製として保存して `forked`。複製の ID と `ConflictOrigin` は衝突の規則の `keepBoth` と同じ規則で作る |
+
+読み込んだ版を受け取る理由は、編集画面が読み込んだ後に同期が適用したサーバーの版を、古い本文で警告無しに置換しないためである。版を受け取らない `save` で置換すると、次の送信は規則 5 で `keepLocal` になり、相手の端末の編集が消える。`beginSend` は、メモとシステムフィールドの読み出しと、送信した版の記録を 1 つのトランザクションで実行する。
 
 ## ID
 
@@ -349,6 +366,7 @@ Swift Testing で作成し、macOS を対象にした `swift test` で実行す�
 | T38 | Store | 復元の後に、受理済みのままの版は、サーバーの新しい編集で置換され、複製は作成されない |
 | T39 | Store | 復元の後に、受理済みのままの版は、サーバーの削除で削除され、再送信されない |
 | T40 | Store | 取り込みが先、参照が後の添付は送信待ちになり、参照が消えると送信待ちから外れる |
+| T41 から T45 | Store | `save` の読み込んだ版の判定。一致する版での置換、異なる版での複製の作成と元の行の不変、本文が同じ場合の `unchanged`、新規、削除済みの行 |
 
 P1 の合格条件の「保存と送信待ちの登録の間の終了」は T10 と T37 が検証する。コミットの途中の終了は検証していない。本文と送信待ちが同じトランザクションであることを根拠にする。
 
