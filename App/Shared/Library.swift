@@ -19,7 +19,8 @@ final class Library {
     /// 保存、削除、同期の適用が完了するたびに呼ぶ
     @ObservationIgnored var didWrite: () -> Void = {}
     @ObservationIgnored var sync: Sync?
-    @ObservationIgnored private var draft: (id: NoteID, body: Body)?
+    @ObservationIgnored private var draft: (id: NoteID, body: Body, loaded: Loaded?)?
+    @ObservationIgnored private var loaded: Loaded?
     @ObservationIgnored private var autosave: Task<Void, Never>?
     @ObservationIgnored private var writing: Task<Void, Never>?
     @ObservationIgnored private var reloads = 0
@@ -59,7 +60,7 @@ final class Library {
     /// 編集の 1 秒後に保存する
     func edit(_ body: Body, of id: NoteID) {
         if draft?.id != id { flush() }
-        draft = (id, body)
+        draft = (id, body, loaded?.editor == id ? loaded : nil)
         autosave?.cancel()
         autosave = Task {
             try? await Task.sleep(for: .seconds(1))
@@ -71,7 +72,7 @@ final class Library {
         autosave?.cancel()
         guard let draft else { return }
         self.draft = nil
-        write { store in _ = try await store.save(draft.body, for: draft.id, basedOn: store.note(draft.id)?.revision) }
+        write { [self] _ in try await save(draft.body, of: draft.id, in: draft.loaded) }
     }
 
     /// 開始した書き込みがすべて完了するまで待つ
@@ -82,6 +83,12 @@ final class Library {
     func note(_ id: NoteID) async -> Note? {
         await written()
         return await attempt { try await store.note(id) } ?? nil
+    }
+
+    /// 編集画面が本文を表示した時点で呼ぶ。以後の編集画面の保存は、note の版を読み込んだ時点の版として渡す。
+    /// reload は、同期がこのメモの別の版を適用し、未保存の入力が無い場合に呼ぶ
+    func didLoad(_ note: Note, reload: @escaping () -> Void) {
+        loaded = Loaded(editor: note.id, revision: note.revision, reload: reload)
     }
 
     func attachment(_ id: AttachmentID) async -> Attachment? {
@@ -101,6 +108,11 @@ final class Library {
     func syncDidApply() async {
         await reload()
         didWrite()
+        // note は保存中の書き込みの完了を待つ。保存中の入力は、保存が版を比較して複製にする
+        guard let loaded, loaded.editor == selection, loaded.note == selection,
+              let current = await note(loaded.note), current.revision != loaded.revision,
+              draft == nil, self.loaded === loaded else { return }
+        loaded.reload()
     }
 
     // why: 自動保存、画面を離れるときの保存、削除が同じメモに続けて届くので、開始の順に 1 件ずつ書き込む
@@ -112,6 +124,21 @@ final class Library {
             await sync?.registerPending()
             await reload()
             didWrite()
+        }
+    }
+
+    private func save(_ body: Body, of id: NoteID, in loaded: Loaded?) async throws {
+        let target = loaded?.note ?? id
+        switch try await store.save(body, for: target, basedOn: loaded?.revision) {
+        case .saved(let revision), .unchanged(let revision):
+            loaded?.revision = revision
+        case .forked(let copy):
+            // 同じ編集画面の続きの入力も複製に保存し、利用者が自分の本文の続きを複製で編集できるようにする
+            if let loaded, let note = try await store.note(copy) {
+                loaded.note = copy
+                loaded.revision = note.revision
+            }
+            if selection == target { selection = copy }
         }
     }
 
@@ -130,5 +157,23 @@ final class Library {
             failure = String(describing: error)
             return nil
         }
+    }
+}
+
+/// 編集画面が読み込んだメモと、保存に渡す読み込んだ時点の版。保存のたびに保存した版に進める
+// why: 読み込むたびに作り直す。読み直しより前の入力の保存が、読み直しより前の版を渡すようにするため
+@MainActor
+private final class Loaded {
+    let editor: NoteID
+    /// 保存先。保存が複製を作った後は複製
+    var note: NoteID
+    var revision: RevisionID
+    let reload: () -> Void
+
+    init(editor: NoteID, revision: RevisionID, reload: @escaping () -> Void) {
+        self.editor = editor
+        note = editor
+        self.revision = revision
+        self.reload = reload
     }
 }

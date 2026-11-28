@@ -20,7 +20,10 @@ final class EditorController: NSObject {
         self.id = id
     }
 
+    /// 最初の表示と、同期がメモの別の版を適用した後の読み直しで呼ぶ
     func load(into textView: PlatformTextView) async {
+        let storage = storage(of: textView)
+        let shown = BodyText.body(from: storage)
         guard let note = await library.note(id) else { return }
         var contents: [AttachmentID: (data: Data, typeIdentifier: String)] = [:]
         for attachmentID in note.body.attachmentIDs {
@@ -29,9 +32,15 @@ final class EditorController: NSObject {
                   let data = try? Data(contentsOf: file) else { continue }
             contents[attachmentID] = (data, attachment.typeIdentifier)
         }
-        storage(of: textView).setAttributedString(BodyText.attributedString(for: note.body) { contents[$0] })
+        // why: 読み込みの間の入力と変換中の文字列を消去しない。読み直さなければ、次の保存が読み込んだ版を比較して複製にする
+        guard !isComposing(textView), BodyText.body(from: storage) == shown else { return }
+        storage.setAttributedString(BodyText.attributedString(for: note.body) { contents[$0] })
         textView.typingAttributes = BodyText.baseAttributes
         textView.isEditable = true
+        library.didLoad(note) { [weak self, weak textView] in
+            guard let self, let textView else { return }
+            Task { await self.load(into: textView) }
+        }
         guard note.body.runs.isEmpty else { return }
         #if os(macOS)
         textView.window?.makeFirstResponder(textView)
