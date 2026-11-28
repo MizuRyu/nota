@@ -33,10 +33,8 @@ actor Sync: CKSyncEngineDelegate {
             // 保存した状態を読めない場合は、初期の状態から全件を再取得する。適用は同じ版の再受信で変化しない
             Self.log.error("エンジンの状態を読めない: \(String(describing: error), privacy: .public)")
         }
-        let engine = CKSyncEngine(.init(database: container.privateCloudDatabase, stateSerialization: state, delegate: self))
-        self.engine = engine
-        engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
-        await registerPending()
+        engine = CKSyncEngine(.init(database: container.privateCloudDatabase, stateSerialization: state, delegate: self))
+        await registerZoneAndPending()
     }
 
     /// 送信待ちの全件をエンジンに登録する。エンジンは重複を除去する
@@ -69,6 +67,13 @@ actor Sync: CKSyncEngineDelegate {
             case .sentRecordZoneChanges(let sent):
                 let failed = sent.failedRecordSaves.map { (record: $0.record, error: $0.error) }
                 if try await applySent(saved: sent.savedRecords, failed: failed) { try await zoneLost(syncEngine) }
+            case .sentDatabaseChanges(let sent):
+                // エンジンは再試行できる失敗を登録に残す。残さなかった失敗の後は、record の保存が zoneNotFound で失敗し、
+                // zoneLost がゾーンの保存を登録し直す
+                for failure in sent.failedZoneSaves {
+                    Self.log.error("ゾーンを作成できない: \(String(describing: failure), privacy: .public)")
+                }
+                return
             default:
                 return
             }
@@ -178,12 +183,18 @@ actor Sync: CKSyncEngineDelegate {
         switch change {
         case .signIn(currentUser: let user), .switchAccounts(previousUser: _, currentUser: let user):
             guard await admit(user) else { return await stopForAccount() }
-            await registerPending()
+            // why: エンジンはアカウントの変更で、登録済みのゾーンとレコードの変更を消去する
+            await registerZoneAndPending()
         case .signOut:
             return
         @unknown default:
             return
         }
+    }
+
+    private func registerZoneAndPending() async {
+        engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
+        await registerPending()
     }
 
     /// ゾーンが無い。ゾーンを作成し直し、端末内の全件を再送信する
