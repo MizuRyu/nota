@@ -226,10 +226,10 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 
 | `CKSyncEngine` の事象 | 核の呼び出し |
 |---|---|
-| 起動の直後、`save` と `delete` の直後、`applyServer` の直後 | `pendingItems()` の全件を `state.add(pendingRecordZoneChanges:)` に渡す。エンジンは重複を除去する |
+| 起動の直後。`save`、`delete`、`importAttachment`、`applyServer`、`forgetServerVersions` の直後 | `pendingItems()` の全件を `state.add(pendingRecordZoneChanges:)` に渡す。エンジンは重複を除去する。`importAttachment` は、先に保存したメモが参照している添付を送信待ちにする |
 | `nextRecordZoneChangeBatch` | `beginSend`。nil の場合は `state.remove` を呼ぶ |
 | `sentRecordZoneChanges` の `savedRecords` | `applyServer` |
-| `failedRecordSaves` の `serverRecordChanged` | エラーの `serverRecord` を `applyServer` に渡す。添付の場合も同じで、同じ内容が既に存在するので成功として扱う |
+| `failedRecordSaves` の `serverRecordChanged` | エラーの `serverRecord` を `applyServer` に渡す。`serverRecord` が `unsupportedFormat` の場合は `markUnreadable`。添付の場合も同じで、同じ内容が既に存在するので成功として扱う |
 | `failedRecordSaves` の `unknownItem`、受信した record の削除 | `forgetServerVersions`。システムフィールドを消去して `pending = 1` にし、端末内のデータを再送信する |
 | `failedRecordSaves` の `zoneNotFound`、ゾーンの削除 | `.saveZone` を登録してから `forgetServerVersions(of: nil)` |
 | ゾーンの ID の変更 | `forgetServerVersions(of: nil)`。`SchedaCloud` は、システムフィールドの record の ID が引数のゾーンと一致しない場合に例外を投げる |
@@ -254,7 +254,7 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 | 順序 | 条件 | 結果 | 理由 |
 |---|---|---|---|
 | 1 | 端末内に行が無い | `takeServer` | 新規の受信 |
-| 2 | 端末内に未送信の変更が無い。または、端末内の版が生成時のままの複製である | `takeServer` | 端末に失う変更が無い。生成時のままの複製は、`conflict.localRevision` が版と等しいメモである。バックアップの復元の後に同じ衝突を再度処理すると、サーバーが保持する複製の編集や削除と、再生成した複製が対面する |
+| 2 | 端末内に未送信の変更が無い。または、端末内の版が受理済みのままである。または、端末内の版が生成時のままの複製である | `takeServer` | 端末に失う変更が無い。受理済みのままの版は、版が `baseRevision` と等しいメモで、`forgetServerVersions` が再送信のために送信待ちにする。生成時のままの複製は、版が `conflict.localRevision` と等しいメモで、同じ衝突の再処理で再生成される。どちらもバックアップの復元の後に発生し、サーバーが保持する新しい編集や削除と対面する |
 | 3 | サーバーの版が端末内の版と等しい | `takeServer` | 自端末の送信が受理された |
 | 4 | サーバーの版が `sentRevisions` にある | `keepLocal` | 自端末の過去の送信が受理され、その後に編集した |
 | 5 | サーバーの版が `baseRevision` と等しい | `keepLocal` | サーバーは分岐の元から変化していない |
@@ -346,6 +346,9 @@ Swift Testing で作成し、macOS を対象にした `swift test` で実行す�
 | T35 | Store | 実体もファイルも無い添付の適用は拒否され、行が残らない |
 | T36 | Store | 添付の送信待ちは、未受理の添付をメモが参照しているかどうかと常に一致する |
 | T37 | Store | `save` の直後にプロセスが強制終了しても、メモと送信待ちが残る。別のプロセス `SchedaCrashProbe` を SIGKILL で終了させて検証する |
+| T38 | Store | 復元の後に、受理済みのままの版は、サーバーの新しい編集で置換され、複製は作成されない |
+| T39 | Store | 復元の後に、受理済みのままの版は、サーバーの削除で削除され、再送信されない |
+| T40 | Store | 取り込みが先、参照が後の添付は送信待ちになり、参照が消えると送信待ちから外れる |
 
 P1 の合格条件の「保存と送信待ちの登録の間の終了」は T10 と T37 が検証する。コミットの途中の終了は検証していない。本文と送信待ちが同じトランザクションであることを根拠にする。
 
@@ -366,7 +369,7 @@ pstack の `arena` の手順で、Fable 5.2、Opus 5.5、Gemini 4 Neon の 3 つ
 | Gemini 4 Neon の案から移植 | 画像の書き込みの `fsync` の順序と、Markdown での未受信の添付の明示 |
 | 採用しなかった要素 | 削除で本文を空にする規則。FTS5 と LIKE の併用。画像の寸法とキャプション。読めない record の保留用の表。エンジンに登録済みかを記録する列 |
 | 採点者が挙げた 3 案に共通する抜け | ゾーンの再作成、受信の保存に失敗した場合の再取得、読めない版を受信した古いビルドの送信の停止、Markdown のエスケープを反映した。アカウントの切り替えは P5 の設計に送った |
-| 実装のレビュー | Codex の `gpt-6.2-sol` が実装を確認し、不具合 4 件を再現した。復元の後の複製の増加、ゾーンの消失の後に保留が解除されない事象、実体の無い添付の受理、添付の送信待ちと参照の不一致である。テスト T32 から T36 で再現してから修正した |
+| 実装のレビュー | Codex の `gpt-6.2-sol` が実装を確認し、不具合 4 件を再現した。復元の後の複製の増加、ゾーンの消失の後に保留が解除されない事象、実体の無い添付の受理、添付の送信待ちと参照の不一致である。テスト T32 から T36 で再現してから修正した。2 回目のレビューは、復元の後に受理済みの版まで未送信の編集として扱う不具合を再現した。T38 と T39 で再現してから、規則 2 に受理済みのままの版を追加した |
 
 ## 未確認
 
