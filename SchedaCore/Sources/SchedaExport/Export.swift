@@ -36,7 +36,9 @@ public func export(from store: NoteStore, to root: URL) async throws -> ExportSu
         let document = markdown(for: note) { attachmentNames[$0].map { "../attachments/\($0)" } }
         if try writeIfChanged(Data(document.utf8), to: notesDirectory.appending(path: "\(note.id).md")) { written += 1 }
     }
+    try writeIndex(of: notes, to: root)
 
+    // 索引の置換の後に削除する。置換の前の索引を読んでいるプロセスが、索引の指すファイルを置換まで読めるようにするため
     let noteNames = Set(notes.map { "\($0.id).md" })
     let attachmentFiles = Set(attachmentNames.values)
     let staleNotes = try fileManager.contentsOfDirectory(at: notesDirectory, includingPropertiesForKeys: nil)

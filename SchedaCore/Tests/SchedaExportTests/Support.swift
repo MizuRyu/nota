@@ -2,6 +2,7 @@ import Foundation
 import SchedaExport
 import SchedaModel
 import SchedaStore
+import SQLite3
 
 /// テストごとの一時ディレクトリ。ストアと書き出し先を置き、インスタンスの破棄で消去する
 final class Workspace: Sendable {
@@ -44,6 +45,39 @@ final class Workspace: Sendable {
             try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: file(path).path)
         }
     }
+
+    /// 書き出しのコードとは別の接続で、`index.sqlite` を読み取り専用で開いて問い合わせる
+    func query(_ sql: String, _ arguments: String...) throws -> [[String?]] {
+        var handle: OpaquePointer?
+        defer { sqlite3_close_v2(handle) }
+        guard sqlite3_open_v2(file("index.sqlite").path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            throw SQLiteFailure(message: "sqlite3_open_v2")
+        }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw SQLiteFailure(message: String(cString: sqlite3_errmsg(handle)))
+        }
+        // SQLITE_TRANSIENT。Swift の文字列は呼び出しの後に解放されるので、SQLite に複製させる
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (position, argument) in arguments.enumerated() {
+            sqlite3_bind_text(statement, Int32(position + 1), argument, -1, transient)
+        }
+        var rows: [[String?]] = []
+        var code = sqlite3_step(statement)
+        while code == SQLITE_ROW {
+            rows.append((0..<sqlite3_column_count(statement)).map { column in
+                sqlite3_column_text(statement, column).map { String(cString: $0) }
+            })
+            code = sqlite3_step(statement)
+        }
+        guard code == SQLITE_DONE else { throw SQLiteFailure(message: String(cString: sqlite3_errmsg(handle))) }
+        return rows
+    }
+}
+
+struct SQLiteFailure: Error {
+    let message: String
 }
 
 let date = Date(timeIntervalSince1970: 1_795_831_444.123)

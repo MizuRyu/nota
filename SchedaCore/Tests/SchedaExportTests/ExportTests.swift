@@ -116,5 +116,8 @@ struct ExportTests {
         #expect(try workspace.names(in: "notes") == ["\(original).md", "\(copy).md"])
         #expect(try workspace.contents(of: "notes/\(copy).md").contains("\nconflict_of: \(original)\n"))
         #expect(try !workspace.contents(of: "notes/\(original).md").contains("conflict_of"))
+        let conflictOf = "SELECT conflict_of FROM note WHERE id = ?"
+        #expect(try workspace.query(conflictOf, copy.description) == [[original.description]])
+        #expect(try workspace.query(conflictOf, original.description) == [[nil]])
     }
 }
