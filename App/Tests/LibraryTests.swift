@@ -1,5 +1,7 @@
 import AppKit
+import CloudKit
 import Foundation
+import SchedaCloud
 import SchedaModel
 import SchedaStore
 import Testing
@@ -90,6 +92,32 @@ struct LibraryTests {
         #expect(reloads == 1)
         library.flush()
         await library.written()
+    }
+
+    @Test func aCopyThatSyncMadeOfTheSavedVersionReceivesTheRestOfTheDraft() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, loaded) = try await acceptedNote()
+        let sync = Sync(store: store, library: library)
+        let session = library.openSession(for: loaded.id)
+        library.didLoad(loaded, in: session) { _ in }
+        library.edit(Body([.text("端末の編集")]), in: session)
+        library.flush()
+        await library.written()
+        library.edit(Body([.text("端末の編集の続き")]), in: session)
+
+        // 自動保存した版の送信より先に、他の端末の版を受信する
+        let remote = Note(id: loaded.id, body: Body([.text("他の端末の編集")]), revision: RevisionID(),
+                          createdAt: loaded.createdAt, modifiedAt: loaded.modifiedAt.addingTimeInterval(60))
+        try await sync.applyFetched([try NoteRecord.record(for: remote, systemFields: nil, zoneID: Sync.zoneID)], deleted: [])
+        await library.syncDidApply()
+        library.flush()
+        await library.written()
+
+        #expect(try await store.notes().count == 2)
+        #expect(try await store.note(loaded.id)?.body == remote.body)
+        let copyID = try #require(library.selection)
+        #expect(copyID != loaded.id)
+        #expect(try await store.note(copyID)?.body == Body([.text("端末の編集の続き")]))
     }
 
     @Test func aReloadReservedBySyncKeepsInputThatArrivedBeforeTheReloadStarted() async throws {

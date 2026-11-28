@@ -135,6 +135,17 @@ final class Library {
         return attachment
     }
 
+    /// 同期が元のメモの端末の版を衝突の複製にした。その版を読み込んだセッションの続きの入力を複製に保存し、選択も複製に移す
+    func syncDidKeepBoth(original: NoteID, copy: NoteID) {
+        // why: 複製の版は複製になった端末の版なので、読み込んだ版はそのまま複製の版である。
+        // 別の版を読み込んだセッションの下書きは複製の本文を知らないので、移さずに次の保存で別の複製にする
+        for session in sessions where session.note == original
+            && session.revision.map({ conflictCopyID(of: original, localRevision: $0) }) == copy {
+            session.note = copy
+            if selection == original { selection = copy }
+        }
+    }
+
     func syncDidApply() async {
         await reload()
         didWrite()

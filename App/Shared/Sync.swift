@@ -159,7 +159,9 @@ actor Sync: CKSyncEngineDelegate {
             } catch is BodyError {
                 return try await store.markUnreadable(id)
             }
-            _ = try await store.applyServer(note, systemFields: systemFields(of: record))
+            if case .keptBoth(let copy) = try await store.applyServer(note, systemFields: systemFields(of: record)) {
+                await library?.syncDidKeepBoth(original: id, copy: copy)
+            }
         case .attachment:
             let (attachment, file) = try AttachmentRecord.attachment(from: record)
             try await store.applyServer(attachment, file: file, systemFields: systemFields(of: record))
