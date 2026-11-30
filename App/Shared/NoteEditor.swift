@@ -40,8 +40,13 @@ struct NoteEditor: View {
                                 currentFlag: currentNote?.agentFlag ?? session.agentFlag,
                                 isPinned: currentNote?.isPinned ?? false
                             )
-                            .padding(.bottom, 18)
-                            .padding(.trailing, 16)
+                            #if os(iOS)
+                            .padding(.bottom, 36)
+                            .padding(.trailing, 28)
+                            #else
+                            .padding(.bottom, 26)
+                            .padding(.trailing, 26)
+                            #endif
                         }
                     }
                 }
@@ -134,10 +139,14 @@ private struct ActionRingControl: View {
                         )
                         .shadow(color: .black.opacity(hovered ? 0.25 : 0.12), radius: hovered ? 6 : 3, y: 2)
                     Image(systemName: slot.symbol)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(hovered ? Color.white : slot.color)
                 }
-                .frame(width: 38, height: 38)
+                #if os(iOS)
+                .frame(width: 44, height: 44)
+                #else
+                .frame(width: 40, height: 40)
+                #endif
                 .scaleEffect(isExpanded ? (hovered ? 1.24 : 1.0) : 0.2)
                 .opacity(isExpanded ? 1 : 0)
                 .offset(x: offset.width, y: offset.height)
@@ -171,10 +180,14 @@ private struct ActionRingControl: View {
                     )
                     .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
                 Image(systemName: currentLabel?.symbol ?? "circle.hexagongrid")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(currentLabel?.color ?? .secondary)
             }
-            .frame(width: 38, height: 38)
+            #if os(iOS)
+            .frame(width: 50, height: 50)
+            #else
+            .frame(width: 44, height: 44)
+            #endif
             .scaleEffect(isExpanded ? 0.92 : 1.0)
             .contentShape(Circle())
             .gesture(
