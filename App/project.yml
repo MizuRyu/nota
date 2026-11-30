@@ -59,7 +59,24 @@ targets:
         CODE_SIGNING_ALLOWED: $(SCHEDA_SIGNING_ALLOWED)
         CODE_SIGN_IDENTITY: $(SCHEDA_IDENTITY)
         CODE_SIGN_STYLE: Automatic
-    scheme: {}
+    scheme:
+      testTargets: [SchedaUITests]
+  SchedaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    configFiles:
+      Debug: Base.xcconfig
+      Release: Base.xcconfig
+    dependencies:
+      - target: Scheda-iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID).uitests
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: $(SCHEDA_SIGNING_ALLOWED)
+        CODE_SIGN_IDENTITY: $(SCHEDA_IDENTITY)
+        CODE_SIGN_STYLE: Automatic
   SchedaTests:
     type: bundle.unit-test
     platform: macOS

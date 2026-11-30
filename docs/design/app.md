@@ -79,6 +79,7 @@ Mac だけが書き出す。書き出し先は `~/.local/share/scheda/export` �
 
 - 起動の引数 `-SchedaDemo` を指定すると、保存の層を一時のディレクトリに作成し、見本のメモ 3 件を入れて起動する。DEBUG のビルドだけで有効にする。画面の画像の取得と、操作の確認に使用する。
 - Mac の画面の画像は `screencapture -l <ウィンドウの ID>`、iPhone の画面の画像は `xcrun simctl io booted screenshot` で取得する。
+- iPhone の UI テスト `WalkthroughTests` は、見本のメモを開く、新規メモを書く、検索する、削除するを順に実行する。操作の動画は、`xcrun simctl io <端末> recordVideo` で録画しながら、`TEST_RUNNER_SCHEDA_PACE=1` を設定して UI テストを実行して作成する。
 
 ## P2 の比較を省略した理由
 
