@@ -26,7 +26,7 @@ targets:
       Release: Base.xcconfig
     dependencies:
       - package: SchedaCore
-        products: [SchedaModel, SchedaStore, SchedaCloud, SchedaExport, SchedaFixtures]
+        products: [SchedaModel, SchedaStore, SchedaCloud, SchedaExport]
     settings:
       base:
         PRODUCT_NAME: Scheda
@@ -46,7 +46,7 @@ targets:
       Release: Base.xcconfig
     dependencies:
       - package: SchedaCore
-        products: [SchedaModel, SchedaStore, SchedaCloud, SchedaFixtures]
+        products: [SchedaModel, SchedaStore, SchedaCloud]
     settings:
       base:
         PRODUCT_NAME: Scheda
