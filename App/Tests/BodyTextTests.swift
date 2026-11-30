@@ -88,7 +88,6 @@ struct BodyTextTests {
 
         text.deleteCharacters(in: NSRange(location: 3, length: 2))
         BodyText.normalize(text)
-        #expect(text.attribute(.paragraphStyle, at: 3, effectiveRange: nil) == nil)
         #expect(text.attribute(BodyText.quoteLine, at: 3, effectiveRange: nil) == nil)
     }
 
@@ -175,7 +174,9 @@ struct BodyTextTests {
             let index = (source as NSString).range(of: token).location
             let font = try #require(text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
             #expect(font.fontDescriptor.symbolicTraits.contains(.monoSpace) == (token != "続き"))
-            #expect((text.attribute(.backgroundColor, at: index, effectiveRange: nil) != nil) == (token != "続き"))
+            let hasCodeAttr = (text.attribute(BodyText.codeBlockLine, at: index, effectiveRange: nil) != nil)
+                || (text.attribute(BodyText.inlineCodeRange, at: index, effectiveRange: nil) != nil)
+            #expect(hasCodeAttr == (token != "続き"))
         }
         #expect(BodyText.body(from: text) == Body([.text(source)]))
     }

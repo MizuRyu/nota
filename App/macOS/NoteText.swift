@@ -49,6 +49,8 @@ struct NoteText: NSViewRepresentable {
         textView.textContainerInset = NSSize(width: 16, height: 36 + header.intrinsicContentSize.height)
         textView.lastStartStyle = settings.startStyle
         textView.lastTabIndentSpaces = settings.tabIndentSpaces
+        textView.lastLineSpacing = settings.editorLineSpacing
+        textView.lastLetterSpacing = settings.editorLetterSpacing
         textView.lastQuickCommandRequest = quickCommandRequest
         let coordinator = context.coordinator
         coordinator.onQuickCommandChange = { [weak textView, weak coordinator] state in
@@ -62,9 +64,14 @@ struct NoteText: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? BodyTextView else { return }
         textView.dateLabel.stringValue = timestamp
-        if textView.lastStartStyle != settings.startStyle || textView.lastTabIndentSpaces != settings.tabIndentSpaces {
+        if textView.lastStartStyle != settings.startStyle
+            || textView.lastTabIndentSpaces != settings.tabIndentSpaces
+            || textView.lastLineSpacing != settings.editorLineSpacing
+            || textView.lastLetterSpacing != settings.editorLetterSpacing {
             textView.lastStartStyle = settings.startStyle
             textView.lastTabIndentSpaces = settings.tabIndentSpaces
+            textView.lastLineSpacing = settings.editorLineSpacing
+            textView.lastLetterSpacing = settings.editorLetterSpacing
             context.coordinator.refreshDecoration()
         }
         if textView.lastQuickCommandRequest != quickCommandRequest {
@@ -78,6 +85,8 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
     let dateLabel = NSTextField(labelWithString: "")
     var lastStartStyle: NoteStartStyle = .title
     var lastTabIndentSpaces = 2
+    var lastLineSpacing: EditorLineSpacing = .standard
+    var lastLetterSpacing: EditorLetterSpacing = .normal
     var lastQuickCommandRequest = 0
     private var commandPopover: NSPopover?
     private var commandHosting: NSHostingController<QuickCommandPaletteView>?
@@ -160,6 +169,49 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
         super.mouseDown(with: event)
     }
 
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let storage = textStorage, let layoutManager, let textContainer, storage.length > 0 else { return }
+        let origin = textContainerOrigin
+        let containerRect = rect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let visibleGlyphs = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
+        let visibleRange = layoutManager.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
+        guard visibleRange.length > 0 else { return }
+
+        // コードブロック全体の角丸カード背景（フェンス行も含め欠けずに 1 枚の矩形で描画）
+        storage.enumerateAttribute(BodyText.codeBlockLine, in: visibleRange) { value, range, _ in
+            guard value != nil else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var blockRect = NSRect.null
+            layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, _, _ in
+                blockRect = blockRect.union(lineRect)
+            }
+            guard !blockRect.isNull else { return }
+            let card = NSRect(
+                x: origin.x + 2,
+                y: origin.y + blockRect.minY - 2,
+                width: max(40, textContainer.size.width - 4),
+                height: blockRect.height + 4
+            )
+            guard card.intersects(rect) else { return }
+            NSColor.quaternaryLabelColor.withAlphaComponent(0.28).setFill()
+            NSBezierPath(roundedRect: card, xRadius: 8, yRadius: 8).fill()
+        }
+
+        // インラインコードの角丸ピル背景
+        storage.enumerateAttribute(BodyText.inlineCodeRange, in: visibleRange) { value, range, _ in
+            guard value != nil else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var pill = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            pill.origin.x += origin.x
+            pill.origin.y += origin.y
+            let padded = pill.insetBy(dx: -3, dy: 0.5)
+            guard padded.intersects(rect) else { return }
+            NSColor.quaternaryLabelColor.withAlphaComponent(0.45).setFill()
+            NSBezierPath(roundedRect: padded, xRadius: 4, yRadius: 4).fill()
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard let storage = textStorage, let layoutManager, let textContainer, storage.length > 0 else { return }
@@ -170,14 +222,14 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
         let visibleRange = layoutManager.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
         guard visibleRange.length > 0 else { return }
 
-        // 引用行の左アクセントバー（文字位置は下げず、左マージン外側へ描画する）
+        // 引用行の左アクセントバー（文字左端のすぐ外側に琥珀色の縦バーを描画）
         storage.enumerateAttribute(BodyText.quoteLine, in: visibleRange) { value, range, _ in
             guard value != nil else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, _, _ in
-                let bar = NSRect(x: origin.x - 5, y: origin.y + lineRect.minY + 2, width: 2.5, height: max(4, lineRect.height - 4))
+                let bar = NSRect(x: origin.x - 2, y: origin.y + lineRect.minY + 1, width: 2.5, height: max(4, lineRect.height - 2))
                 guard bar.intersects(dirtyRect) else { return }
-                NSColor.secondaryLabelColor.withAlphaComponent(0.55).setFill()
+                NSColor(.notaAmber).withAlphaComponent(0.75).setFill()
                 NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill()
             }
         }

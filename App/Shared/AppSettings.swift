@@ -119,6 +119,54 @@ enum ActionRingSensitivity: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum EditorLineSpacing: String, CaseIterable, Identifiable, Sendable {
+    case compact
+    case standard
+    case relaxed
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .compact: "狭い"
+        case .standard: "標準（Linear 風）"
+        case .relaxed: "広い"
+        }
+    }
+
+    var points: CGFloat {
+        switch self {
+        case .compact: 2
+        case .standard: 6
+        case .relaxed: 10
+        }
+    }
+}
+
+enum EditorLetterSpacing: String, CaseIterable, Identifiable, Sendable {
+    case tight
+    case normal
+    case wide
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .tight: "詰める"
+        case .normal: "標準"
+        case .wide: "広い"
+        }
+    }
+
+    var kern: CGFloat {
+        switch self {
+        case .tight: 0.0
+        case .normal: 0.3
+        case .wide: 0.7
+        }
+    }
+}
+
 enum QuickCommandAction: Codable, Hashable, Sendable {
     case insertText(String)
     case linePrefix(String)
@@ -334,6 +382,8 @@ final class AppSettings {
     static let tabIndentSpacesKey = "nota.tabIndentSpaces"
     static let showActionRingKey = "nota.showActionRing"
     static let actionRingSensitivityKey = "nota.actionRingSensitivity"
+    static let editorLineSpacingKey = "nota.editorLineSpacing"
+    static let editorLetterSpacingKey = "nota.editorLetterSpacing"
     static let commandTriggerKey = "nota.commandTrigger"
     static let quickCommandsKey = "nota.quickCommands"
     static let shortcutsKey = "nota.shortcuts"
@@ -398,6 +448,20 @@ final class AppSettings {
         didSet {
             guard actionRingSensitivity != oldValue else { return }
             persist(actionRingSensitivity.rawValue, forKey: Self.actionRingSensitivityKey, sync: true)
+        }
+    }
+
+    var editorLineSpacing: EditorLineSpacing {
+        didSet {
+            guard editorLineSpacing != oldValue else { return }
+            persist(editorLineSpacing.rawValue, forKey: Self.editorLineSpacingKey, sync: true)
+        }
+    }
+
+    var editorLetterSpacing: EditorLetterSpacing {
+        didSet {
+            guard editorLetterSpacing != oldValue else { return }
+            persist(editorLetterSpacing.rawValue, forKey: Self.editorLetterSpacingKey, sync: true)
         }
     }
 
@@ -585,6 +649,10 @@ final class AppSettings {
         }
         let sensitivityRaw = cloud.string(forKey: Self.actionRingSensitivityKey) ?? defaults.string(forKey: Self.actionRingSensitivityKey)
         self.actionRingSensitivity = sensitivityRaw.flatMap(ActionRingSensitivity.init(rawValue:)) ?? .medium
+        let lineRaw = cloud.string(forKey: Self.editorLineSpacingKey) ?? defaults.string(forKey: Self.editorLineSpacingKey)
+        self.editorLineSpacing = lineRaw.flatMap(EditorLineSpacing.init(rawValue:)) ?? .standard
+        let letterRaw = cloud.string(forKey: Self.editorLetterSpacingKey) ?? defaults.string(forKey: Self.editorLetterSpacingKey)
+        self.editorLetterSpacing = letterRaw.flatMap(EditorLetterSpacing.init(rawValue:)) ?? .normal
         let triggerRaw = cloud.string(forKey: Self.commandTriggerKey) ?? defaults.string(forKey: Self.commandTriggerKey)
         self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         if let data = cloud.data(forKey: Self.labelsKey), let labels = AutomationLabel.decode(data) {
@@ -627,6 +695,10 @@ final class AppSettings {
         self.showActionRing = defaults.object(forKey: Self.showActionRingKey) as? Bool ?? true
         let sensitivityRaw = defaults.string(forKey: Self.actionRingSensitivityKey)
         self.actionRingSensitivity = sensitivityRaw.flatMap(ActionRingSensitivity.init(rawValue:)) ?? .medium
+        let lineRaw = defaults.string(forKey: Self.editorLineSpacingKey)
+        self.editorLineSpacing = lineRaw.flatMap(EditorLineSpacing.init(rawValue:)) ?? .standard
+        let letterRaw = defaults.string(forKey: Self.editorLetterSpacingKey)
+        self.editorLetterSpacing = letterRaw.flatMap(EditorLetterSpacing.init(rawValue:)) ?? .normal
         let triggerRaw = defaults.string(forKey: Self.commandTriggerKey)
         self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         #endif
@@ -674,6 +746,12 @@ final class AppSettings {
         }
         if let raw = cloudStore?.string(forKey: Self.actionRingSensitivityKey), let updated = ActionRingSensitivity(rawValue: raw) {
             actionRingSensitivity = updated
+        }
+        if let raw = cloudStore?.string(forKey: Self.editorLineSpacingKey), let updated = EditorLineSpacing(rawValue: raw) {
+            editorLineSpacing = updated
+        }
+        if let raw = cloudStore?.string(forKey: Self.editorLetterSpacingKey), let updated = EditorLetterSpacing(rawValue: raw) {
+            editorLetterSpacing = updated
         }
         if let raw = cloudStore?.string(forKey: Self.commandTriggerKey), raw.count == 1 {
             commandTrigger = raw
@@ -790,6 +868,16 @@ private struct GeneralSettingsSection: View {
             Picker("タブのインデント幅", selection: $settings.tabIndentSpaces) {
                 Text("2 スペース").tag(2)
                 Text("4 スペース").tag(4)
+            }
+            Picker("行間", selection: $settings.editorLineSpacing) {
+                ForEach(EditorLineSpacing.allCases) { spacing in
+                    Text(spacing.label).tag(spacing)
+                }
+            }
+            Picker("文字間隔", selection: $settings.editorLetterSpacing) {
+                ForEach(EditorLetterSpacing.allCases) { spacing in
+                    Text(spacing.label).tag(spacing)
+                }
             }
             Toggle("アクションリングを表示", isOn: $settings.showActionRing)
             if settings.showActionRing {

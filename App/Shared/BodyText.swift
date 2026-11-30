@@ -111,6 +111,10 @@ enum BodyText {
     static let bulletMarker = NSAttributedString.Key("NotaBulletMarker")
     /// 非アクティブ行のチェックボックス描画用属性（値は完了状態 Bool）
     static let checkboxMarker = NSAttributedString.Key("NotaCheckboxMarker")
+    /// インラインコードの角丸背景描画用属性
+    static let inlineCodeRange = NSAttributedString.Key("NotaInlineCodeRange")
+    /// フェンスコードブロックの角丸カード背景描画用属性
+    static let codeBlockLine = NSAttributedString.Key("NotaCodeBlockLine")
 
     struct TextPatch: Equatable, Sendable {
         let range: NSRange
@@ -147,6 +151,8 @@ enum BodyText {
     static func attributedString(for body: Body,
                                  startStyle: NoteStartStyle = .title,
                                  indentSpaces: Int = 2,
+                                 lineSpacing: EditorLineSpacing = .standard,
+                                 letterSpacing: EditorLetterSpacing = .normal,
                                  content: (AttachmentID) -> (data: Data, typeIdentifier: String)?)
         -> NSMutableAttributedString {
         let base = baseAttributes
@@ -166,7 +172,7 @@ enum BodyText {
                 result.append(image)
             }
         }
-        decorate(result, startStyle: startStyle, indentSpaces: indentSpaces)
+        decorate(result, startStyle: startStyle, indentSpaces: indentSpaces, lineSpacing: lineSpacing, letterSpacing: letterSpacing)
         return result
     }
 
@@ -200,7 +206,9 @@ enum BodyText {
     static func normalize(_ text: NSMutableAttributedString,
                           selection: NSRange? = nil,
                           startStyle: NoteStartStyle = .title,
-                          indentSpaces: Int = 2) {
+                          indentSpaces: Int = 2,
+                          lineSpacing: EditorLineSpacing = .standard,
+                          letterSpacing: EditorLetterSpacing = .normal) {
         let full = NSRange(location: 0, length: text.length)
         let base = baseAttributes
         text.enumerateAttributes(in: full) { attributes, range, _ in
@@ -209,7 +217,7 @@ enum BodyText {
             if !NSDictionary(dictionary: attributes).isEqual(to: kept) { text.setAttributes(kept, range: range) }
         }
 
-        decorate(text, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces)
+        decorate(text, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces, lineSpacing: lineSpacing, letterSpacing: letterSpacing)
         var current: [NSRange: URL] = [:]
         text.enumerateAttribute(.link, in: full) { value, range, _ in
             if let url = url(value), text.attribute(detectedLink, at: range.location, effectiveRange: nil) != nil {
@@ -251,22 +259,32 @@ enum BodyText {
     static func decorate(_ text: NSMutableAttributedString,
                          selection: NSRange? = nil,
                          startStyle: NoteStartStyle = .title,
-                         indentSpaces: Int = 2) {
+                         indentSpaces: Int = 2,
+                         lineSpacing: EditorLineSpacing = .standard,
+                         letterSpacing: EditorLetterSpacing = .normal) {
         let full = NSRange(location: 0, length: text.length)
+        let baseParagraph = NSMutableParagraphStyle()
+        baseParagraph.lineSpacing = lineSpacing.points
         if full.length > 0 {
-            let base = baseAttributes
+            var base = baseAttributes
+            base[.paragraphStyle] = baseParagraph
+            if letterSpacing.kern > 0 {
+                base[.kern] = letterSpacing.kern
+            }
             text.addAttributes(base, range: full)
-            for key: NSAttributedString.Key in [.backgroundColor, .paragraphStyle, .strikethroughStyle,
-                                                quoteLine, bulletMarker, checkboxMarker] {
+            for key: NSAttributedString.Key in [.backgroundColor, .strikethroughStyle, .baselineOffset,
+                                                quoteLine, bulletMarker, checkboxMarker, inlineCodeRange, codeBlockLine] {
                 text.removeAttribute(key, range: full)
+            }
+            if letterSpacing.kern == 0 {
+                text.removeAttribute(.kern, range: full)
             }
         }
         let source = text.string
         let string = source as NSString
         let size = BodyFont.preferredFont(forTextStyle: .body).pointSize
-        let code: [NSAttributedString.Key: Any] = [
-            .font: BodyFont.monospacedSystemFont(ofSize: size, weight: .regular), .backgroundColor: codeBackground,
-        ]
+        let blockCodeFont = BodyFont.monospacedSystemFont(ofSize: max(11, size * 0.94), weight: .regular)
+        let inlineCodeFont = BodyFont.monospacedSystemFont(ofSize: max(10.5, size * 0.88), weight: .regular)
         let activeLines = selectedLines(in: string, selection: selection)
         func isActive(_ range: NSRange) -> Bool {
             activeLines.map { NSIntersectionRange($0, range).length > 0 } ?? false
@@ -276,7 +294,6 @@ enum BodyText {
                                 .foregroundColor: visible ? quoteColor : .clear], range: range)
         }
         let normal = BodyFont.preferredFont(forTextStyle: .body)
-        let mono = BodyFont.monospacedSystemFont(ofSize: size, weight: .regular)
         var lineIndex = 0
         var opening: NSRange?
         var start = 0
@@ -292,17 +309,18 @@ enum BodyText {
             let fence = line.hasPrefix("```")
             if opening != nil || fence {
                 let paragraph = NSMutableParagraphStyle()
+                paragraph.lineSpacing = max(2, lineSpacing.points * 0.6)
                 paragraph.firstLineHeadIndent = 14
                 paragraph.headIndent = 14
                 paragraph.tailIndent = -14
                 if opening == nil { paragraph.paragraphSpacingBefore = 8 }
                 if opening != nil && fence { paragraph.paragraphSpacing = 8 }
                 text.addAttribute(.paragraphStyle, value: paragraph, range: paragraphRange)
-                text.addAttributes(code, range: paragraphRange)
+                text.addAttributes([.font: blockCodeFont, codeBlockLine: true], range: paragraphRange)
                 if let begin = opening, fence {
                     let visible = isActive(NSUnionRange(begin, paragraphRange))
-                    mark(begin, visible: visible, font: mono)
-                    mark(range, visible: visible, font: mono)
+                    mark(begin, visible: visible, font: blockCodeFont)
+                    mark(range, visible: visible, font: blockCodeFont)
                     opening = nil
                 } else if fence { opening = range }
                 continue
@@ -320,17 +338,23 @@ enum BodyText {
             let heading = explicitHeading ?? (implicitTitle ? 22 : nil)
             if let heading {
                 text.addAttribute(.font, value: BodyFont.boldSystemFont(ofSize: heading), range: range)
+                let headingParagraph = NSMutableParagraphStyle()
+                headingParagraph.lineSpacing = lineSpacing.points
+                headingParagraph.paragraphSpacingBefore = currentLineIndex == 0 ? 0 : 8
+                headingParagraph.paragraphSpacing = 3
+                text.addAttribute(.paragraphStyle, value: headingParagraph, range: range)
             }
             if quote {
-                // 引用ブロックは左端を通常本文と揃え、一文字下がらないようにする。
-                // 左側の縦アクセントバーは BodyTextView が quoteLine 属性を見て描画する。
+                // 引用ブロックは左端を通常本文と揃え、ガタガタする文字背景は使わず左外側に縦アクセントバーを描画する
                 let paragraph = NSMutableParagraphStyle()
+                paragraph.lineSpacing = lineSpacing.points
                 paragraph.firstLineHeadIndent = 0
                 paragraph.headIndent = 0
                 text.addAttribute(.paragraphStyle, value: paragraph, range: range)
-                text.addAttributes([.foregroundColor: quoteColor, .backgroundColor: codeBackground, quoteLine: true], range: range)
+                text.addAttributes([.foregroundColor: quoteColor, quoteLine: true], range: range)
             } else if let list = parsedList {
                 let paragraph = NSMutableParagraphStyle()
+                paragraph.lineSpacing = lineSpacing.points
                 paragraph.firstLineHeadIndent = 0
                 paragraph.headIndent = 18 + CGFloat(list.depth) * 14
                 text.addAttribute(.paragraphStyle, value: paragraph, range: range)
@@ -370,16 +394,21 @@ enum BodyText {
                      font: heading.map { BodyFont.boldSystemFont(ofSize: $0) } ?? normal)
             }
             for match in inlineCode.matches(in: source, range: range) {
-                text.addAttributes(code, range: match.range)
+                // 日本語本文とベースラインが揃うよう等幅フォントを 0.88 倍＋わずかに持ち上げ、角丸ピル背景をカスタム描画する
+                text.addAttributes([
+                    .font: inlineCodeFont,
+                    .baselineOffset: 0.5,
+                    inlineCodeRange: true,
+                ], range: match.range)
                 for index in [match.range.location, NSMaxRange(match.range) - 1] {
-                    mark(NSRange(location: index, length: 1), visible: visible, font: mono)
+                    mark(NSRange(location: index, length: 1), visible: visible, font: inlineCodeFont)
                 }
             }
         }
         if let begin = opening {
             // 閉じていないフェンスでは、末尾の空行にある挿入点もブロック内。
             let active = activeLines.map { NSMaxRange($0) > begin.location } ?? false
-            mark(begin, visible: active, font: mono)
+            mark(begin, visible: active, font: blockCodeFont)
         }
     }
 

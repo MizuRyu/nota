@@ -40,7 +40,14 @@ struct NoteText: View {
                 .background(.bar)
             }
             if let controller {
-                NativeNoteText(controller: controller, timestamp: timestamp, startStyle: settings.startStyle, tabIndentSpaces: settings.tabIndentSpaces)
+                NativeNoteText(
+                    controller: controller,
+                    timestamp: timestamp,
+                    startStyle: settings.startStyle,
+                    tabIndentSpaces: settings.tabIndentSpaces,
+                    lineSpacing: settings.editorLineSpacing,
+                    letterSpacing: settings.editorLetterSpacing
+                )
             } else {
                 Color.clear
             }
@@ -111,6 +118,8 @@ private struct NativeNoteText: UIViewRepresentable {
     let timestamp: String
     let startStyle: NoteStartStyle
     let tabIndentSpaces: Int
+    let lineSpacing: EditorLineSpacing
+    let letterSpacing: EditorLetterSpacing
     func makeCoordinator() -> EditorController { controller }
 
     func makeUIView(context: Context) -> UITextView {
@@ -139,6 +148,8 @@ private struct NativeNoteText: UIViewRepresentable {
         textView.textContainerInset = UIEdgeInsets(top: 36 + header.font.lineHeight, left: 16, bottom: 12, right: 16)
         textView.lastStartStyle = startStyle
         textView.lastTabIndentSpaces = tabIndentSpaces
+        textView.lastLineSpacing = lineSpacing
+        textView.lastLetterSpacing = letterSpacing
         Task { await context.coordinator.load(into: textView) }
         return textView
     }
@@ -146,9 +157,14 @@ private struct NativeNoteText: UIViewRepresentable {
     func updateUIView(_ textView: UITextView, context: Context) {
         guard let bodyView = textView as? BodyTextView else { return }
         bodyView.dateLabel.text = timestamp
-        if bodyView.lastStartStyle != startStyle || bodyView.lastTabIndentSpaces != tabIndentSpaces {
+        if bodyView.lastStartStyle != startStyle
+            || bodyView.lastTabIndentSpaces != tabIndentSpaces
+            || bodyView.lastLineSpacing != lineSpacing
+            || bodyView.lastLetterSpacing != letterSpacing {
             bodyView.lastStartStyle = startStyle
             bodyView.lastTabIndentSpaces = tabIndentSpaces
+            bodyView.lastLineSpacing = lineSpacing
+            bodyView.lastLetterSpacing = letterSpacing
             context.coordinator.refreshDecoration()
         }
     }
@@ -158,6 +174,8 @@ private final class BodyTextView: UITextView {
     let dateLabel = UILabel()
     var lastStartStyle: NoteStartStyle = .title
     var lastTabIndentSpaces = 2
+    var lastLineSpacing: EditorLineSpacing = .standard
+    var lastLetterSpacing: EditorLetterSpacing = .normal
 
     func installCheckboxTap() {
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleCheckboxTap(_:)))
@@ -185,23 +203,61 @@ private final class BodyTextView: UITextView {
     }
 
     override func draw(_ rect: CGRect) {
-        super.draw(rect)
         let storage = textStorage
-        guard storage.length > 0 else { return }
         let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
-        // 可視領域（rect）に交差する文字範囲だけを走査し、スクロール時の O(全文) 描画を避ける
-        let containerRect = rect.offsetBy(dx: -origin.x, dy: -origin.y)
-        let visibleGlyphs = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
-        let visibleRange = layoutManager.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
+        let visibleRange: NSRange
+        if storage.length > 0 {
+            let containerRect = rect.offsetBy(dx: -origin.x, dy: -origin.y)
+            let visibleGlyphs = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
+            visibleRange = layoutManager.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
+        } else {
+            visibleRange = NSRange(location: 0, length: 0)
+        }
+
+        // コードブロックとインラインコードの角丸背景は文字の背面へ描画する
+        if visibleRange.length > 0 {
+            storage.enumerateAttribute(BodyText.codeBlockLine, in: visibleRange) { value, range, _ in
+                guard value != nil else { return }
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                var blockRect = CGRect.null
+                layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, _, _ in
+                    blockRect = blockRect.union(lineRect)
+                }
+                guard !blockRect.isNull else { return }
+                let card = CGRect(
+                    x: origin.x + 2,
+                    y: origin.y + blockRect.minY - 2,
+                    width: max(40, textContainer.size.width - 4),
+                    height: blockRect.height + 4
+                )
+                guard card.intersects(rect) else { return }
+                UIColor.quaternaryLabel.withAlphaComponent(0.28).setFill()
+                UIBezierPath(roundedRect: card, cornerRadius: 8).fill()
+            }
+
+            storage.enumerateAttribute(BodyText.inlineCodeRange, in: visibleRange) { value, range, _ in
+                guard value != nil else { return }
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                var pill = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                pill.origin.x += origin.x
+                pill.origin.y += origin.y
+                let padded = pill.insetBy(dx: -3, dy: 0.5)
+                guard padded.intersects(rect) else { return }
+                UIColor.quaternaryLabel.withAlphaComponent(0.45).setFill()
+                UIBezierPath(roundedRect: padded, cornerRadius: 4).fill()
+            }
+        }
+
+        super.draw(rect)
         guard visibleRange.length > 0 else { return }
 
         storage.enumerateAttribute(BodyText.quoteLine, in: visibleRange) { value, range, _ in
             guard value != nil else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, _, _ in
-                let bar = CGRect(x: origin.x - 5, y: origin.y + lineRect.minY + 2, width: 2.5, height: max(4, lineRect.height - 4))
+                let bar = CGRect(x: origin.x - 2, y: origin.y + lineRect.minY + 1, width: 2.5, height: max(4, lineRect.height - 2))
                 guard bar.intersects(rect) else { return }
-                UIColor.secondaryLabel.withAlphaComponent(0.55).setFill()
+                UIColor(.notaAmber).withAlphaComponent(0.75).setFill()
                 UIBezierPath(roundedRect: bar, cornerRadius: 1.25).fill()
             }
         }
