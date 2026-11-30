@@ -32,7 +32,7 @@ struct NoteEditor: View {
                             settings: settings,
                             quickCommandRequest: quickCommandRequest)
                     }
-                    .overlay(alignment: .topTrailing) {
+                    .overlay(alignment: .bottomTrailing) {
                         if settings.showActionRing, session.revision != nil {
                             ActionRingControl(
                                 library: library,
@@ -40,8 +40,8 @@ struct NoteEditor: View {
                                 currentFlag: currentNote?.agentFlag ?? session.agentFlag,
                                 isPinned: currentNote?.isPinned ?? false
                             )
-                            .padding(.top, 12)
-                            .padding(.trailing, 14)
+                            .padding(.bottom, 18)
+                            .padding(.trailing, 16)
                         }
                     }
                 }
@@ -87,7 +87,8 @@ private struct ActionRingControl: View {
     }
 
     private var slots: [RingSlot] {
-        let angles: [Double] = [180, 150, 120, 90]
+        // 右下基点から画面内側（左〜上）へ扇形配置
+        let angles: [Double] = [180, 210, 240, 270]
         var items: [RingSlot] = []
         for (idx, label) in settings.automationLabels.prefix(3).enumerated() {
             items.append(RingSlot(
@@ -110,9 +111,9 @@ private struct ActionRingControl: View {
         return items
     }
 
-    private let ringRadius: CGFloat = 76
-    private let activationDistance: CGFloat = 22
-    private let tapThreshold: CGFloat = 10
+    private var ringRadius: CGFloat { settings.actionRingSensitivity.ringRadius }
+    private var activationDistance: CGFloat { settings.actionRingSensitivity.activationDistance }
+    private var tapThreshold: CGFloat { settings.actionRingSensitivity.tapThreshold }
 
     var body: some View {
         let currentLabel = settings.label(for: currentFlag)
@@ -152,7 +153,7 @@ private struct ActionRingControl: View {
                     .padding(.vertical, 4)
                     .background(activeSlot.color, in: Capsule())
                     .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
-                    .offset(x: -64, y: -34)
+                    .offset(x: -56, y: -(ringRadius + 34))
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
@@ -224,7 +225,7 @@ private struct ActionRingControl: View {
                     }
             )
             .accessibilityLabel(currentLabel?.name ?? "アクションリング")
-            .help("1 タップで先頭ラベル切替、左〜下へドラッグで各ラベル・ピン留めを実行")
+            .help("1 タップで先頭ラベル切替、左〜上へドラッグで各ラベル・ピン留めを実行")
         }
     }
 

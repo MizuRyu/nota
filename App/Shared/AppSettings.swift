@@ -79,6 +79,46 @@ enum NoteStartStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum ActionRingSensitivity: String, CaseIterable, Identifiable, Sendable {
+    case high
+    case medium
+    case low
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .high: "高い（短い動きで反応）"
+        case .medium: "標準"
+        case .low: "低い（しっかり動かして反応）"
+        }
+    }
+
+    var activationDistance: CGFloat {
+        switch self {
+        case .high: 14
+        case .medium: 22
+        case .low: 34
+        }
+    }
+
+    var tapThreshold: CGFloat {
+        switch self {
+        case .high: 8
+        case .medium: 10
+        case .low: 12
+        }
+    }
+
+    var ringRadius: CGFloat {
+        switch self {
+        case .high: 68
+        case .medium: 76
+        case .low: 86
+        }
+    }
+}
+
 enum QuickCommandAction: Codable, Hashable, Sendable {
     case insertText(String)
     case linePrefix(String)
@@ -293,6 +333,7 @@ final class AppSettings {
     static let startStyleKey = "nota.startStyle"
     static let tabIndentSpacesKey = "nota.tabIndentSpaces"
     static let showActionRingKey = "nota.showActionRing"
+    static let actionRingSensitivityKey = "nota.actionRingSensitivity"
     static let commandTriggerKey = "nota.commandTrigger"
     static let quickCommandsKey = "nota.quickCommands"
     static let shortcutsKey = "nota.shortcuts"
@@ -350,6 +391,13 @@ final class AppSettings {
         didSet {
             guard showActionRing != oldValue else { return }
             persist(showActionRing, forKey: Self.showActionRingKey, sync: true)
+        }
+    }
+
+    var actionRingSensitivity: ActionRingSensitivity {
+        didSet {
+            guard actionRingSensitivity != oldValue else { return }
+            persist(actionRingSensitivity.rawValue, forKey: Self.actionRingSensitivityKey, sync: true)
         }
     }
 
@@ -535,6 +583,8 @@ final class AppSettings {
         } else {
             self.showActionRing = true
         }
+        let sensitivityRaw = cloud.string(forKey: Self.actionRingSensitivityKey) ?? defaults.string(forKey: Self.actionRingSensitivityKey)
+        self.actionRingSensitivity = sensitivityRaw.flatMap(ActionRingSensitivity.init(rawValue:)) ?? .medium
         let triggerRaw = cloud.string(forKey: Self.commandTriggerKey) ?? defaults.string(forKey: Self.commandTriggerKey)
         self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         if let data = cloud.data(forKey: Self.labelsKey), let labels = AutomationLabel.decode(data) {
@@ -575,6 +625,8 @@ final class AppSettings {
         let indentRaw = defaults.integer(forKey: Self.tabIndentSpacesKey)
         self.tabIndentSpaces = (indentRaw == 4) ? 4 : 2
         self.showActionRing = defaults.object(forKey: Self.showActionRingKey) as? Bool ?? true
+        let sensitivityRaw = defaults.string(forKey: Self.actionRingSensitivityKey)
+        self.actionRingSensitivity = sensitivityRaw.flatMap(ActionRingSensitivity.init(rawValue:)) ?? .medium
         let triggerRaw = defaults.string(forKey: Self.commandTriggerKey)
         self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         #endif
@@ -619,6 +671,9 @@ final class AppSettings {
         }
         if cloudStore?.object(forKey: Self.showActionRingKey) != nil {
             showActionRing = cloudStore?.bool(forKey: Self.showActionRingKey) ?? true
+        }
+        if let raw = cloudStore?.string(forKey: Self.actionRingSensitivityKey), let updated = ActionRingSensitivity(rawValue: raw) {
+            actionRingSensitivity = updated
         }
         if let raw = cloudStore?.string(forKey: Self.commandTriggerKey), raw.count == 1 {
             commandTrigger = raw
@@ -737,7 +792,14 @@ private struct GeneralSettingsSection: View {
                 Text("4 スペース").tag(4)
             }
             Toggle("アクションリングを表示", isOn: $settings.showActionRing)
-            Text("編集画面の右上に丸型リングを表示します。1 タップで先頭ラベル切替、左〜下へのドラッグで各ラベル・ピン留めを即操作できます。")
+            if settings.showActionRing {
+                Picker("アクションリングの感度", selection: $settings.actionRingSensitivity) {
+                    ForEach(ActionRingSensitivity.allCases) { level in
+                        Text(level.label).tag(level)
+                    }
+                }
+            }
+            Text("編集画面の右下に丸型リングを表示します。1 タップで先頭ラベル切替、左〜上へのドラッグで各ラベル・ピン留めを即操作できます。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } header: {
