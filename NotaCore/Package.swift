@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "NotaCloud", targets: ["NotaCloud"]),
         .library(name: "NotaFixtures", targets: ["NotaFixtures"]),
         .library(name: "NotaExport", targets: ["NotaExport"]),
+        .executable(name: "nota-mcp", targets: ["NotaMCP"]),
     ],
     targets: [
         .target(name: "NotaModel"),
@@ -18,6 +19,7 @@ let package = Package(
         .target(name: "NotaFixtures", dependencies: ["NotaModel"], resources: [.copy("sample.png")]),
         .target(name: "NotaExport", dependencies: ["NotaModel", "NotaStore"]),
         .executableTarget(name: "NotaCrashProbe", dependencies: ["NotaModel", "NotaStore"]),
+        .executableTarget(name: "NotaMCP", dependencies: ["NotaModel"]),
         .testTarget(name: "NotaModelTests", dependencies: ["NotaModel", "NotaFixtures"]),
         .testTarget(name: "NotaStoreTests", dependencies: ["NotaStore", "NotaFixtures", "NotaCrashProbe"]),
         .testTarget(name: "NotaCloudTests", dependencies: ["NotaCloud", "NotaFixtures"]),

@@ -198,53 +198,118 @@ private struct LibraryCommands: Commands {
 private struct LibraryView: View {
     @Bindable var library: Library
     var settings: AppSettings
-    @State private var visibility = NavigationSplitViewVisibility.all
+    @AppStorage("nota.sidebarWidth") private var sidebarWidth: Double = 260
+    @State private var showsSidebar = true
+    @State private var dragStartWidth: Double?
     @FocusState private var searching: Bool
     @State private var searchRequest = 0
     @State private var quickCommandRequest = 0
 
     var body: some View {
         let sections = groupNotes(library.notes, folder: library.folderFilter)
-        NavigationSplitView(columnVisibility: $visibility) {
-            List {
-                NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
+        HStack(spacing: 0) {
+            if showsSidebar {
+                List {
+                    NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
+                }
+                .listStyle(.sidebar)
+                .onDeleteCommand {
+                    if let id = library.selection { library.delete(id) }
+                }
+                .safeAreaInset(edge: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(library.folderFilter.title).font(.title2.bold())
+                        Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ").font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                            TextField("検索", text: $library.query).textFieldStyle(.plain)
+                                .focused($searching)
+                                .onChange(of: searchRequest) { searching = true }
+                                .onAppear { if searchRequest != 0 { searching = true } }
+                        }
+                        .padding(6).background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                    }.padding(12)
+                }
+                .accountMismatchNotice(library)
+                .frame(width: min(max(sidebarWidth, 180), 520))
+
+                // 判定幅 12pt の掴みやすいリサイズハンドル
+                SidebarResizeHandle(
+                    width: $sidebarWidth,
+                    dragStartWidth: $dragStartWidth,
+                    minWidth: 180,
+                    maxWidth: 520
+                )
             }
-            .listStyle(.sidebar)
-            .toolbar { FolderMenu(library: library) }
-            .onDeleteCommand {
-                if let id = library.selection { library.delete(id) }
+
+            Group {
+                if let id = library.selection {
+                    NoteEditor(library: library, id: id, quickCommandRequest: quickCommandRequest).id(id)
+                } else {
+                    Text("メモを選択してください")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            .safeAreaInset(edge: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(library.folderFilter.title).font(.title2.bold())
-                    Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ").font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                        TextField("検索", text: $library.query).textFieldStyle(.plain)
-                            .focused($searching)
-                            .onChange(of: searchRequest) { searching = true }
-                            .onAppear { if searchRequest != 0 { searching = true } }
-                    }
-                    .padding(6).background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                }.padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button("サイドバー", systemImage: "sidebar.left") {
+                    withAnimation(.easeInOut(duration: 0.16)) { showsSidebar.toggle() }
+                }
             }
-            .accountMismatchNotice(library)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 260, max: 520)
-        } detail: {
-            if let id = library.selection {
-                NoteEditor(library: library, id: id, quickCommandRequest: quickCommandRequest).id(id)
-            } else {
-                Text("メモを選択してください").foregroundStyle(.secondary)
+            ToolbarItem(placement: .navigation) {
+                FolderMenu(library: library)
             }
         }
         .focusedSceneValue(\.sidebarActions, SidebarActions.Value(toggle: {
-            visibility = visibility == .detailOnly ? .all : .detailOnly
+            withAnimation(.easeInOut(duration: 0.16)) { showsSidebar.toggle() }
         }, search: {
-            visibility = .all
+            showsSidebar = true
             searchRequest += 1
         }, openQuickCommand: {
             quickCommandRequest += 1
         }, library: library))
         .failureAlert(library)
+    }
+}
+
+private struct SidebarResizeHandle: View {
+    @Binding var width: Double
+    @Binding var dragStartWidth: Double?
+    let minWidth: Double
+    let maxWidth: Double
+    @State private var hovering = false
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(hovering ? Color.notaAmber.opacity(0.6) : Color.primary.opacity(0.12))
+                .frame(width: hovering ? 2 : 1)
+        }
+        .frame(width: 12)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hovering = inside
+            if inside {
+                NSCursor.resizeLeftRight.push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStartWidth == nil { dragStartWidth = width }
+                    let base = dragStartWidth ?? width
+                    width = min(max(base + value.translation.width, minWidth), maxWidth)
+                }
+                .onEnded { _ in
+                    dragStartWidth = nil
+                }
+        )
+        .padding(.horizontal, -5)
+        .zIndex(10)
     }
 }
