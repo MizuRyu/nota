@@ -11,7 +11,7 @@ struct NoteText: View {
     let settings: AppSettings
     let quickCommandRequest: Int
     @State private var controller: EditorController?
-    @State private var photo: PhotosPickerItem?
+    @State private var photos: [PhotosPickerItem] = []
     @State private var importingFile = false
     @State private var quickCommandState: QuickCommandMenuState?
 
@@ -59,32 +59,39 @@ struct NoteText: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                PhotosPicker(selection: $photo, matching: .images) {
+                PhotosPicker(selection: $photos, maxSelectionCount: 20, matching: .images) {
                     Label("写真を挿入", systemImage: "photo")
                 }
                 Button("画像ファイルを挿入", systemImage: "doc.badge.plus") { importingFile = true }
             }
         }
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            photo = nil
+        .onChange(of: photos) { _, items in
+            guard !items.isEmpty else { return }
+            let selected = items
+            photos = []
             Task {
                 await library.attempt {
-                    guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
-                    try insert(data)
+                    for item in selected {
+                        guard let data = try await item.loadTransferable(type: Data.self) else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                        try insert(data)
+                    }
                 }
             }
         }
-        .fileImporter(isPresented: $importingFile, allowedContentTypes: [.image]) { result in
+        .fileImporter(isPresented: $importingFile, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
             Task {
                 await library.attempt {
-                    let url = try result.get()
-                    let data = try await Task.detached {
-                        let scoped = url.startAccessingSecurityScopedResource()
-                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        return try Data(contentsOf: url)
-                    }.value
-                    try insert(data)
+                    let urls = try result.get()
+                    for url in urls {
+                        let data = try await Task.detached {
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                            return try Data(contentsOf: url)
+                        }.value
+                        try insert(data)
+                    }
                 }
             }
         }

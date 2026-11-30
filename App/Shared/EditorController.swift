@@ -352,8 +352,10 @@ final class EditorController: NSObject {
             // 非同期取り込み中の入力も残す。選択範囲は消さず、現在のカーソル位置に挿入する。
             let position = min(textView.selectedRange.location, storage.length)
             let image = ImageAttachment(id: attachment.id, content: (data, typeIdentifier))
-            storage.insert(NSAttributedString(attachment: image), at: position)
-            textView.selectedRange = NSRange(location: position + 1, length: 0)
+            let inserted = NSMutableAttributedString(attachment: image)
+            inserted.append(NSAttributedString(string: "\n", attributes: BodyText.baseAttributes))
+            storage.insert(inserted, at: position)
+            textView.selectedRange = NSRange(location: position + inserted.length, length: 0)
             textView.typingAttributes = BodyText.baseAttributes
             return BodyText.body(from: storage)
         }

@@ -41,16 +41,43 @@ final class ImageAttachment: NSTextAttachment {
         picture
     }
 
+    override func image(forBounds imageBounds: CGRect, textContainer: NSTextContainer?, characterIndex charIndex: Int) -> PlatformImage? {
+        picture
+    }
+
     override func attachmentBounds(for attributes: [NSAttributedString.Key: Any], location: any NSTextLocation,
                                    textContainer: NSTextContainer?, proposedLineFragment: CGRect,
                                    position: CGPoint) -> CGRect {
-        guard let size = picture?.size, size.width > 0 else {
-            return super.attachmentBounds(for: attributes, location: location, textContainer: textContainer,
-                                          proposedLineFragment: proposedLineFragment, position: position)
+        fittedBounds(textContainer: textContainer, proposedLineFragment: proposedLineFragment)
+    }
+
+    override func attachmentBounds(for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect,
+                                   glyphPosition position: CGPoint, characterIndex charIndex: Int) -> CGRect {
+        fittedBounds(textContainer: textContainer, proposedLineFragment: lineFrag)
+    }
+
+    private func fittedBounds(textContainer: NSTextContainer?, proposedLineFragment: CGRect) -> CGRect {
+        guard let size = picture?.size, size.width > 0, size.height > 0 else {
+            return CGRect(x: 0, y: 0, width: 48, height: 48)
         }
-        let available = proposedLineFragment.width - 2 * (textContainer?.lineFragmentPadding ?? 0)
-        let width = min(size.width, max(available, 1))
-        return CGRect(x: 0, y: 0, width: width, height: size.height * width / size.width)
+        let padding = 2 * (textContainer?.lineFragmentPadding ?? 0)
+        let containerWidth = textContainer.map { $0.size.width - padding } ?? 0
+        let lineWidth = proposedLineFragment.width - padding
+        let availableWidth: CGFloat
+        if containerWidth > 40, containerWidth < 10_000 {
+            availableWidth = min(containerWidth, lineWidth > 40 ? lineWidth : containerWidth)
+        } else if lineWidth > 40 {
+            availableWidth = lineWidth
+        } else {
+            availableWidth = 320
+        }
+        // 高解像度スクリーンショットが画面を占有しないよう、幅・高さの上限内にアスペクト比を保って収める
+        let maxWidth = min(availableWidth, 420)
+        let maxHeight: CGFloat = 360
+        let scale = min(1.0, min(maxWidth / size.width, maxHeight / size.height))
+        let width = max(1, floor(size.width * scale))
+        let height = max(1, floor(size.height * scale))
+        return CGRect(x: 0, y: 0, width: width, height: height)
     }
 }
 

@@ -1,5 +1,31 @@
 import NotaModel
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+enum NoteReference {
+    /// エージェントや会話へ貼り付けた際に、Nota のメモであることを明示しつつ一意に特定できる参照文を生成する
+    static func copyText(for note: Note) -> String {
+        let title = note.body.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = title.isEmpty ? "新規メモ" : title
+        let id = note.id.description
+        return "Nota のメモ「\(displayTitle)」(id: \(id), uri: nota://notes/\(id))"
+    }
+
+    @MainActor
+    static func copyToPasteboard(_ note: Note) {
+        let text = copyText(for: note)
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
+    }
+}
 
 struct FolderMenu: View {
     @Bindable var library: Library
@@ -31,9 +57,12 @@ struct NoteSections: View {
                     ForEach(section.notes) { note in
                         row(note)
                             .contextMenu {
+                                copyReference(note)
+                                Divider()
                                 pin(note)
                                 move(note)
                                 AutomationLabelMenu(library: library, id: note.id, flag: note.agentFlag)
+                                Divider()
                                 delete(note)
                             }
                             .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -47,12 +76,30 @@ struct NoteSections: View {
             } header: {
                 if section.id == "pinned" {
                     Button { expanded.toggle() } label: {
+                        #if os(iOS)
+                        HStack {
+                            Text(section.title)
+                                .font(.title3.bold())
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.notaAmber)
+                        }
+                        #else
                         Label(section.title, systemImage: expanded ? "chevron.down" : "chevron.right")
+                        #endif
                     }
                     .buttonStyle(.plain)
+                    .textCase(nil)
                     .accessibilityValue(expanded ? "展開中" : "折りたたみ中")
                 } else {
                     Text(section.title)
+                        #if os(iOS)
+                        .font(.title3.bold())
+                        .foregroundStyle(.primary)
+                        .textCase(nil)
+                        #endif
                 }
             }
         }
@@ -61,12 +108,23 @@ struct NoteSections: View {
 
     @ViewBuilder private func row(_ note: Note) -> some View {
         #if os(iOS)
-        let row = NoteRow(note: note, dateFormat: dateFormat, showsFolder: library.folderFilter == .all)
-        NavigationLink(value: note.id) { row }
+        Button {
+            library.selection = note.id
+        } label: {
+            NoteRow(note: note, dateFormat: dateFormat, showsFolder: library.folderFilter == .all)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         #else
         let row = NoteRow(note: note, dateFormat: dateFormat, showsFolder: false)
         row.tag(note.id)
         #endif
+    }
+
+    private func copyReference(_ note: Note) -> some View {
+        Button("メモの参照をコピー", systemImage: "doc.on.doc") {
+            NoteReference.copyToPasteboard(note)
+        }
     }
 
     private func pin(_ note: Note) -> some View {

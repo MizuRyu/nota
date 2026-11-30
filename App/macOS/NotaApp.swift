@@ -160,6 +160,12 @@ private struct LibraryCommands: Commands {
         }
         CommandMenu("メモ") {
             let library = actions?.library
+            Button("メモの参照をコピー") {
+                guard let library, let id = library.selection,
+                      let note = library.notes.first(where: { $0.id == id }) else { return }
+                NoteReference.copyToPasteboard(note)
+            }
+            .disabled(library?.selection == nil)
             Button("ピン留めを切り替える") {
                 guard let library, let id = library.selection else { return }
                 Task { if let note = await library.note(id) { library.updateMetadata(for: id, isPinned: !note.isPinned) } }

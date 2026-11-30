@@ -239,4 +239,16 @@ struct BodyTextTests {
         let content = try #require(BodyText.importable(attachment))
         #expect(AttachmentID(contentOf: content.data) == AttachmentID(contentOf: SampleNote.image))
     }
+
+    @Test func imageAttachmentFitsWithinLineAndHeightLimitInTextKit1() {
+        let attachment = ImageAttachment(id: AttachmentID(contentOf: SampleNote.image),
+                                         content: (SampleNote.image, SampleNote.imageTypeIdentifier))
+        let container = NSTextContainer(size: NSSize(width: 300, height: 1000))
+        let bounds = attachment.attachmentBounds(for: container,
+                                                 proposedLineFragment: CGRect(x: 0, y: 0, width: 300, height: 20),
+                                                 glyphPosition: .zero,
+                                                 characterIndex: 0)
+        #expect(bounds.width > 0 && bounds.width <= 300)
+        #expect(bounds.height > 0 && bounds.height <= 360)
+    }
 }

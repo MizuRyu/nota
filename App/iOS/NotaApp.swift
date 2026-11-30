@@ -35,39 +35,83 @@ private struct LibraryView: View {
     @Bindable var library: Library
     var settings: AppSettings
     @State private var showingSettings = false
+    @FocusState private var searching: Bool
 
     var body: some View {
         let sections = groupNotes(library.notes, folder: library.folderFilter)
+        let totalCount = sections.reduce(0) { $0 + $1.notes.count }
         NavigationStack(path: path) {
             List {
+                Section {
+                    EmptyView()
+                } header: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(library.folderFilter.title)
+                            .font(.largeTitle.bold())
+                            .foregroundStyle(.primary)
+                        Text("\(totalCount)件のメモ")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .textCase(nil)
+                    .padding(.top, 4)
+                    .padding(.bottom, 4)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                }
                 NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
             .accountMismatchNotice(library)
-            .navigationTitle(library.folderFilter.title)
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $library.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "検索")
             .navigationDestination(for: NoteID.self) { id in
                 NoteEditor(library: library, id: id)
                     .navigationBarTitleDisplayMode(.inline)
             }
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 0) {
-                        Text(library.folderFilter.title).font(.headline)
-                        Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ").font(.caption2).foregroundStyle(.secondary)
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 12) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField("検索", text: $library.query)
+                            .focused($searching)
+                            .textInputAutocapitalization(.never)
+                            .submitLabel(.search)
+                        if !library.query.isEmpty {
+                            Button {
+                                library.query = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+
+                    Button {
+                        Task { await library.attempt(library.newNote) }
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+                    }
+                    .accessibilityLabel("新規メモ")
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
+            }
+            .toolbar {
                 ToolbarItem(placement: .topBarLeading) { FolderMenu(library: library) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("設定", systemImage: "ellipsis.circle") {
                         showingSettings = true
-                    }
-                }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    Spacer()
-                    Button("新規メモ", systemImage: "square.and.pencil") {
-                        Task { await library.attempt(library.newNote) }
                     }
                 }
             }
