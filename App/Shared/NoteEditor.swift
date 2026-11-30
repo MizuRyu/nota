@@ -1,5 +1,8 @@
 import NotaModel
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// 編集画面。表示している間、Library の編集のセッションを 1 つ開く
 struct NoteEditor: View {
@@ -14,6 +17,7 @@ struct NoteEditor: View {
         Color.clear
             .overlay {
                 if let session {
+                    let currentNote = library.notes.first(where: { $0.id == session.note })
                     VStack(spacing: 0) {
                         if let failure = session.failure {
                             Text(failure)
@@ -22,11 +26,23 @@ struct NoteEditor: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(8)
                         }
-                        let date = library.notes.first(where: { $0.id == session.note })?.modifiedAt ?? session.modifiedAt
+                        let date = currentNote?.modifiedAt ?? session.modifiedAt
                         NoteText(library: library, session: session, timestamp: date?.formatted(
                             .dateTime.year().month(.wide).day().hour().minute().locale(Locale(identifier: "ja_JP"))) ?? "",
                             settings: settings,
                             quickCommandRequest: quickCommandRequest)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if settings.showActionRing, session.revision != nil {
+                            ActionRingControl(
+                                library: library,
+                                noteID: session.note,
+                                currentFlag: currentNote?.agentFlag ?? session.agentFlag,
+                                isPinned: currentNote?.isPinned ?? false
+                            )
+                            .padding(.top, 12)
+                            .padding(.trailing, 14)
+                        }
                     }
                 }
             }
@@ -44,5 +60,209 @@ struct NoteEditor: View {
                 if let session { library.close(session) }
                 session = nil
             }
+    }
+}
+
+/// Logicool Actions Ring 風の右上フローティング丸型アクションリング。
+/// 単タップで先頭ラベルを即トグル、左〜下方向へのドラッグ＆リリースで各ラベル・ピン留めを 1 ジェスチャーで切り替える。
+private struct ActionRingControl: View {
+    @Environment(AppSettings.self) private var settings
+    let library: Library
+    let noteID: NoteID
+    let currentFlag: String?
+    let isPinned: Bool
+
+    @State private var isExpanded = false
+    @State private var hoveredIndex: Int?
+    @State private var hasDragged = false
+
+    private struct RingSlot: Identifiable {
+        let index: Int
+        let title: String
+        let symbol: String
+        let color: Color
+        let isActive: Bool
+        let angleDegrees: Double
+        var id: Int { index }
+    }
+
+    private var slots: [RingSlot] {
+        let angles: [Double] = [180, 150, 120, 90]
+        var items: [RingSlot] = []
+        for (idx, label) in settings.automationLabels.prefix(3).enumerated() {
+            items.append(RingSlot(
+                index: idx,
+                title: currentFlag == label.id ? "\(label.name) を解除" : label.name,
+                symbol: label.symbol,
+                color: label.color,
+                isActive: currentFlag == label.id,
+                angleDegrees: angles[idx]
+            ))
+        }
+        items.append(RingSlot(
+            index: 3,
+            title: isPinned ? "ピン解除" : "ピン留め",
+            symbol: isPinned ? "pin.fill" : "pin",
+            color: .notaAmber,
+            isActive: isPinned,
+            angleDegrees: angles[3]
+        ))
+        return items
+    }
+
+    private let ringRadius: CGFloat = 76
+    private let activationDistance: CGFloat = 22
+    private let tapThreshold: CGFloat = 10
+
+    var body: some View {
+        let currentLabel = settings.label(for: currentFlag)
+        ZStack {
+            // 展開時のラジアルアイコン群（右上基点から左〜下へ扇形配置）
+            ForEach(slots) { slot in
+                let offset = offsetFor(angleDegrees: slot.angleDegrees, radius: isExpanded ? ringRadius : 0)
+                let hovered = hoveredIndex == slot.index
+                ZStack {
+                    Circle()
+                        .fill(hovered ? slot.color : (slot.isActive ? slot.color.opacity(0.22) : Color.clear))
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(
+                            Circle().strokeBorder(
+                                hovered || slot.isActive ? slot.color : Color.primary.opacity(0.15),
+                                lineWidth: hovered ? 2 : 1
+                            )
+                        )
+                        .shadow(color: .black.opacity(hovered ? 0.25 : 0.12), radius: hovered ? 6 : 3, y: 2)
+                    Image(systemName: slot.symbol)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(hovered ? Color.white : slot.color)
+                }
+                .frame(width: 38, height: 38)
+                .scaleEffect(isExpanded ? (hovered ? 1.24 : 1.0) : 0.2)
+                .opacity(isExpanded ? 1 : 0)
+                .offset(x: offset.width, y: offset.height)
+                .allowsHitTesting(false)
+            }
+
+            // ドラッグ中の選択ラベル表示バッジ
+            if isExpanded, let hoveredIndex, let activeSlot = slots.first(where: { $0.index == hoveredIndex }) {
+                Text(activeSlot.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(activeSlot.color, in: Capsule())
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                    .offset(x: -64, y: -34)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+
+            // 中心の丸型トリガーボタン（○）
+            ZStack {
+                Circle()
+                    .fill(currentLabel != nil ? currentLabel!.color.opacity(0.18) : Color.clear)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(
+                        Circle().strokeBorder(
+                            isExpanded ? Color.notaAmber : (currentLabel?.color.opacity(0.6) ?? Color.primary.opacity(0.18)),
+                            lineWidth: isExpanded ? 1.8 : 1
+                        )
+                    )
+                    .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                Image(systemName: currentLabel?.symbol ?? "circle.hexagongrid")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(currentLabel?.color ?? .secondary)
+            }
+            .frame(width: 38, height: 38)
+            .scaleEffect(isExpanded ? 0.92 : 1.0)
+            .contentShape(Circle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        if !isExpanded {
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) {
+                                isExpanded = true
+                            }
+                            triggerHaptic(.light)
+                        }
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let distance = hypot(dx, dy)
+                        if distance >= tapThreshold {
+                            hasDragged = true
+                        }
+                        let nextHover = distance >= activationDistance ? nearestSlotIndex(dx: dx, dy: dy) : nil
+                        if nextHover != hoveredIndex {
+                            hoveredIndex = nextHover
+                            if nextHover != nil {
+                                triggerHaptic(.light)
+                            }
+                        }
+                    }
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let distance = hypot(dx, dy)
+                        let selected: Int?
+                        if !hasDragged && distance < tapThreshold {
+                            // 単タップ: 先頭ラベル（よく使うラベル）を 1 タップで即トグル
+                            selected = 0
+                        } else if distance >= activationDistance {
+                            selected = nearestSlotIndex(dx: dx, dy: dy)
+                        } else {
+                            selected = nil
+                        }
+                        withAnimation(.spring(response: 0.2, dampingFraction: 0.8)) {
+                            isExpanded = false
+                            hoveredIndex = nil
+                            hasDragged = false
+                        }
+                        if let selected {
+                            triggerHaptic(.medium)
+                            performAction(for: selected)
+                        }
+                    }
+            )
+            .accessibilityLabel(currentLabel?.name ?? "アクションリング")
+            .help("1 タップで先頭ラベル切替、左〜下へドラッグで各ラベル・ピン留めを実行")
+        }
+    }
+
+    private func offsetFor(angleDegrees: Double, radius: CGFloat) -> CGSize {
+        let rad = angleDegrees * .pi / 180.0
+        return CGSize(width: cos(rad) * radius, height: sin(rad) * radius)
+    }
+
+    private func nearestSlotIndex(dx: CGFloat, dy: CGFloat) -> Int? {
+        var bestIndex: Int?
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for slot in slots {
+            let target = offsetFor(angleDegrees: slot.angleDegrees, radius: ringRadius)
+            let d = hypot(dx - target.width, dy - target.height)
+            if d < bestDistance {
+                bestDistance = d
+                bestIndex = slot.index
+            }
+        }
+        return bestIndex
+    }
+
+    private func performAction(for index: Int) {
+        if index < 3, settings.automationLabels.indices.contains(index) {
+            let targetID = settings.automationLabels[index].id
+            let nextFlag: String? = (currentFlag == targetID) ? nil : targetID
+            library.updateMetadata(for: noteID, agentFlag: .some(nextFlag))
+        } else if index == 3 {
+            library.updateMetadata(for: noteID, isPinned: !isPinned)
+        }
+    }
+
+    private enum HapticKind { case light, medium }
+
+    private func triggerHaptic(_ kind: HapticKind) {
+        #if os(iOS)
+        let generator = UIImpactFeedbackGenerator(style: kind == .light ? .light : .medium)
+        generator.impactOccurred()
+        #endif
     }
 }

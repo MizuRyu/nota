@@ -292,6 +292,7 @@ final class AppSettings {
     static let dateFormatKey = "nota.dateDisplayFormat"
     static let startStyleKey = "nota.startStyle"
     static let tabIndentSpacesKey = "nota.tabIndentSpaces"
+    static let showActionRingKey = "nota.showActionRing"
     static let commandTriggerKey = "nota.commandTrigger"
     static let quickCommandsKey = "nota.quickCommands"
     static let shortcutsKey = "nota.shortcuts"
@@ -342,6 +343,13 @@ final class AppSettings {
             }
             guard tabIndentSpaces != oldValue else { return }
             persist(tabIndentSpaces, forKey: Self.tabIndentSpacesKey, sync: true)
+        }
+    }
+
+    var showActionRing: Bool {
+        didSet {
+            guard showActionRing != oldValue else { return }
+            persist(showActionRing, forKey: Self.showActionRingKey, sync: true)
         }
     }
 
@@ -520,6 +528,13 @@ final class AppSettings {
         let localIndent = defaults.integer(forKey: Self.tabIndentSpacesKey)
         let indentRaw = cloudIndent > 0 ? cloudIndent : localIndent
         self.tabIndentSpaces = (indentRaw == 4) ? 4 : 2
+        if cloud.object(forKey: Self.showActionRingKey) != nil {
+            self.showActionRing = cloud.bool(forKey: Self.showActionRingKey)
+        } else if defaults.object(forKey: Self.showActionRingKey) != nil {
+            self.showActionRing = defaults.bool(forKey: Self.showActionRingKey)
+        } else {
+            self.showActionRing = true
+        }
         let triggerRaw = cloud.string(forKey: Self.commandTriggerKey) ?? defaults.string(forKey: Self.commandTriggerKey)
         self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         if let data = cloud.data(forKey: Self.labelsKey), let labels = AutomationLabel.decode(data) {
@@ -559,6 +574,7 @@ final class AppSettings {
         self.startStyle = startRaw.flatMap(NoteStartStyle.init(rawValue:)) ?? .title
         let indentRaw = defaults.integer(forKey: Self.tabIndentSpacesKey)
         self.tabIndentSpaces = (indentRaw == 4) ? 4 : 2
+        self.showActionRing = defaults.object(forKey: Self.showActionRingKey) as? Bool ?? true
         let triggerRaw = defaults.string(forKey: Self.commandTriggerKey)
         self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         #endif
@@ -600,6 +616,9 @@ final class AppSettings {
         }
         if let cloudIndent = cloudStore?.longLong(forKey: Self.tabIndentSpacesKey), cloudIndent > 0 {
             tabIndentSpaces = (Int(cloudIndent) == 4) ? 4 : 2
+        }
+        if cloudStore?.object(forKey: Self.showActionRingKey) != nil {
+            showActionRing = cloudStore?.bool(forKey: Self.showActionRingKey) ?? true
         }
         if let raw = cloudStore?.string(forKey: Self.commandTriggerKey), raw.count == 1 {
             commandTrigger = raw
@@ -717,6 +736,10 @@ private struct GeneralSettingsSection: View {
                 Text("2 スペース").tag(2)
                 Text("4 スペース").tag(4)
             }
+            Toggle("アクションリングを表示", isOn: $settings.showActionRing)
+            Text("編集画面の右上に丸型リングを表示します。1 タップで先頭ラベル切替、左〜下へのドラッグで各ラベル・ピン留めを即操作できます。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         } header: {
             Text("表示と入力")
         } footer: {
