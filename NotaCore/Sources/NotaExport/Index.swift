@@ -12,15 +12,18 @@ private let searchHint = """
 
 /// DELETE のジャーナルは書き込みの後に消え、`-wal` と `-shm` のファイルを作成しない
 private let schema = """
-    PRAGMA journal_mode = DELETE;
-    CREATE TABLE IF NOT EXISTS note (
+    DROP TABLE IF EXISTS note;
+    CREATE TABLE note (
       id          TEXT PRIMARY KEY,
       path        TEXT NOT NULL,      -- root からの相対パス。notes/<NoteID>.md
       title       TEXT NOT NULL,      -- Body.title
       body        TEXT NOT NULL,      -- Body.searchText
       created     TEXT NOT NULL,      -- ISO 8601
       modified    TEXT NOT NULL,
-      conflict_of TEXT
+      conflict_of TEXT,
+      is_pinned   INTEGER NOT NULL,
+      folder      TEXT,
+      agent_flag  TEXT
     ) STRICT;
     CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -30,20 +33,24 @@ private let schema = """
 /// ファイルを置換する方式は、開いたままの読み取りの接続が古いファイルを読み続けるので使用しない
 func writeIndex(of notes: [Note], to root: URL) throws {
     let database = try IndexDatabase(path: root.appending(path: "index.sqlite").path)
+    try database.execute("PRAGMA journal_mode = DELETE; BEGIN IMMEDIATE;")
+    // 旧版の索引も同じ接続で再利用できるよう、派生テーブルをトランザクション内で再作成する。
     try database.execute(schema)
-    try database.execute("BEGIN IMMEDIATE; DELETE FROM note; DELETE FROM note_fts; DELETE FROM meta;")
+    try database.execute("DELETE FROM note_fts; DELETE FROM meta;")
     for note in notes {
         let id = note.id.description
         try database.run("""
-            INSERT INTO note (id, path, title, body, created, modified, conflict_of) VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO note (id, path, title, body, created, modified, conflict_of, is_pinned, folder, agent_flag)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
             id, "notes/\(id).md", note.body.title, note.body.searchText,
             iso8601(note.createdAt), iso8601(note.modifiedAt), note.conflict?.originalID.description,
+            note.isPinned ? "1" : "0", note.folder, note.agentFlag,
         ])
         try database.run("INSERT INTO note_fts (id, title, body) VALUES (?, ?, ?)",
                          [id, note.body.title, note.body.searchText])
     }
-    for (key, value) in [("schema_version", "1"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
+    for (key, value) in [("schema_version", "2"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
         try database.run("INSERT INTO meta (key, value) VALUES (?, ?)", [key, value])
     }
     try database.execute("COMMIT")

@@ -44,6 +44,24 @@ struct LibraryTests {
         return server
     }
 
+    @Test func metadataAndDraftAdvanceTogetherWithoutForking() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, note) = try await acceptedNote()
+        let session = library.openSession(for: note.id)
+        library.didLoad(note, in: session)
+        let draft = Body([.text("編集中")])
+        library.edit(draft, in: session)
+        library.updateMetadata(for: note.id, isPinned: true, folder: "作業", agentFlag: "memo-night")
+        library.flush()
+        await library.written()
+        let saved = try #require(try await store.note(note.id))
+        #expect(saved.body == draft && saved.isPinned && saved.folder == "作業" && saved.agentFlag == "memo-night")
+        #expect(library.notes == [saved] && library.folders == ["作業"])
+        library.updateMetadata(for: note.id, folder: .some(nil), agentFlag: .some(nil))
+        await library.written()
+        #expect(library.folders.isEmpty && session.agentFlag == nil && session.revision != saved.revision)
+    }
+
     @Test func savingAnEditOfAVersionReplacedBySyncKeepsTheServerBodyAndSelectsACopy() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, loaded) = try await acceptedNote()

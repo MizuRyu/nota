@@ -100,25 +100,17 @@ private struct LibraryView: View {
     var settings: AppSettings
 
     var body: some View {
-        let sections = groupNotes(library.notes)
+        let sections = groupNotes(library.notes, folder: library.folderFilter)
         NavigationSplitView {
             List(selection: $library.selection) {
-                ForEach(sections) { section in
-                    Section(section.title) {
-                        ForEach(section.notes) { note in
-                            NoteRow(note: note, dateFormat: settings.dateFormat).tag(note.id)
-                        }
-                    }
-                }
+                NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
             }
-            .contextMenu(forSelectionType: NoteID.self) { ids in
-                Button("削除") { ids.forEach(library.delete) }
-            }
+            .toolbar { FolderMenu(library: library) }
             .onDeleteCommand {
                 if let id = library.selection { library.delete(id) }
             }
             .safeAreaInset(edge: .bottom) {
-                Text("\(library.notes.count)件のメモ")
+                Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)

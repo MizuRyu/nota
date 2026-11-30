@@ -29,6 +29,11 @@ let migrations = [
     ) STRICT;
     CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB) STRICT;
     """,
+    """
+    ALTER TABLE note ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE note ADD COLUMN folder TEXT;
+    ALTER TABLE note ADD COLUMN agent_flag TEXT;
+    """,
 ]
 
 /// コードより新しい版のファイルには何も書き込まずに拒否する

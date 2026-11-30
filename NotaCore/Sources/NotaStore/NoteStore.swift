@@ -76,6 +76,31 @@ public actor NoteStore {
         }
     }
 
+    /// 外側の nil は変更なし、.some(nil) は値を消去する。編集画面が版を照合できるよう更新前の版も返す。
+    @discardableResult
+    public func updateMetadata(for id: NoteID, isPinned: Bool? = nil, folder: String?? = nil,
+                               agentFlag: String?? = nil, at date: Date = .now) throws -> (previous: RevisionID, note: Note)? {
+        try database.transaction {
+            guard let previous = try note(id), previous.deletedAt == nil else { return nil }
+            var updated = previous
+            if let isPinned { updated.isPinned = isPinned }
+            if let folder { updated.folder = folder }
+            if let agentFlag { updated.agentFlag = agentFlag }
+            if updated != previous {
+                updated.modifiedAt = date
+                updated.revision = RevisionID()
+                try write(updated)
+                try markPending(updated)
+            }
+            return (previous.revision, updated)
+        }
+    }
+
+    public func folders() throws -> [String] {
+        try database.rows("SELECT DISTINCT folder FROM note WHERE deleted_at IS NULL AND folder IS NOT NULL ORDER BY folder")
+            .compactMap { $0[0].text }
+    }
+
     /// 削除は deletedAt を設定した保存で、本文と添付の参照を保持する
     public func delete(_ id: NoteID, at date: Date = .now) throws {
         try database.transaction {
@@ -161,7 +186,7 @@ public actor NoteStore {
     }
 
     func write(_ note: Note) throws {
-        try database.run("INSERT OR REPLACE INTO note (\(noteColumns), search_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        try database.run("INSERT OR REPLACE INTO note (\(noteColumns), search_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             .text(note.id.description),
             .text(String(decoding: note.body.json(), as: UTF8.self)),
             .text(note.revision.description),
@@ -172,6 +197,7 @@ public actor NoteStore {
             .optional(note.conflict?.baseRevision),
             .optional(note.conflict?.serverRevision),
             .optional(note.conflict?.localRevision),
+            .integer(note.isPinned ? 1 : 0), .optional(note.folder), .optional(note.agentFlag),
             .text(searchKey(note.body.searchText)),
         ])
     }
@@ -179,7 +205,8 @@ public actor NoteStore {
     /// 行の本文を置換して送信待ちにし、新しい版を返す。行が無ければ作成する
     private func replace(_ existing: Note?, id: NoteID, with body: Body, at date: Date) throws -> RevisionID {
         let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
-                        modifiedAt: date, conflict: existing?.conflict)
+                        modifiedAt: date, conflict: existing?.conflict, isPinned: existing?.isPinned ?? false,
+                        folder: existing?.folder, agentFlag: existing?.agentFlag)
         try write(note)
         try markPending(note)
         return note.revision
@@ -191,7 +218,8 @@ public actor NoteStore {
         let copy = Note(id: conflictCopyID(of: original.id, localRevision: local), body: body, revision: local,
                         createdAt: original.createdAt, modifiedAt: date,
                         conflict: ConflictOrigin(originalID: original.id, baseRevision: revision,
-                                                 serverRevision: original.revision, localRevision: local))
+                                                 serverRevision: original.revision, localRevision: local),
+                        isPinned: original.isPinned, folder: original.folder, agentFlag: original.agentFlag)
         try write(copy)
         try markPending(copy)
         return copy.id
@@ -217,13 +245,14 @@ public actor NoteStore {
                     createdAt: date(milliseconds: try required(row[3].integer)),
                     modifiedAt: date(milliseconds: try required(row[4].integer)),
                     deletedAt: row[5].integer.map(date(milliseconds:)),
-                    conflict: conflict)
+                    conflict: conflict, isPinned: row[10].integer == 1, folder: row[11].text, agentFlag: row[12].text)
     }
 }
 
 private let noteColumns = """
     id, body, revision, created_at, modified_at, deleted_at,
-    conflict_original_id, conflict_base_revision, conflict_server_revision, conflict_local_revision
+    conflict_original_id, conflict_base_revision, conflict_server_revision, conflict_local_revision,
+    is_pinned, folder, agent_flag
     """
 
 /// 大文字と小文字、全角と半角を統一する。半角の濁点は結合文字に分解されるので、NFC で合成し直す

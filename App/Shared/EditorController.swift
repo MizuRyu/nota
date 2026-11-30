@@ -73,6 +73,24 @@ final class EditorController: NSObject {
         textView.typingAttributes = BodyText.baseAttributes
     }
 
+    #if os(iOS)
+    func insertPickedImage(_ data: Data, typeIdentifier: String) throws {
+        guard let textView, textView.isEditable else { throw CocoaError(.userCancelled) }
+        textView.unmarkText()
+        library.importAttachment(data, typeIdentifier: typeIdentifier, in: session) { attachment in
+            let storage = textView.textStorage
+            textView.unmarkText()
+            // 非同期取り込み中の入力も残す。選択範囲は消さず、現在のカーソル位置に挿入する。
+            let position = min(textView.selectedRange.location, storage.length)
+            let image = ImageAttachment(id: attachment.id, content: (data, typeIdentifier))
+            storage.insert(NSAttributedString(attachment: image), at: position)
+            textView.selectedRange = NSRange(location: position + 1, length: 0)
+            textView.typingAttributes = BodyText.baseAttributes
+            return BodyText.body(from: storage)
+        }
+    }
+    #endif
+
     private func importPastedImages(in textView: PlatformTextView) {
         let storage = storage(of: textView)
         storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, _, _ in

@@ -36,6 +36,21 @@ struct SettingsAndGroupingTests {
         #expect(DateDisplayFormat.ymdTime.format(target, calendar: jstCalendar, locale: locale) == "2026/11/03 16:15")
     }
 
+    @Test func folderFiltersApplyBeforeSeparatingPinnedNotes() {
+        let now = date(2026, 11, 30)
+        func makeNote(folder: String?, pinned: Bool) -> Note {
+            Note(id: NoteID(), body: .empty, revision: RevisionID(), createdAt: now, modifiedAt: now,
+                 isPinned: pinned, folder: folder)
+        }
+        let normal = makeNote(folder: "仕事", pinned: false), pinned = makeNote(folder: "仕事", pinned: true)
+        let other = makeNote(folder: nil, pinned: true), notes = [normal, pinned, other]
+        #expect(groupNotes(notes, now: now).map(\.id) == ["pinned", "today"])
+        #expect(groupNotes(notes, now: now).first?.notes == [pinned, other])
+        #expect(groupNotes(notes, folder: .folder("仕事"), now: now).map(\.notes) == [[pinned], [normal]])
+        #expect(groupNotes(notes, folder: .folder(nil), now: now).map(\.notes) == [[other]])
+        #expect(groupNotes(notes, folder: .folder("空")).isEmpty)
+    }
+
     @Test func groupNotesSplitsIntoCalendarBuckets() {
         let now = date(2026, 11, 30, 16, 0)
         func makeNote(_ title: String, at modifiedAt: Date) -> Note {

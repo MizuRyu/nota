@@ -36,32 +36,21 @@ private struct LibraryView: View {
     @State private var showingSettings = false
 
     var body: some View {
-        let sections = groupNotes(library.notes)
+        let sections = groupNotes(library.notes, folder: library.folderFilter)
         NavigationStack(path: path) {
             List {
-                ForEach(sections) { section in
-                    Section(section.title) {
-                        ForEach(section.notes) { note in
-                            NavigationLink(value: note.id) {
-                                NoteRow(note: note, dateFormat: settings.dateFormat)
-                            }
-                        }
-                        .onDelete { offsets in
-                            let ids = offsets.map { section.notes[$0].id }
-                            ids.forEach(library.delete)
-                        }
-                    }
-                }
+                NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
             }
             .listStyle(.insetGrouped)
             .accountMismatchNotice(library)
-            .navigationTitle("すべてのメモ")
+            .navigationTitle(library.folderFilter.title)
             .searchable(text: $library.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "検索")
             .navigationDestination(for: NoteID.self) { id in
                 NoteEditor(library: library, id: id)
                     .navigationBarTitleDisplayMode(.inline)
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { FolderMenu(library: library) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("設定", systemImage: "ellipsis.circle") {
                         showingSettings = true
@@ -69,7 +58,7 @@ private struct LibraryView: View {
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Spacer()
-                    Text("\(library.notes.count)件のメモ")
+                    Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()

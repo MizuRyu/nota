@@ -24,6 +24,12 @@ struct NoteEditor: View {
                     }
                 }
             }
+            .toolbar {
+                if let session {
+                    AgentFlagButton(library: library, id: session.note, flag: session.agentFlag)
+                        .disabled(session.revision == nil)
+                }
+            }
             .onAppear {
                 if session == nil { session = library.openSession(for: id) }
             }

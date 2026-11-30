@@ -23,9 +23,13 @@ public struct Note: Equatable, Sendable, Identifiable {
     public var modifiedAt: Date { didSet { modifiedAt = truncatedToMilliseconds(modifiedAt) } }
     public var deletedAt: Date? { didSet { deletedAt = deletedAt.map(truncatedToMilliseconds) } }
     public let conflict: ConflictOrigin?
+    public var isPinned: Bool
+    public var folder: String?
+    public var agentFlag: String?
 
     public init(id: NoteID, body: Body, revision: RevisionID, createdAt: Date, modifiedAt: Date,
-                deletedAt: Date? = nil, conflict: ConflictOrigin? = nil) {
+                deletedAt: Date? = nil, conflict: ConflictOrigin? = nil,
+                isPinned: Bool = false, folder: String? = nil, agentFlag: String? = nil) {
         self.id = id
         self.body = body
         self.revision = revision
@@ -33,6 +37,9 @@ public struct Note: Equatable, Sendable, Identifiable {
         self.modifiedAt = truncatedToMilliseconds(modifiedAt)
         self.deletedAt = deletedAt.map(truncatedToMilliseconds)
         self.conflict = conflict
+        self.isPinned = isPinned
+        self.folder = folder
+        self.agentFlag = agentFlag
     }
 }
 

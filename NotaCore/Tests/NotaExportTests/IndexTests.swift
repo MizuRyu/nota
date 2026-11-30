@@ -7,6 +7,23 @@ import Testing
 struct IndexTests {
     let workspace = Workspace()
 
+    @Test func metadataInMarkdownAndSearchResults() async throws {
+        let store = try workspace.open(), id = NoteID()
+        _ = try await store.save(text("検索対象"), for: id, basedOn: nil)
+        let folder = "仕事: #1\n別部署"
+        try await store.updateMetadata(for: id, isPinned: true, folder: folder, agentFlag: "memo-night")
+        let sql = "SELECT is_pinned, folder, agent_flag FROM note JOIN note_fts USING (id) WHERE note_fts MATCH '検索対象'"
+        _ = try await workspace.export(from: store)
+        #expect(try workspace.query(sql) == [["1", folder, "memo-night"]])
+        let path = "notes/\(id).md"
+        #expect(try workspace.contents(of: path).contains("pinned: true\nfolder: \"仕事: #1\\n別部署\"\nagent_flag: \"memo-night\"\n"))
+        try await store.updateMetadata(for: id, isPinned: false, folder: .some(nil), agentFlag: .some(nil))
+        _ = try await workspace.export(from: store)
+        #expect(try workspace.query(sql) == [["0", nil, nil]])
+        let cleared = try workspace.contents(of: path)
+        for key in ["pinned:", "folder:", "agent_flag:"] { #expect(!cleared.contains(key)) }
+    }
+
     @Test("E10 別の SQLite の接続が index.sqlite を読み取り専用で開き、3 文字以上の日本語の検索語で note_fts から、2 文字の検索語で instr から、メモの ID と Markdown のパスを取得できる。パスのファイルが存在する")
     func search() async throws {
         let store = try workspace.open()

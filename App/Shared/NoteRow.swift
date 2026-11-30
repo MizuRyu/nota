@@ -12,6 +12,10 @@ struct NoteRow: View {
                     Text("衝突の複製").foregroundStyle(.orange)
                 }
                 Text(note.body.title.isEmpty ? "新規メモ" : note.body.title)
+                if let flag = note.agentFlag {
+                    Text(flag).font(.caption2).padding(.horizontal, 4)
+                        .background(.tint.opacity(0.15), in: Capsule())
+                }
             }
             .font(.headline)
             .lineLimit(1)
@@ -23,6 +27,8 @@ struct NoteRow: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            Label(note.folder ?? "メモ", systemImage: "folder")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 

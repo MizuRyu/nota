@@ -6,6 +6,8 @@ import NotaStore
 @MainActor @Observable
 final class Library {
     private(set) var notes: [Note] = []
+    private(set) var folders: [String] = []
+    var folderFilter = FolderFilter.all
     var query = "" {
         didSet { Task { await reload() } }
     }
@@ -48,8 +50,21 @@ final class Library {
     func newNote() async throws {
         flush()
         let id = NoteID()
-        try await enqueue { _ = try await $0.save(.empty, for: id, basedOn: nil) }.value
+        let filter = folderFilter
+        try await enqueue { store in
+            _ = try await store.save(.empty, for: id, basedOn: nil)
+            if case .folder(let name?) = filter { try await store.updateMetadata(for: id, folder: name) }
+        }.value
         selection = id
+    }
+
+    func updateMetadata(for id: NoteID, isPinned: Bool? = nil, folder: String?? = nil, agentFlag: String?? = nil) {
+        write { [self] store in
+            guard let change = try await store.updateMetadata(for: id, isPinned: isPinned, folder: folder, agentFlag: agentFlag),
+                  let session = sessions[id], session.revision == change.previous else { return }
+            // 同じ本文を表示中なら、下書きを残して保存の基準だけを新しい版に進める。
+            didLoad(change.note, in: session)
+        }
     }
 
     func delete(_ id: NoteID) {
@@ -121,6 +136,7 @@ final class Library {
     /// 編集画面が note を表示した時点で呼ぶ。以後のセッションの保存は、note の版を基準として渡す
     func didLoad(_ note: Note, in session: EditSession) {
         session.body = note.body
+        session.agentFlag = note.agentFlag
         session.revision = note.revision
     }
 
@@ -283,7 +299,9 @@ final class Library {
         let generation = reloads
         guard let found = await attempt({ [store, query] in try await store.notes(matching: query) }) else { return }
         // 検索語の入力が速いと、古い検索語の結果が後から届く
-        if generation == reloads { notes = found }
+        guard let names = await attempt({ try await store.folders() }), generation == reloads else { return }
+        notes = found
+        folders = names
     }
 }
 
@@ -295,6 +313,7 @@ final class EditSession {
     fileprivate(set) var note: NoteID
     /// 読み込んだ版。保存のたびに保存した版に進める。読み込みの前は nil
     fileprivate(set) var revision: RevisionID?
+    fileprivate(set) var agentFlag: String?
     fileprivate(set) var body: Body?
     /// 未保存の下書き。保存のコミットの成功まで保持する
     fileprivate(set) var draft: Body?

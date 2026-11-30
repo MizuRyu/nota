@@ -160,20 +160,45 @@ struct SyncStateTests {
         }
     }
 
+    @Test func migrateAndEditMetadata() async throws {
+        let id = NoteID()
+        try FileManager.default.createDirectory(at: workspace.directory, withIntermediateDirectories: true)
+        let revision = RevisionID()
+        do {
+            let db = try Database(path: workspace.database.path)
+            try db.execute(migrations[0] + " PRAGMA user_version = 1;")
+            try db.run("INSERT INTO note (id, body, search_text, revision, created_at, modified_at) VALUES (?, ?, '', ?, 0, 0)",
+                       [.text(id.description), .text(String(decoding: Body.empty.json(), as: UTF8.self)), .text(revision.description)])
+        }
+        let store = try workspace.open()
+        let migrated = try await savedNote(id, in: store)
+        #expect(migrated.revision == revision && migrated.body == .empty)
+        #expect(!migrated.isPinned && migrated.folder == nil && migrated.agentFlag == nil)
+        try await store.updateMetadata(for: id, isPinned: true, folder: "仕事", agentFlag: "memo-night", at: date)
+        let sent = try await acceptSend(of: id, in: store)
+        #expect(sent.revision != revision && sent.modifiedAt != migrated.modifiedAt)
+        _ = try await store.save(text("編集"), for: id, basedOn: sent.revision)
+        let edited = try await savedNote(id, in: workspace.open())
+        #expect(edited.isPinned && edited.folder == "仕事" && edited.agentFlag == "memo-night")
+        try await store.updateMetadata(for: id, folder: .some(nil), agentFlag: .some(nil))
+        let cleared = try await savedNote(id, in: store)
+        #expect(cleared.isPinned && cleared.folder == nil && cleared.agentFlag == nil)
+    }
+
     @Test("T25 新規のディレクトリでスキーマが作成され、新しい user_version のファイルは拒否されて変更されない")
     func schema() throws {
         _ = try workspace.open()
         do {
             let database = try Database(path: workspace.database.path)
-            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 1)
+            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 2)
             let tables = try database.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
             #expect(tables.compactMap(\.first?.text) == ["attachment", "meta", "note", "sent_revision", "sync_record"])
-            try database.execute("PRAGMA user_version = 2")
+            try database.execute("PRAGMA user_version = 3")
         }
         let before = try Data(contentsOf: workspace.database)
 
         let error = #expect(throws: StoreError.self) { try workspace.open() }
-        guard case .newerSchema(found: 2)? = error else {
+        guard case .newerSchema(found: 3)? = error else {
             Issue.record("newerSchema にならない: \(String(describing: error))")
             return
         }

@@ -16,6 +16,18 @@ struct RecordTests {
              conflict: conflict)
     }
 
+    @Test func metadataRoundTripAndLegacyDefaults() throws {
+        let original = note()
+        var marked = original
+        marked.isPinned = true
+        marked.folder = "資料"
+        marked.agentFlag = "memo-night"
+        let record = try NoteRecord.record(for: marked, systemFields: nil, zoneID: zoneID)
+        #expect(try NoteRecord.note(from: record) == marked)
+        for key in ["isPinned", "folder", "agentFlag"] { record[key] = nil }
+        #expect(try NoteRecord.note(from: record) == original)
+    }
+
     @Test("T27 複製と削除済みを含むメモが CKRecord と往復し、body が encryptedValues にだけ存在する")
     func noteRoundTrip() throws {
         let notes = [
