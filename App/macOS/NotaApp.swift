@@ -229,7 +229,7 @@ private struct LibraryView: View {
                 }.padding(12)
             }
             .accountMismatchNotice(library)
-            .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 260, max: 520)
         } detail: {
             if let id = library.selection {
                 NoteEditor(library: library, id: id, quickCommandRequest: quickCommandRequest).id(id)

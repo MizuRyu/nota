@@ -35,11 +35,12 @@ struct NoteRow: View {
             .lineLimit(1)
             HStack(spacing: 8) {
                 Text(dateFormat.format(note.modifiedAt))
+                    .foregroundStyle(isActiveYellowSelection ? .white : .primary)
                     .layoutPriority(1)
                 Text(secondLine)
+                    .foregroundStyle(isActiveYellowSelection ? Color.white.opacity(0.82) : .secondary)
             }
             .font(.subheadline)
-            .foregroundStyle(isActiveYellowSelection ? Color.white.opacity(0.82) : .secondary)
             .lineLimit(1)
             if showsFolder {
                 HStack(spacing: 4) {

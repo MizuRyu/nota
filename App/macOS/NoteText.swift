@@ -194,8 +194,12 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
                 height: blockRect.height + 4
             )
             guard card.intersects(rect) else { return }
-            NSColor.quaternaryLabelColor.withAlphaComponent(0.28).setFill()
-            NSBezierPath(roundedRect: card, xRadius: 8, yRadius: 8).fill()
+            NSColor.labelColor.withAlphaComponent(0.06).setFill()
+            let cardPath = NSBezierPath(roundedRect: card, xRadius: 8, yRadius: 8)
+            cardPath.fill()
+            NSColor.labelColor.withAlphaComponent(0.08).setStroke()
+            cardPath.lineWidth = 0.5
+            cardPath.stroke()
         }
 
         // インラインコードの角丸ピル背景
@@ -207,7 +211,7 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
             pill.origin.y += origin.y
             let padded = pill.insetBy(dx: -3, dy: 0.5)
             guard padded.intersects(rect) else { return }
-            NSColor.quaternaryLabelColor.withAlphaComponent(0.45).setFill()
+            NSColor.labelColor.withAlphaComponent(0.11).setFill()
             NSBezierPath(roundedRect: padded, xRadius: 4, yRadius: 4).fill()
         }
     }

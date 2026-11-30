@@ -231,8 +231,12 @@ private final class BodyTextView: UITextView {
                     height: blockRect.height + 4
                 )
                 guard card.intersects(rect) else { return }
-                UIColor.quaternaryLabel.withAlphaComponent(0.28).setFill()
-                UIBezierPath(roundedRect: card, cornerRadius: 8).fill()
+                UIColor.label.withAlphaComponent(0.06).setFill()
+                let cardPath = UIBezierPath(roundedRect: card, cornerRadius: 8)
+                cardPath.fill()
+                UIColor.label.withAlphaComponent(0.08).setStroke()
+                cardPath.lineWidth = 0.5
+                cardPath.stroke()
             }
 
             storage.enumerateAttribute(BodyText.inlineCodeRange, in: visibleRange) { value, range, _ in
@@ -243,7 +247,7 @@ private final class BodyTextView: UITextView {
                 pill.origin.y += origin.y
                 let padded = pill.insetBy(dx: -3, dy: 0.5)
                 guard padded.intersects(rect) else { return }
-                UIColor.quaternaryLabel.withAlphaComponent(0.45).setFill()
+                UIColor.label.withAlphaComponent(0.11).setFill()
                 UIBezierPath(roundedRect: padded, cornerRadius: 4).fill()
             }
         }
