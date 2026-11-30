@@ -48,6 +48,20 @@ public func conflictCopyID(of original: NoteID, localRevision: RevisionID) -> No
     var input = Data("scheda-conflict-1".utf8)
     input.append(contentsOf: bytes(of: original.uuid))
     input.append(contentsOf: bytes(of: localRevision.uuid))
+    return derivedNoteID(from: input)
+}
+
+/// 外部のメモアプリの識別子から、取り込みのたびに同じになる NoteID を求める
+public func importedNoteID(source: String, externalID: String) -> NoteID {
+    var input = Data("scheda-import-1".utf8)
+    input.append(0)
+    input.append(Data(source.utf8))
+    input.append(0)
+    input.append(Data(externalID.utf8))
+    return derivedNoteID(from: input)
+}
+
+private func derivedNoteID(from input: Data) -> NoteID {
     var digest = Array(SHA256.hash(data: input).prefix(16))
     digest[6] = (digest[6] & 0x0F) | 0x80  // RFC 9562 の版 8
     digest[8] = (digest[8] & 0x3F) | 0x80  // RFC 9562 の variant

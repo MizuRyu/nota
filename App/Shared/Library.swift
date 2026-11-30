@@ -166,6 +166,13 @@ final class Library {
         }
     }
 
+    /// 一括取り込みの後に、一覧・書き出し・同期の送信待ちを更新する
+    func refreshAfterImport() async {
+        await sync?.registerPending()
+        await reload()
+        didWrite()
+    }
+
     /// 書き込みの失敗を failure に表示する
     func write(_ operation: @escaping @MainActor (NoteStore) async throws -> Void) {
         enqueue { [self] store in _ = await attempt { try await operation(store) } }

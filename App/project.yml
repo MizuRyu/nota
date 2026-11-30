@@ -32,6 +32,7 @@ targets:
         PRODUCT_NAME: Scheda
         PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID)
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_KEY_NSAppleEventsUsageDescription: Apple メモから既存のメモと添付画像を取り込むために使用します。
         CODE_SIGN_IDENTITY: $(SCHEDA_IDENTITY)
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: NO
@@ -88,6 +89,7 @@ targets:
       - Shared/Library.swift
       - Shared/NewNoteIntent.swift
       - Shared/Sync.swift
+      - macOS/AppleNotesImporter.swift
     dependencies:
       - package: SchedaCore
         products: [SchedaModel, SchedaStore, SchedaCloud, SchedaFixtures]

@@ -28,6 +28,12 @@ struct SchedaApp: App {
             }
             CommandGroup(after: .newItem) {
                 Divider()
+                if let importer = session?.importer {
+                    ImportCommand(importer: importer)
+                } else {
+                    Button("Apple メモから取り込む") {}.disabled(true)
+                }
+                Divider()
                 Button("書き出し") { Task { await session?.exporter.run() } }
                     .disabled(session == nil)
                 if let exporter = session?.exporter {
@@ -46,14 +52,25 @@ private struct ExportStatus: View {
     }
 }
 
+private struct ImportCommand: View {
+    let importer: AppleNotesImporter
+
+    var body: some View {
+        Button("Apple メモから取り込む") { Task { await importer.run() } }
+            .disabled(importer.isRunning)
+        Text(importer.lastResult)
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let launch = Result { () throws -> (library: Library, exporter: Exporter) in
+    let launch = Result { () throws -> (library: Library, exporter: Exporter, importer: AppleNotesImporter) in
         let library = try Library.open()
         let exporter = Exporter(store: library.store, root: Exporter.root)
+        let importer = AppleNotesImporter(library: library)
         library.didWrite = { exporter.schedule() }
         NewNoteIntent.library = library
-        return (library, exporter)
+        return (library, exporter, importer)
     }
 
     func applicationWillResignActive(_ notification: Notification) {
@@ -64,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let session = try? launch.get() else { return .terminateNow }
         session.library.flush()
         Task {
+            await session.importer.finish()
             await session.library.written()
             await session.exporter.finish()
             sender.reply(toApplicationShouldTerminate: true)

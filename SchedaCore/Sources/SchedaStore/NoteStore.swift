@@ -87,6 +87,19 @@ public actor NoteStore {
         }
     }
 
+    /// 外部から取り込んだメモを作成・更新時刻を保って保存する。
+    /// 同じ ID のメモが削除済みを含めて既に存在する場合は上書きせず false を返す
+    public func importNote(id: NoteID, body: Body, createdAt: Date, modifiedAt: Date) throws -> Bool {
+        guard body.json().count <= Body.maxEncodedBytes else { throw StoreError.bodyTooLarge }
+        return try database.transaction {
+            if try note(id) != nil { return false }
+            let note = Note(id: id, body: body, revision: RevisionID(), createdAt: createdAt, modifiedAt: modifiedAt)
+            try write(note)
+            try markPending(note)
+            return true
+        }
+    }
+
     public func note(_ id: NoteID) throws -> Note? {
         try database.rows("SELECT \(noteColumns) FROM note WHERE id = ?", [.text(id.description)])
             .first.map(decodeNote)
