@@ -3,6 +3,7 @@ import SwiftUI
 
 struct NoteRow: View {
     let note: Note
+    var dateFormat: DateDisplayFormat = .relative
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -15,7 +16,8 @@ struct NoteRow: View {
             .font(.headline)
             .lineLimit(1)
             HStack(spacing: 8) {
-                Text(note.modifiedAt, format: .dateTime.year().month().day())
+                Text(dateFormat.format(note.modifiedAt))
+                    .layoutPriority(1)
                 Text(secondLine)
             }
             .font(.subheadline)

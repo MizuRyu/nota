@@ -9,10 +9,11 @@ packages:
     path: ../SchedaCore
 settings:
   base:
-    SCHEDA_BUNDLE_ID: dev.local.scheda
+    SCHEDA_BUNDLE_ID: dev.local.nota
     SWIFT_VERSION: "6.0"
     GENERATE_INFOPLIST_FILE: YES
-    INFOPLIST_KEY_CFBundleDisplayName: Scheda
+    INFOPLIST_KEY_CFBundleDisplayName: Nota
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
     DEAD_CODE_STRIPPING: YES
@@ -20,7 +21,7 @@ targets:
   Scheda-macOS:
     type: application
     platform: macOS
-    sources: [Shared, macOS]
+    sources: [Shared, macOS, Assets.xcassets]
     configFiles:
       Debug: Base.xcconfig
       Release: Base.xcconfig
@@ -29,7 +30,7 @@ targets:
         products: [SchedaModel, SchedaStore, SchedaCloud, SchedaExport]
     settings:
       base:
-        PRODUCT_NAME: Scheda
+        PRODUCT_NAME: Nota
         PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID)
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSAppleEventsUsageDescription: Apple メモから既存のメモと添付画像を取り込むために使用します。
@@ -41,7 +42,7 @@ targets:
   Scheda-iOS:
     type: application
     platform: iOS
-    sources: [Shared, iOS]
+    sources: [Shared, iOS, Assets.xcassets]
     configFiles:
       Debug: Base.xcconfig
       Release: Base.xcconfig
@@ -50,7 +51,7 @@ targets:
         products: [SchedaModel, SchedaStore, SchedaCloud]
     settings:
       base:
-        PRODUCT_NAME: Scheda
+        PRODUCT_NAME: Nota
         PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID)
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -83,11 +84,13 @@ targets:
     platform: macOS
     sources:
       - Tests
+      - Shared/AppSettings.swift
       - Shared/BodyText.swift
       - Shared/Demo.swift
       - Shared/EditorController.swift
       - Shared/Library.swift
       - Shared/NewNoteIntent.swift
+      - Shared/NoteGrouping.swift
       - Shared/Sync.swift
       - macOS/AppleNotesImporter.swift
     dependencies:

@@ -1,0 +1,77 @@
+import Foundation
+import SchedaModel
+import Testing
+
+struct SettingsAndGroupingTests {
+    private var jstCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        return calendar
+    }
+
+    private func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ minute: Int = 0) -> Date {
+        jstCalendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    @Test func relativeDateFormatSwitchesByRecency() {
+        let now = date(2026, 11, 30, 16, 16)
+        let locale = Locale(identifier: "ja_JP")
+
+        let today = date(2026, 11, 30, 9, 5)
+        #expect(DateDisplayFormat.relative.format(today, now: now, calendar: jstCalendar, locale: locale) == "09:05")
+
+        let saturday = date(2026, 11, 28, 10, 0)
+        #expect(DateDisplayFormat.relative.format(saturday, now: now, calendar: jstCalendar, locale: locale) == "土曜日")
+
+        let older = date(2026, 11, 3, 10, 0)
+        #expect(DateDisplayFormat.relative.format(older, now: now, calendar: jstCalendar, locale: locale) == "2026/11/03")
+    }
+
+    @Test func explicitDateFormatsRenderExpectedPatterns() {
+        let target = date(2026, 11, 3, 16, 15)
+        let locale = Locale(identifier: "ja_JP")
+
+        #expect(DateDisplayFormat.ymdSlash.format(target, calendar: jstCalendar, locale: locale) == "2026/11/03")
+        #expect(DateDisplayFormat.iso.format(target, calendar: jstCalendar, locale: locale) == "2026-11-03")
+        #expect(DateDisplayFormat.ymdTime.format(target, calendar: jstCalendar, locale: locale) == "2026/11/03 16:15")
+    }
+
+    @Test func groupNotesSplitsIntoCalendarBuckets() {
+        let now = date(2026, 11, 30, 16, 0)
+        func makeNote(_ title: String, at modifiedAt: Date) -> Note {
+            Note(id: NoteID(), body: Body([.text(title)]), revision: RevisionID(), createdAt: modifiedAt, modifiedAt: modifiedAt)
+        }
+
+        let notes = [
+            makeNote("今日のメモ", at: date(2026, 11, 30, 10, 0)),
+            makeNote("昨日のメモ", at: date(2026, 11, 29, 18, 0)),
+            makeNote("3日前のメモ", at: date(2026, 11, 27, 12, 0)),
+            makeNote("20日前のメモ", at: date(2026, 11, 10, 12, 0)),
+            makeNote("先月のメモ", at: date(2026, 10, 15, 12, 0)),
+        ]
+
+        let sections = groupNotes(notes, now: now, calendar: jstCalendar)
+        #expect(sections.map(\.title) == ["今日", "昨日", "過去 7 日間", "過去 30 日間", "2026年10月"])
+        #expect(sections.map { $0.notes.map(\.body.title) } == [
+            ["今日のメモ"],
+            ["昨日のメモ"],
+            ["3日前のメモ"],
+            ["20日前のメモ"],
+            ["先月のメモ"],
+        ])
+    }
+
+    @MainActor
+    @Test func appSettingsPersistsDateFormatToUserDefaults() {
+        let suiteName = "NotaSettingsTest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let first = AppSettings(defaults: defaults)
+        #expect(first.dateFormat == .relative)
+        first.dateFormat = .iso
+
+        let second = AppSettings(defaults: defaults)
+        #expect(second.dateFormat == .iso)
+    }
+}

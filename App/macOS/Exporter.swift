@@ -14,7 +14,7 @@ final class Exporter {
         #if DEBUG
         if let demo = Library.demoDirectory { return demo.appending(path: "export") }
         #endif
-        return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/share/scheda/export")
+        return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/share/nota/export")
     }
 
     init(store: NoteStore, root: URL) {

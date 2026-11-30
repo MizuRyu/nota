@@ -5,12 +5,14 @@ import SwiftUI
 @main
 struct SchedaApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    @State private var settings = AppSettings()
 
     var body: some Scene {
-        Window("Scheda", id: "main") {
+        Window("Nota", id: "main") {
             switch delegate.launch {
             case .success(let session):
-                LibraryView(library: session.library)
+                LibraryView(library: session.library, settings: settings)
+                    .tint(.orange)
             case .failure(let error):
                 Text("保存の層を開けません\n\(String(describing: error))").padding()
             }
@@ -40,6 +42,9 @@ struct SchedaApp: App {
                     ExportStatus(exporter: exporter)
                 }
             }
+        }
+        Settings {
+            SettingsView(settings: settings)
         }
     }
 }
@@ -92,12 +97,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private struct LibraryView: View {
     @Bindable var library: Library
+    var settings: AppSettings
 
     var body: some View {
+        let sections = groupNotes(library.notes)
         NavigationSplitView {
             List(selection: $library.selection) {
-                ForEach(library.notes) { note in
-                    NoteRow(note: note).tag(note.id)
+                ForEach(sections) { section in
+                    Section(section.title) {
+                        ForEach(section.notes) { note in
+                            NoteRow(note: note, dateFormat: settings.dateFormat).tag(note.id)
+                        }
+                    }
                 }
             }
             .contextMenu(forSelectionType: NoteID.self) { ids in
@@ -105,6 +116,14 @@ private struct LibraryView: View {
             }
             .onDeleteCommand {
                 if let id = library.selection { library.delete(id) }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Text("\(library.notes.count)件のメモ")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(.bar)
             }
             .accountMismatchNotice(library)
             .searchable(text: $library.query, placement: .sidebar, prompt: "検索")

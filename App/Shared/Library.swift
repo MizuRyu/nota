@@ -39,7 +39,7 @@ final class Library {
             return library
         }
         #endif
-        let library = Library(store: try NoteStore(directory: .applicationSupportDirectory.appending(path: "Scheda/store")))
+        let library = Library(store: try NoteStore(directory: .applicationSupportDirectory.appending(path: "Nota/store")))
         library.startSync()
         return library
     }

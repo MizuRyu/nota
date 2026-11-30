@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct SchedaApp: App {
     @State private var launch: Result<Library, any Error>
+    @State private var settings = AppSettings()
     @Environment(\.scenePhase) private var scenePhase
 
     // why: ショートカットがアプリを起動した場合、NewNoteIntent の実行より先に Library を設定する
@@ -17,7 +18,8 @@ struct SchedaApp: App {
         WindowGroup {
             switch launch {
             case .success(let library):
-                LibraryView(library: library)
+                LibraryView(library: library, settings: settings)
+                    .tint(.orange)
             case .failure(let error):
                 Text("保存の層を開けません\n\(String(describing: error))").padding()
             }
@@ -30,32 +32,62 @@ struct SchedaApp: App {
 
 private struct LibraryView: View {
     @Bindable var library: Library
+    var settings: AppSettings
+    @State private var showingSettings = false
 
     var body: some View {
+        let sections = groupNotes(library.notes)
         NavigationStack(path: path) {
             List {
-                ForEach(library.notes) { note in
-                    NavigationLink(value: note.id) { NoteRow(note: note) }
-                }
-                .onDelete { offsets in
-                    let ids = offsets.map { library.notes[$0].id }
-                    ids.forEach(library.delete)
+                ForEach(sections) { section in
+                    Section(section.title) {
+                        ForEach(section.notes) { note in
+                            NavigationLink(value: note.id) {
+                                NoteRow(note: note, dateFormat: settings.dateFormat)
+                            }
+                        }
+                        .onDelete { offsets in
+                            let ids = offsets.map { section.notes[$0].id }
+                            ids.forEach(library.delete)
+                        }
+                    }
                 }
             }
+            .listStyle(.insetGrouped)
             .accountMismatchNotice(library)
-            .navigationTitle("メモ")
+            .navigationTitle("すべてのメモ")
             .searchable(text: $library.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "検索")
             .navigationDestination(for: NoteID.self) { id in
                 NoteEditor(library: library, id: id)
                     .navigationBarTitleDisplayMode(.inline)
             }
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("設定", systemImage: "ellipsis.circle") {
+                        showingSettings = true
+                    }
+                }
                 ToolbarItemGroup(placement: .bottomBar) {
+                    Spacer()
+                    Text("\(library.notes.count)件のメモ")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Spacer()
                     Button("新規メモ", systemImage: "square.and.pencil") {
                         Task { await library.attempt(library.newNote) }
                     }
                 }
+            }
+            .sheet(isPresented: $showingSettings) {
+                NavigationStack {
+                    SettingsView(settings: settings)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完了") { showingSettings = false }
+                            }
+                        }
+                }
+                .presentationDetents([.medium])
             }
         }
         .failureAlert(library)

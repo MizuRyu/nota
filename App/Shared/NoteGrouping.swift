@@ -1,0 +1,66 @@
+import Foundation
+import SchedaModel
+
+struct NoteSection: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let notes: [Note]
+}
+
+/// 一覧のメモを更新日時の期間ごと（今日・昨日・過去 7 日間・過去 30 日間・年月）に分ける
+func groupNotes(_ notes: [Note], now: Date = .now, calendar: Calendar = .current) -> [NoteSection] {
+    let startOfToday = calendar.startOfDay(for: now)
+    let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday
+    let sevenDaysAgo = calendar.date(byAdding: .day, value: -7, to: startOfToday) ?? startOfToday
+    let thirtyDaysAgo = calendar.date(byAdding: .day, value: -30, to: startOfToday) ?? startOfToday
+
+    var order: [String] = []
+    var titles: [String: String] = [:]
+    var buckets: [String: [Note]] = [:]
+
+    for note in notes {
+        let (key, title) = sectionKey(
+            for: note.modifiedAt,
+            startOfToday: startOfToday,
+            startOfYesterday: startOfYesterday,
+            sevenDaysAgo: sevenDaysAgo,
+            thirtyDaysAgo: thirtyDaysAgo,
+            calendar: calendar
+        )
+        if buckets[key] == nil {
+            order.append(key)
+            titles[key] = title
+        }
+        buckets[key, default: []].append(note)
+    }
+
+    return order.map { key in
+        NoteSection(id: key, title: titles[key] ?? key, notes: buckets[key] ?? [])
+    }
+}
+
+private func sectionKey(
+    for date: Date,
+    startOfToday: Date,
+    startOfYesterday: Date,
+    sevenDaysAgo: Date,
+    thirtyDaysAgo: Date,
+    calendar: Calendar
+) -> (id: String, title: String) {
+    if date >= startOfToday {
+        return ("today", "今日")
+    }
+    if date >= startOfYesterday {
+        return ("yesterday", "昨日")
+    }
+    if date >= sevenDaysAgo {
+        return ("last7", "過去 7 日間")
+    }
+    if date >= thirtyDaysAgo {
+        return ("last30", "過去 30 日間")
+    }
+    let comps = calendar.dateComponents([.year, .month], from: date)
+    let year = comps.year ?? 0
+    let month = comps.month ?? 0
+    return (String(format: "%04d-%02d", year, month), "\(year)年\(month)月")
+}
