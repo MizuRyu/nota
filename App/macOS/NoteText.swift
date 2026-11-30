@@ -5,14 +5,18 @@ struct NoteText: NSViewRepresentable {
     let library: Library
     let session: EditSession
     let timestamp: String
+    let settings: AppSettings
+    let quickCommandRequest: Int
 
     func makeCoordinator() -> EditorController {
-        EditorController(library: library, session: session)
+        EditorController(library: library, session: session, settings: settings)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = BodyTextView.scrollableTextView()
         let textView = scrollView.documentView as! BodyTextView
+        // 描画時に layoutManager を使用するため、初期化時に TextKit 1 互換モードへ確定させておく
+        _ = textView.layoutManager
         textView.delegate = context.coordinator
         textView.isRichText = true
         // why: 画像の貼り付けとドラッグを OS の text view が添付として受け取り、EditorController が取り込む
@@ -37,18 +41,38 @@ struct NoteText: NSViewRepresentable {
         textView.addSubview(header)
         NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo: textView.topAnchor, constant: 16),
                                      header.centerXAnchor.constraint(equalTo: textView.centerXAnchor)])
-        textView.textContainerInset = NSSize(width: 12, height: 36 + header.intrinsicContentSize.height)
-        Task { await context.coordinator.load(into: textView) }
+        textView.textContainerInset = NSSize(width: 16, height: 36 + header.intrinsicContentSize.height)
+        textView.lastStartStyle = settings.startStyle
+        textView.lastQuickCommandRequest = quickCommandRequest
+        let coordinator = context.coordinator
+        coordinator.onQuickCommandChange = { [weak textView, weak coordinator] state in
+            guard let textView, let coordinator else { return }
+            textView.updateQuickCommandPopover(state: state, settings: settings, controller: coordinator)
+        }
+        Task { await coordinator.load(into: textView) }
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        (scrollView.documentView as? BodyTextView)?.dateLabel.stringValue = timestamp
+        guard let textView = scrollView.documentView as? BodyTextView else { return }
+        textView.dateLabel.stringValue = timestamp
+        if textView.lastStartStyle != settings.startStyle {
+            textView.lastStartStyle = settings.startStyle
+            context.coordinator.refreshDecoration()
+        }
+        if textView.lastQuickCommandRequest != quickCommandRequest {
+            textView.lastQuickCommandRequest = quickCommandRequest
+            context.coordinator.openQuickCommandPalette()
+        }
     }
 }
 
-private final class BodyTextView: NSTextView {
+private final class BodyTextView: NSTextView, NSPopoverDelegate {
     let dateLabel = NSTextField(labelWithString: "")
+    var lastStartStyle: NoteStartStyle = .title
+    var lastQuickCommandRequest = 0
+    private var commandPopover: NSPopover?
+    private var commandHosting: NSHostingController<QuickCommandPaletteView>?
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -58,8 +82,187 @@ private final class BodyTextView: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         let accepted = super.resignFirstResponder()
-        if accepted { Task { @MainActor in (delegate as? EditorController)?.didChangeSelection(self) } }
+        if accepted {
+            Task { @MainActor in
+                // ポップオーバー表示直後にフォーカスを戻した場合は閉じない
+                guard self.window?.firstResponder !== self else { return }
+                let controller = delegate as? EditorController
+                _ = controller?.dismissQuickCommand()
+                controller?.didChangeSelection(self)
+            }
+        }
         return accepted
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        _ = (delegate as? EditorController)?.dismissQuickCommand()
+    }
+
+    override func doCommand(by selector: Selector) {
+        if !hasMarkedText(), let controller = delegate as? EditorController {
+            switch selector {
+            case #selector(insertNewline(_:)):
+                if controller.handleReturn(in: self) { return }
+            case #selector(insertTab(_:)):
+                if controller.handleTab(in: self, shift: false) { return }
+            case #selector(insertBacktab(_:)):
+                if controller.handleTab(in: self, shift: true) { return }
+            case #selector(moveUp(_:)):
+                if controller.moveQuickCommandSelection(delta: -1) { return }
+            case #selector(moveDown(_:)):
+                if controller.moveQuickCommandSelection(delta: 1) { return }
+            case #selector(cancelOperation(_:)):
+                if controller.dismissQuickCommand() { return }
+            default:
+                break
+            }
+        }
+        super.doCommand(by: selector)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let storage = textStorage, let layoutManager, let textContainer, storage.length > 0 {
+            let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+            var fraction: CGFloat = 0
+            let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
+            let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+            var effectiveRange = NSRange(location: 0, length: 0)
+            if charIndex < storage.length,
+               storage.attribute(BodyText.checkboxMarker, at: charIndex, effectiveRange: &effectiveRange) != nil {
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: effectiveRange, actualCharacterRange: nil)
+                var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                rect.origin.x += textContainerOrigin.x
+                rect.origin.y += textContainerOrigin.y
+                let hitRect = NSRect(x: rect.minX - 4, y: rect.midY - 10, width: 22, height: 20)
+                if hitRect.contains(point),
+                   let controller = delegate as? EditorController,
+                   controller.handleCheckboxClick(at: charIndex, in: self) {
+                    return
+                }
+            }
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let storage = textStorage, let layoutManager, let textContainer, storage.length > 0 else { return }
+        let origin = textContainerOrigin
+        let full = NSRange(location: 0, length: storage.length)
+
+        // 引用行の左アクセントバー（文字位置は下げず、左マージン外側へ描画する）
+        storage.enumerateAttribute(BodyText.quoteLine, in: full) { value, range, _ in
+            guard value != nil else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, _, _ in
+                let bar = NSRect(x: origin.x - 5, y: origin.y + lineRect.minY + 2, width: 2.5, height: max(4, lineRect.height - 4))
+                guard bar.intersects(dirtyRect) else { return }
+                NSColor.secondaryLabelColor.withAlphaComponent(0.55).setFill()
+                NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill()
+            }
+        }
+
+        // Obsidian ライクな黒丸（黒ちょぼ）描画
+        storage.enumerateAttribute(BodyText.bulletMarker, in: full) { value, range, _ in
+            guard let depth = value as? Int else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            rect.origin.x += origin.x
+            rect.origin.y += origin.y
+            guard rect.insetBy(dx: -6, dy: -6).intersects(dirtyRect) else { return }
+            let diameter: CGFloat = 5.0
+            let dotRect = NSRect(x: rect.midX - diameter / 2, y: rect.midY - diameter / 2, width: diameter, height: diameter)
+            NSColor.labelColor.withAlphaComponent(0.85).setFill()
+            NSColor.labelColor.withAlphaComponent(0.85).setStroke()
+            switch depth % 3 {
+            case 0:
+                NSBezierPath(ovalIn: dotRect).fill()
+            case 1:
+                let path = NSBezierPath(ovalIn: dotRect)
+                path.lineWidth = 1.2
+                path.stroke()
+            default:
+                NSBezierPath(roundedRect: dotRect, xRadius: 1, yRadius: 1).fill()
+            }
+        }
+
+        // チェックボックス描画
+        storage.enumerateAttribute(BodyText.checkboxMarker, in: full) { value, range, _ in
+            guard let checked = value as? Bool else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            rect.origin.x += origin.x
+            rect.origin.y += origin.y
+            guard rect.insetBy(dx: -6, dy: -6).intersects(dirtyRect) else { return }
+            let boxSize: CGFloat = 13
+            let boxRect = NSRect(x: rect.minX + 1, y: rect.midY - boxSize / 2, width: boxSize, height: boxSize)
+            let boxPath = NSBezierPath(roundedRect: boxRect, xRadius: 3, yRadius: 3)
+            if checked {
+                NSColor(.notaAmber).setFill()
+                boxPath.fill()
+                let check = NSBezierPath()
+                check.move(to: NSPoint(x: boxRect.minX + 3, y: boxRect.midY))
+                check.line(to: NSPoint(x: boxRect.minX + 5.5, y: boxRect.midY + 2.8))
+                check.line(to: NSPoint(x: boxRect.maxX - 3, y: boxRect.minY + 3.2))
+                check.lineWidth = 1.6
+                check.lineCapStyle = .round
+                check.lineJoinStyle = .round
+                NSColor.white.setStroke()
+                check.stroke()
+            } else {
+                NSColor.secondaryLabelColor.setStroke()
+                boxPath.lineWidth = 1.3
+                boxPath.stroke()
+            }
+        }
+    }
+
+    func updateQuickCommandPopover(state: QuickCommandMenuState?, settings: AppSettings, controller: EditorController) {
+        guard let state, !state.commands.isEmpty else {
+            commandPopover?.close()
+            return
+        }
+        let content = QuickCommandPaletteView(
+            state: state,
+            trigger: settings.commandTrigger,
+            labels: settings.automationLabels,
+            onSelect: { [weak controller] index in
+                controller?.confirmQuickCommand(at: index)
+            }
+        )
+        if let hosting = commandHosting {
+            hosting.rootView = content
+        } else {
+            commandHosting = NSHostingController(rootView: content)
+        }
+        let popover = commandPopover ?? {
+            let pop = NSPopover()
+            pop.behavior = .semitransient
+            pop.animates = false
+            pop.delegate = self
+            commandPopover = pop
+            return pop
+        }()
+        popover.contentViewController = commandHosting
+
+        let anchor = caretRect(for: state.triggerRange)
+        if !popover.isShown {
+            popover.show(relativeTo: anchor, of: self, preferredEdge: .maxY)
+            // ポップオーバー表示後にエディタのフォーカスを維持する
+            window?.makeFirstResponder(self)
+        }
+    }
+
+    private func caretRect(for range: NSRange) -> NSRect {
+        let clamped = NSRange(location: min(range.location, (textStorage?.length ?? 0)), length: 0)
+        let screenRect = firstRect(forCharacterRange: clamped, actualRange: nil)
+        guard let window, screenRect != .zero else {
+            return NSRect(x: textContainerOrigin.x, y: textContainerOrigin.y, width: 2, height: 18)
+        }
+        let windowRect = window.convertFromScreen(screenRect)
+        let viewRect = convert(windowRect, from: nil)
+        return NSRect(x: viewRect.minX, y: viewRect.minY, width: max(2, viewRect.width), height: max(16, viewRect.height))
     }
 
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
@@ -70,6 +273,53 @@ private final class BodyTextView: NSTextView {
             return super.readSelection(from: board, type: .string)
         }
         return super.readSelection(from: board, type: type)
+    }
+}
+
+private struct QuickCommandPaletteView: View {
+    let state: QuickCommandMenuState
+    let trigger: String
+    let labels: [AutomationLabel]
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(state.commands.enumerated()), id: \.element.id) { index, command in
+                        let selected = index == state.selectedIndex
+                        Button {
+                            onSelect(index)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: command.displaySymbol(labels: labels))
+                                    .frame(width: 18)
+                                    .foregroundStyle(selected ? Color.white : Color.notaAmber)
+                                Text(command.displayTitle(labels: labels))
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text("\(trigger)\(command.keyword)")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(selected ? Color.notaAmber : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                        .id(index)
+                    }
+                }
+                .padding(6)
+            }
+            .onChange(of: state.selectedIndex) { _, newValue in
+                proxy.scrollTo(newValue, anchor: .center)
+            }
+        }
+        .frame(width: 260)
+        .frame(maxHeight: 280)
     }
 }
 

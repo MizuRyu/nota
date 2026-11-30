@@ -114,4 +114,38 @@ struct SettingsAndGroupingTests {
         let second = AppSettings(defaults: defaults)
         #expect(second.dateFormat == .iso)
     }
+
+    @MainActor
+    @Test func startStyleCommandsShortcutsAndMCPSettingsPersist() {
+        let suiteName = "NotaExtendedSettings-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.startStyle == .title)
+        #expect(settings.commandTrigger == ";")
+        #expect(!settings.quickCommands.isEmpty)
+        #expect(settings.mcpAllowWrite == false)
+
+        settings.startStyle = .body
+        settings.commandTrigger = "/"
+        let customCmd = QuickCommand(keyword: "mtg", title: "議事録", symbol: "doc.text", action: .insertText("## 議事録\n"))
+        settings.upsertQuickCommand(customCmd)
+        let customShortcut = ShortcutBinding(key: "j", command: true, shift: true)
+        settings.setShortcut(customShortcut, for: .quickCommand)
+        // 同じキーを別アクションに設定すると既存の衝突は自動解除される
+        settings.setShortcut(customShortcut, for: .togglePin)
+        settings.mcpAllowWrite = true
+        settings.mcpBinaryPath = "/opt/bin/nota-mcp"
+
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.startStyle == .body)
+        #expect(reloaded.commandTrigger == "/")
+        #expect(reloaded.quickCommands.contains(where: { $0.keyword == "mtg" }))
+        #expect(reloaded.binding(for: .togglePin) == customShortcut)
+        #expect(reloaded.binding(for: .quickCommand) == nil)
+        #expect(reloaded.mcpAllowWrite == true)
+        #expect(reloaded.mcpClaudeCodeSnippet.contains("/opt/bin/nota-mcp --allow-write"))
+        #expect(reloaded.mcpCodexSnippet.contains("--allow-write"))
+    }
 }

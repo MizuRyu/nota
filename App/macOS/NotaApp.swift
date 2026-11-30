@@ -29,7 +29,7 @@ struct NotaApp: App {
                     openWindow(id: "main")
                     Task { await library.attempt(library.newNote) }
                 }
-                    .keyboardShortcut("n")
+                    .optionalKeyboardShortcut(settings.binding(for: .newNote))
                     .disabled(session == nil)
             }
             CommandGroup(after: .newItem) {
@@ -48,8 +48,14 @@ struct NotaApp: App {
             }
         }
         Settings {
-            SettingsView(settings: settings, importer: (try? delegate.launch.get())?.importer)
-                .tint(.notaAmber)
+            let session = try? delegate.launch.get()
+            SettingsView(
+                settings: settings,
+                importer: session?.importer,
+                exportStatus: session?.exporter.lastResult,
+                onExportNow: session.map { s in { await s.exporter.run() } }
+            )
+            .tint(.notaAmber)
         }
     }
 }
@@ -104,6 +110,7 @@ private struct SidebarActions: FocusedValueKey {
     struct Value {
         var toggle: () -> Void
         var search: () -> Void
+        var openQuickCommand: () -> Void
         var library: Library
     }
 }
@@ -115,6 +122,17 @@ private extension FocusedValues {
     }
 }
 
+private extension View {
+    @ViewBuilder
+    func optionalKeyboardShortcut(_ binding: ShortcutBinding?) -> some View {
+        if let binding, let key = binding.swiftUIKey {
+            keyboardShortcut(key, modifiers: binding.swiftUIModifiers)
+        } else {
+            self
+        }
+    }
+}
+
 private struct LibraryCommands: Commands {
     let settings: AppSettings
     @FocusedValue(\.sidebarActions) private var actions
@@ -122,22 +140,44 @@ private struct LibraryCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .sidebar) {
             Button("サイドバーの表示／非表示") { actions?.toggle() }
-                .keyboardShortcut("b").disabled(actions == nil)
+                .optionalKeyboardShortcut(settings.binding(for: .toggleSidebar))
+                .disabled(actions == nil)
         }
         CommandGroup(after: .textEditing) {
-            Button("メモを検索") { actions?.search() }.keyboardShortcut("f").disabled(actions == nil)
+            Button("メモを検索") { actions?.search() }
+                .optionalKeyboardShortcut(settings.binding(for: .searchNotes))
+                .disabled(actions == nil)
+            Button("クイックコマンドを開く") { actions?.openQuickCommand() }
+                .optionalKeyboardShortcut(settings.binding(for: .quickCommand))
+                .disabled(actions?.library.selection == nil)
         }
         CommandMenu("メモ") {
             let library = actions?.library
             Button("ピン留めを切り替える") {
                 guard let library, let id = library.selection else { return }
                 Task { if let note = await library.note(id) { library.updateMetadata(for: id, isPinned: !note.isPinned) } }
-            }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(library?.selection == nil)
-            if let library, let id = library.selection {
-                AutomationLabelMenu(library: library, id: id, flag: library.notes.first { $0.id == id }?.agentFlag)
-                    .environment(settings)
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
             }
+            .optionalKeyboardShortcut(settings.binding(for: .togglePin))
+            .disabled(library?.selection == nil)
+
+            Divider()
+
+            ForEach(Array(settings.automationLabels.enumerated()), id: \.offset) { slot, label in
+                let shortcutAction: AppShortcutAction = slot == 0 ? .label1 : (slot == 1 ? .label2 : .label3)
+                Button("ラベル「\(label.name)」を切替") {
+                    guard let library, let id = library.selection else { return }
+                    let current = library.notes.first { $0.id == id }?.agentFlag
+                    library.updateMetadata(for: id, agentFlag: .some(current == label.id ? nil : label.id))
+                }
+                .optionalKeyboardShortcut(settings.binding(for: shortcutAction))
+                .disabled(library?.selection == nil)
+            }
+            Button("ラベルを解除") {
+                guard let library, let id = library.selection else { return }
+                library.updateMetadata(for: id, agentFlag: .some(nil))
+            }
+            .optionalKeyboardShortcut(settings.binding(for: .clearLabel))
+            .disabled(library?.selection == nil)
         }
     }
 }
@@ -148,6 +188,7 @@ private struct LibraryView: View {
     @State private var visibility = NavigationSplitViewVisibility.all
     @FocusState private var searching: Bool
     @State private var searchRequest = 0
+    @State private var quickCommandRequest = 0
 
     var body: some View {
         let sections = groupNotes(library.notes, folder: library.folderFilter)
@@ -177,7 +218,7 @@ private struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 220, ideal: 280)
         } detail: {
             if let id = library.selection {
-                NoteEditor(library: library, id: id).id(id)
+                NoteEditor(library: library, id: id, quickCommandRequest: quickCommandRequest).id(id)
             } else {
                 Text("メモを選択してください").foregroundStyle(.secondary)
             }
@@ -187,6 +228,8 @@ private struct LibraryView: View {
         }, search: {
             visibility = .all
             searchRequest += 1
+        }, openQuickCommand: {
+            quickCommandRequest += 1
         }, library: library))
         .failureAlert(library)
     }

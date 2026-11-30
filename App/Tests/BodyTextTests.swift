@@ -41,29 +41,125 @@ struct BodyTextTests {
     }
 
     @Test func titleAndHeadingFontsDoNotChangeTheStoredMarkdown() throws {
-        let source = " \r\n題名📝\n# 一\n## 二\n### 三\n本文"
-        let body = Body([.text(source)])
-        let text = BodyText.attributedString(for: body) { _ in nil }
-        for (token, size) in [("題名", 22), ("一", 22), ("二", 20), ("三", 18)] {
-            let index = (source as NSString).range(of: token).location
-            let font = try #require(text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
+        // 1 行目が空行なら 2 行目は暗黙タイトルにならず通常本文のまま
+        let leadingBlank = " \r\n普通行📝\n# 一\n## 二\n### 三\n本文"
+        let blankBody = Body([.text(leadingBlank)])
+        let blankText = BodyText.attributedString(for: blankBody) { _ in nil }
+        let normalIndex = (leadingBlank as NSString).range(of: "普通行").location
+        let normalFont = try #require(blankText.attribute(.font, at: normalIndex, effectiveRange: nil) as? NSFont)
+        #expect(!normalFont.fontDescriptor.symbolicTraits.contains(.bold))
+        for (token, size) in [("一", 22), ("二", 20), ("三", 18)] {
+            let index = (leadingBlank as NSString).range(of: token).location
+            let font = try #require(blankText.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
             #expect(font.pointSize == CGFloat(size) && font.fontDescriptor.symbolicTraits.contains(.bold))
         }
-        #expect(BodyText.body(from: text) == body)
+        #expect(BodyText.body(from: blankText) == blankBody)
+
+        // 1 行目から書けば .title でタイトル、.body では通常本文
+        let direct = Body([.text("題名📝\n本文")])
+        let asTitle = BodyText.attributedString(for: direct, startStyle: .title) { _ in nil }
+        let titleFont = try #require(asTitle.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        #expect(titleFont.pointSize == 22 && titleFont.fontDescriptor.symbolicTraits.contains(.bold))
+
+        let asBody = BodyText.attributedString(for: direct, startStyle: .body) { _ in nil }
+        let bodyFont = try #require(asBody.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        #expect(!bodyFont.fontDescriptor.symbolicTraits.contains(.bold))
     }
 
-    @Test func quotedAndListLinesHaveIndentAndRemovingMarkersRestoresNormalText() throws {
+    @Test func quotedLineDoesNotIndentAndListLinesUseBulletAndCheckboxMarkers() throws {
         let text = NSMutableAttributedString(string: "題名\n> 引用\n- [x] 完了\n* 項目")
         BodyText.normalize(text)
-        for marker in ["> ", "- ", "* "] {
-            let index = (text.string as NSString).range(of: marker).location
-            let paragraph = try #require(text.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle)
-            #expect(paragraph.headIndent > 0)
-            if marker == "> " { #expect(text.attribute(.foregroundColor, at: index + 2, effectiveRange: nil) as? NSColor == .secondaryLabelColor) }
-        }
+
+        let quoteIndex = (text.string as NSString).range(of: "> ").location
+        let quoteParagraph = try #require(text.attribute(.paragraphStyle, at: quoteIndex, effectiveRange: nil) as? NSParagraphStyle)
+        #expect(quoteParagraph.firstLineHeadIndent == 0 && quoteParagraph.headIndent == 0)
+        #expect(text.attribute(BodyText.quoteLine, at: quoteIndex, effectiveRange: nil) as? Bool == true)
+        #expect(text.attribute(.foregroundColor, at: quoteIndex + 2, effectiveRange: nil) as? NSColor == .secondaryLabelColor)
+
+        let checkIndex = (text.string as NSString).range(of: "- [x]").location
+        #expect(text.attribute(BodyText.checkboxMarker, at: checkIndex, effectiveRange: nil) as? Bool == true)
+        let doneTextIndex = (text.string as NSString).range(of: "完了").location
+        #expect(text.attribute(.strikethroughStyle, at: doneTextIndex, effectiveRange: nil) as? Int == NSUnderlineStyle.single.rawValue)
+
+        let bulletIndex = (text.string as NSString).range(of: "* ").location
+        let bulletParagraph = try #require(text.attribute(.paragraphStyle, at: bulletIndex, effectiveRange: nil) as? NSParagraphStyle)
+        #expect(bulletParagraph.headIndent > 0)
+        #expect(text.attribute(BodyText.bulletMarker, at: bulletIndex, effectiveRange: nil) as? Int == 0)
+
         text.deleteCharacters(in: NSRange(location: 3, length: 2))
         BodyText.normalize(text)
         #expect(text.attribute(.paragraphStyle, at: 3, effectiveRange: nil) == nil)
+        #expect(text.attribute(BodyText.quoteLine, at: 3, effectiveRange: nil) == nil)
+    }
+
+    @Test func listEditingContinuesExitsIndentsAndTogglesCheckboxes() throws {
+        // 箇条書き継続
+        let bullet = "- 項目" as NSString
+        let cont = try #require(BodyText.handleReturn(in: bullet, selection: NSRange(location: bullet.length, length: 0)))
+        #expect(cont.replacementText == "\n- ")
+
+        // 空の箇条書きで Enter すると解除
+        let emptyBullet = "  - " as NSString
+        let exit = try #require(BodyText.handleReturn(in: emptyBullet, selection: NSRange(location: emptyBullet.length, length: 0)))
+        #expect(exit.replacementRange == NSRange(location: 0, length: emptyBullet.length))
+        #expect(exit.replacementText == "")
+
+        // 番号付きリストの自動インクリメントと Int.max オーバーフロー防止
+        let ordered = "1. 一つ目" as NSString
+        let nextNum = try #require(BodyText.handleReturn(in: ordered, selection: NSRange(location: ordered.length, length: 0)))
+        #expect(nextNum.replacementText == "\n2. ")
+        let huge = "9223372036854775807. 巨大番号" as NSString
+        #expect(BodyText.handleReturn(in: huge, selection: NSRange(location: huge.length, length: 0)) == nil)
+
+        // チェックリスト継続
+        let checked = "- [x] 完了済み" as NSString
+        let nextTodo = try #require(BodyText.handleReturn(in: checked, selection: NSRange(location: checked.length, length: 0)))
+        #expect(nextTodo.replacementText == "\n- [ ] ")
+
+        // Tab / Shift+Tab でインデント増減
+        let indented = try #require(BodyText.handleTab(in: bullet, selection: NSRange(location: bullet.length, length: 0), shift: false))
+        #expect(indented.replacementText == "  " && indented.newSelection.location == bullet.length + 2)
+        let nested = "  - 項目" as NSString
+        let outdented = try #require(BodyText.handleTab(in: nested, selection: NSRange(location: nested.length, length: 0), shift: true))
+        #expect(outdented.replacementRange == NSRange(location: 0, length: 2) && outdented.replacementText == "")
+
+        // チェックボックストグル
+        let toggled = try #require(BodyText.toggleCheckbox(at: 0, in: "- [ ] 未完了" as NSString))
+        #expect(toggled.replacementRange == NSRange(location: 3, length: 1) && toggled.replacementText == "x")
+    }
+
+    @Test func quickCommandDetectsTriggerAndAppliesEdits() throws {
+        let valid = "本文 ;h2" as NSString
+        let detected = try #require(BodyText.activeQuickCommandQuery(in: valid, selection: NSRange(location: valid.length, length: 0), trigger: ";"))
+        #expect(detected.query == "h2")
+        #expect(valid.substring(with: detected.triggerRange) == ";h2")
+
+        // 単語途中のセミコロンには反応しない
+        let midWord = "foo;bar" as NSString
+        #expect(BodyText.activeQuickCommandQuery(in: midWord, selection: NSRange(location: midWord.length, length: 0), trigger: ";") == nil)
+
+        // 見出しコマンド適用（行内リンク・添付を壊さない最小パッチ）
+        let h2 = QuickCommand(keyword: "h2", title: "見出し 2", symbol: "textformat.size", action: .linePrefix("## "))
+        let applied = BodyText.applyQuickCommand(h2, in: valid, triggerRange: detected.triggerRange)
+        let mutableH2 = NSMutableString(string: valid)
+        for patch in applied.patches.sorted(by: { $0.range.location > $1.range.location }) {
+            mutableH2.replaceCharacters(in: patch.range, with: patch.text)
+        }
+        #expect((mutableH2 as String) == "## 本文 ")
+
+        // 完了タスク切替（行の途中を置換せずチェック記号だけ書き換える）
+        let todoLine = "- [ ] やること;done" as NSString
+        let doneRange = NSRange(location: todoLine.length - 5, length: 5)
+        let doneCmd = QuickCommand(keyword: "done", title: "完了", symbol: "checkmark.circle", action: .toggleDone)
+        let toggled = BodyText.applyQuickCommand(doneCmd, in: todoLine, triggerRange: doneRange)
+        let mutableTodo = NSMutableString(string: todoLine)
+        for patch in toggled.patches.sorted(by: { $0.range.location > $1.range.location }) {
+            mutableTodo.replaceCharacters(in: patch.range, with: patch.text)
+        }
+        #expect((mutableTodo as String) == "- [x] やること")
+        // ファンクションキーはショートカットとして拒否される
+        #expect(!ShortcutBinding(key: "\u{F700}", command: true).isValid)
+        #expect(!ShortcutBinding(key: "\r", command: true).isValid)
     }
 
     @Test func fencedAndInlineCodeKeepDelimitersAndStopAtTheirBoundaries() throws {

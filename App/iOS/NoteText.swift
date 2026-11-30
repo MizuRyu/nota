@@ -8,16 +8,55 @@ struct NoteText: View {
     let library: Library
     let session: EditSession
     let timestamp: String
+    let settings: AppSettings
+    let quickCommandRequest: Int
     @State private var controller: EditorController?
     @State private var photo: PhotosPickerItem?
     @State private var importingFile = false
+    @State private var quickCommandState: QuickCommandMenuState?
 
     var body: some View {
-        Group {
-            if let controller { NativeNoteText(controller: controller, timestamp: timestamp) }
-            else { Color.clear }
+        VStack(spacing: 0) {
+            if let quickCommandState, !quickCommandState.commands.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(quickCommandState.commands.enumerated()), id: \.element.id) { index, command in
+                            Button {
+                                controller?.confirmQuickCommand(at: index)
+                            } label: {
+                                Label(command.displayTitle(labels: settings.automationLabels),
+                                      systemImage: command.displaySymbol(labels: settings.automationLabels))
+                                    .font(.caption)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(.quaternary, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                }
+                .background(.bar)
+            }
+            if let controller {
+                NativeNoteText(controller: controller, timestamp: timestamp, startStyle: settings.startStyle)
+            } else {
+                Color.clear
+            }
         }
-        .onAppear { if controller == nil { controller = EditorController(library: library, session: session) } }
+        .onAppear {
+            if controller == nil {
+                let created = EditorController(library: library, session: session, settings: settings)
+                created.onQuickCommandChange = { state in
+                    quickCommandState = state
+                }
+                controller = created
+            }
+        }
+        .onChange(of: quickCommandRequest) { _, _ in
+            controller?.openQuickCommandPalette()
+        }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 PhotosPicker(selection: $photo, matching: .images) {
@@ -63,11 +102,15 @@ struct NoteText: View {
 private struct NativeNoteText: UIViewRepresentable {
     let controller: EditorController
     let timestamp: String
+    let startStyle: NoteStartStyle
     func makeCoordinator() -> EditorController { controller }
 
     func makeUIView(context: Context) -> UITextView {
         let textView = BodyTextView()
+        // 描画時に layoutManager を使用するため、初期化時に TextKit 1 互換モードへ確定させておく
+        _ = textView.layoutManager
         textView.delegate = context.coordinator
+        textView.installCheckboxTap()
         // why: 画像の貼り付けとドラッグを OS の text view が添付として受け取り、EditorController が取り込む
         textView.allowsEditingTextAttributes = true
         textView.isEditable = false
@@ -85,18 +128,121 @@ private struct NativeNoteText: UIViewRepresentable {
         textView.addSubview(header)
         NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo: textView.contentLayoutGuide.topAnchor, constant: 16),
                                      header.centerXAnchor.constraint(equalTo: textView.frameLayoutGuide.centerXAnchor)])
-        textView.textContainerInset = UIEdgeInsets(top: 36 + header.font.lineHeight, left: 12, bottom: 12, right: 12)
+        textView.textContainerInset = UIEdgeInsets(top: 36 + header.font.lineHeight, left: 16, bottom: 12, right: 16)
+        textView.lastStartStyle = startStyle
         Task { await context.coordinator.load(into: textView) }
         return textView
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
-        (textView as? BodyTextView)?.dateLabel.text = timestamp
+        guard let bodyView = textView as? BodyTextView else { return }
+        bodyView.dateLabel.text = timestamp
+        if bodyView.lastStartStyle != startStyle {
+            bodyView.lastStartStyle = startStyle
+            context.coordinator.refreshDecoration()
+        }
     }
 }
 
 private final class BodyTextView: UITextView {
     let dateLabel = UILabel()
+    var lastStartStyle: NoteStartStyle = .title
+
+    func installCheckboxTap() {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleCheckboxTap(_:)))
+        tap.cancelsTouchesInView = false
+        addGestureRecognizer(tap)
+    }
+
+    @objc private func handleCheckboxTap(_ recognizer: UITapGestureRecognizer) {
+        guard textStorage.length > 0 else { return }
+        let point = recognizer.location(in: self)
+        let containerPoint = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        var fraction: CGFloat = 0
+        let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        var effectiveRange = NSRange(location: 0, length: 0)
+        guard charIndex < textStorage.length,
+              textStorage.attribute(BodyText.checkboxMarker, at: charIndex, effectiveRange: &effectiveRange) != nil else { return }
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: effectiveRange, actualCharacterRange: nil)
+        var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+        rect.origin.x += textContainerInset.left
+        rect.origin.y += textContainerInset.top
+        let hitRect = CGRect(x: rect.minX - 6, y: rect.midY - 14, width: 28, height: 28)
+        guard hitRect.contains(point), let controller = delegate as? EditorController else { return }
+        _ = controller.handleCheckboxClick(at: charIndex, in: self)
+    }
+
+    override func draw(_ rect: CGRect) {
+        super.draw(rect)
+        let storage = textStorage
+        guard storage.length > 0 else { return }
+        let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
+        let full = NSRange(location: 0, length: storage.length)
+
+        storage.enumerateAttribute(BodyText.quoteLine, in: full) { value, range, _ in
+            guard value != nil else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, _, _ in
+                let bar = CGRect(x: origin.x - 5, y: origin.y + lineRect.minY + 2, width: 2.5, height: max(4, lineRect.height - 4))
+                guard bar.intersects(rect) else { return }
+                UIColor.secondaryLabel.withAlphaComponent(0.55).setFill()
+                UIBezierPath(roundedRect: bar, cornerRadius: 1.25).fill()
+            }
+        }
+
+        storage.enumerateAttribute(BodyText.bulletMarker, in: full) { value, range, _ in
+            guard let depth = value as? Int else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var box = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            box.origin.x += origin.x
+            box.origin.y += origin.y
+            guard box.insetBy(dx: -6, dy: -6).intersects(rect) else { return }
+            let diameter: CGFloat = 5.0
+            let dotRect = CGRect(x: box.midX - diameter / 2, y: box.midY - diameter / 2, width: diameter, height: diameter)
+            UIColor.label.withAlphaComponent(0.85).setFill()
+            UIColor.label.withAlphaComponent(0.85).setStroke()
+            switch depth % 3 {
+            case 0:
+                UIBezierPath(ovalIn: dotRect).fill()
+            case 1:
+                let path = UIBezierPath(ovalIn: dotRect)
+                path.lineWidth = 1.2
+                path.stroke()
+            default:
+                UIBezierPath(roundedRect: dotRect, cornerRadius: 1).fill()
+            }
+        }
+
+        storage.enumerateAttribute(BodyText.checkboxMarker, in: full) { value, range, _ in
+            guard let checked = value as? Bool else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var box = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            box.origin.x += origin.x
+            box.origin.y += origin.y
+            guard box.insetBy(dx: -6, dy: -6).intersects(rect) else { return }
+            let boxSize: CGFloat = 14
+            let boxRect = CGRect(x: box.minX + 1, y: box.midY - boxSize / 2, width: boxSize, height: boxSize)
+            let boxPath = UIBezierPath(roundedRect: boxRect, cornerRadius: 3)
+            if checked {
+                UIColor(.notaAmber).setFill()
+                boxPath.fill()
+                let check = UIBezierPath()
+                check.move(to: CGPoint(x: boxRect.minX + 3, y: boxRect.midY))
+                check.addLine(to: CGPoint(x: boxRect.minX + 6, y: boxRect.midY + 3))
+                check.addLine(to: CGPoint(x: boxRect.maxX - 3, y: boxRect.minY + 3.5))
+                check.lineWidth = 1.6
+                check.lineCapStyle = .round
+                check.lineJoinStyle = .round
+                UIColor.white.setStroke()
+                check.stroke()
+            } else {
+                UIColor.secondaryLabel.setStroke()
+                boxPath.lineWidth = 1.3
+                boxPath.stroke()
+            }
+        }
+    }
 
     override func paste(_ sender: Any?) {
         let board = UIPasteboard.general
@@ -117,7 +263,17 @@ private final class BodyTextView: UITextView {
 
 extension EditorController: UITextViewDelegate {
     func textViewDidBeginEditing(_ textView: UITextView) { didChangeSelection(textView) }
-    func textViewDidEndEditing(_ textView: UITextView) { didChangeSelection(textView) }
+    func textViewDidEndEditing(_ textView: UITextView) {
+        _ = dismissQuickCommand()
+        didChangeSelection(textView)
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        if text == "\n", range.length == 0, handleReturn(in: textView) {
+            return false
+        }
+        return true
+    }
 
     func textViewDidChange(_ textView: UITextView) {
         didEdit(textView)

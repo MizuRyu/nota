@@ -5,6 +5,8 @@ import SwiftUI
 struct NoteEditor: View {
     let library: Library
     let id: NoteID
+    var quickCommandRequest: Int = 0
+    @Environment(AppSettings.self) private var settings
     @State private var session: EditSession?
 
     var body: some View {
@@ -22,14 +24,16 @@ struct NoteEditor: View {
                         }
                         let date = library.notes.first(where: { $0.id == session.note })?.modifiedAt ?? session.modifiedAt
                         NoteText(library: library, session: session, timestamp: date?.formatted(
-                            .dateTime.year().month(.wide).day().hour().minute().locale(Locale(identifier: "ja_JP"))) ?? "")
+                            .dateTime.year().month(.wide).day().hour().minute().locale(Locale(identifier: "ja_JP"))) ?? "",
+                            settings: settings,
+                            quickCommandRequest: quickCommandRequest)
                     }
                 }
             }
             .background(.background)
             .toolbar {
                 if let session {
-                    AutomationLabelMenu(library: library, id: session.note, flag: session.agentFlag)
+                    AutomationLabelMenu(library: library, id: session.note, flag: session.agentFlag, iconOnly: true)
                         .disabled(session.revision == nil)
                 }
             }

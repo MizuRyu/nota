@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 enum DateDisplayFormat: String, CaseIterable, Identifiable, Sendable {
     case relative
@@ -62,6 +65,197 @@ enum DateDisplayFormat: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum NoteStartStyle: String, CaseIterable, Identifiable, Sendable {
+    case title
+    case body
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .title: "タイトル"
+        case .body: "本文"
+        }
+    }
+}
+
+enum QuickCommandAction: Codable, Hashable, Sendable {
+    case insertText(String)
+    case linePrefix(String)
+    case toggleDone
+    case setLabel(Int)
+    case clearLabel
+    case togglePin
+
+    var kindLabel: String {
+        switch self {
+        case .insertText: "テキスト挿入"
+        case .linePrefix: "行頭書式"
+        case .toggleDone: "完了タスク切替"
+        case .setLabel: "ラベル付与"
+        case .clearLabel: "ラベル解除"
+        case .togglePin: "ピン留め切替"
+        }
+    }
+}
+
+struct QuickCommand: Codable, Hashable, Identifiable, Sendable {
+    var id: UUID
+    var keyword: String
+    var title: String
+    var symbol: String
+    var action: QuickCommandAction
+
+    init(id: UUID = UUID(), keyword: String, title: String, symbol: String, action: QuickCommandAction) {
+        self.id = id
+        self.keyword = keyword
+        self.title = title
+        self.symbol = symbol
+        self.action = action
+    }
+
+    static let defaults: [Self] = [
+        Self(keyword: "h1", title: "見出し 1", symbol: "textformat.size.larger", action: .linePrefix("# ")),
+        Self(keyword: "h2", title: "見出し 2", symbol: "textformat.size", action: .linePrefix("## ")),
+        Self(keyword: "h3", title: "見出し 3", symbol: "textformat.size.smaller", action: .linePrefix("### ")),
+        Self(keyword: "todo", title: "チェックリスト", symbol: "checklist", action: .linePrefix("- [ ] ")),
+        Self(keyword: "done", title: "完了タスク", symbol: "checkmark.circle", action: .toggleDone),
+        Self(keyword: "list", title: "箇条書き", symbol: "list.bullet", action: .linePrefix("- ")),
+        Self(keyword: "num", title: "番号付きリスト", symbol: "list.number", action: .linePrefix("1. ")),
+        Self(keyword: "quote", title: "引用", symbol: "text.quote", action: .linePrefix("> ")),
+        Self(keyword: "code", title: "コードブロック", symbol: "chevron.left.forwardslash.chevron.right", action: .insertText("```\n\n```")),
+        Self(keyword: "hr", title: "区切り線", symbol: "minus", action: .insertText("---\n")),
+        Self(keyword: "label1", title: "ラベル 1 を切替", symbol: "sparkles", action: .setLabel(0)),
+        Self(keyword: "label2", title: "ラベル 2 を切替", symbol: "bolt.fill", action: .setLabel(1)),
+        Self(keyword: "label3", title: "ラベル 3 を切替", symbol: "tag.fill", action: .setLabel(2)),
+        Self(keyword: "unlabel", title: "ラベルを解除", symbol: "tag.slash", action: .clearLabel),
+        Self(keyword: "pin", title: "ピン留め切替", symbol: "pin", action: .togglePin),
+    ]
+
+    func displayTitle(labels: [AutomationLabel]) -> String {
+        if case .setLabel(let slot) = action, labels.indices.contains(slot) {
+            return "ラベル: \(labels[slot].name)"
+        }
+        return title
+    }
+
+    func displaySymbol(labels: [AutomationLabel]) -> String {
+        if case .setLabel(let slot) = action, labels.indices.contains(slot) {
+            return labels[slot].symbol
+        }
+        return symbol
+    }
+
+    func matches(_ query: String, labels: [AutomationLabel]) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return true }
+        return keyword.lowercased().contains(q)
+            || title.lowercased().contains(q)
+            || displayTitle(labels: labels).lowercased().contains(q)
+    }
+
+    static func valid(_ command: Self) -> Bool {
+        let kw = command.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = command.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !kw.isEmpty && !title.isEmpty && kw.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+    }
+}
+
+enum AppShortcutAction: String, CaseIterable, Identifiable, Codable, Sendable {
+    case newNote
+    case searchNotes
+    case toggleSidebar
+    case togglePin
+    case quickCommand
+    case label1
+    case label2
+    case label3
+    case clearLabel
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .newNote: "新規メモ"
+        case .searchNotes: "メモを検索"
+        case .toggleSidebar: "サイドバーの表示／非表示"
+        case .togglePin: "ピン留め切替"
+        case .quickCommand: "クイックコマンドを開く"
+        case .label1: "ラベル 1 を切替"
+        case .label2: "ラベル 2 を切替"
+        case .label3: "ラベル 3 を切替"
+        case .clearLabel: "ラベルを解除"
+        }
+    }
+
+    var defaultBinding: ShortcutBinding {
+        switch self {
+        case .newNote: ShortcutBinding(key: "n", command: true)
+        case .searchNotes: ShortcutBinding(key: "f", command: true)
+        case .toggleSidebar: ShortcutBinding(key: "b", command: true)
+        case .togglePin: ShortcutBinding(key: "p", command: true, shift: true)
+        case .quickCommand: ShortcutBinding(key: "k", command: true)
+        case .label1: ShortcutBinding(key: "1", command: true, option: true)
+        case .label2: ShortcutBinding(key: "2", command: true, option: true)
+        case .label3: ShortcutBinding(key: "3", command: true, option: true)
+        case .clearLabel: ShortcutBinding(key: "0", command: true, option: true)
+        }
+    }
+}
+
+struct ShortcutBinding: Codable, Hashable, Sendable {
+    var key: String
+    var command: Bool
+    var shift: Bool
+    var option: Bool
+    var control: Bool
+
+    init(key: String, command: Bool = false, shift: Bool = false, option: Bool = false, control: Bool = false) {
+        self.key = key.lowercased()
+        self.command = command
+        self.shift = shift
+        self.option = option
+        self.control = control
+    }
+
+    var isValid: Bool {
+        guard key.count == 1, (command || control || option),
+              let scalar = key.unicodeScalars.first, key.unicodeScalars.count == 1 else { return false }
+        // 制御文字・空白・macOS ファンクションキー（私用領域 0xE000...0xF8FF）を除外する
+        if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.whitespacesAndNewlines.contains(scalar) {
+            return false
+        }
+        if (0xE000...0xF8FF).contains(scalar.value) {
+            return false
+        }
+        return true
+    }
+
+    var displayString: String {
+        var result = ""
+        if control { result += "⌃" }
+        if option { result += "⌥" }
+        if shift { result += "⇧" }
+        if command { result += "⌘" }
+        result += key.uppercased()
+        return result
+    }
+
+    var swiftUIKey: KeyEquivalent? {
+        guard let ch = key.first else { return nil }
+        return KeyEquivalent(ch)
+    }
+
+    var swiftUIModifiers: EventModifiers {
+        var modifiers: EventModifiers = []
+        if command { modifiers.insert(.command) }
+        if shift { modifiers.insert(.shift) }
+        if option { modifiers.insert(.option) }
+        if control { modifiers.insert(.control) }
+        return modifiers
+    }
+}
+
 struct AutomationLabel: Codable, Hashable, Identifiable {
     var id: String
     var name: String
@@ -96,18 +290,19 @@ struct AutomationLabel: Codable, Hashable, Identifiable {
 @MainActor @Observable
 final class AppSettings {
     static let dateFormatKey = "nota.dateDisplayFormat"
+    static let startStyleKey = "nota.startStyle"
+    static let commandTriggerKey = "nota.commandTrigger"
+    static let quickCommandsKey = "nota.quickCommands"
+    static let shortcutsKey = "nota.shortcuts"
+    static let mcpAllowWriteKey = "nota.mcpAllowWrite"
+    static let mcpBinaryPathKey = "nota.mcpBinaryPath"
 
     private static let labelsKey = "nota.automationLabels"
+
     private(set) var automationLabels: [AutomationLabel] {
         didSet {
             guard oldValue != automationLabels, let data = try? JSONEncoder().encode(automationLabels) else { return }
-            defaults.set(data, forKey: Self.labelsKey)
-            #if NOTA_CLOUDKIT
-            if !applyingCloudUpdate {
-                cloudStore?.set(data, forKey: Self.labelsKey)
-                cloudStore?.synchronize()
-            }
-            #endif
+            persist(data, forKey: Self.labelsKey, sync: true)
         }
     }
 
@@ -126,14 +321,131 @@ final class AppSettings {
     var dateFormat: DateDisplayFormat {
         didSet {
             guard dateFormat != oldValue else { return }
-            defaults.set(dateFormat.rawValue, forKey: Self.dateFormatKey)
-            #if NOTA_CLOUDKIT
-            if !applyingCloudUpdate {
-                cloudStore?.set(dateFormat.rawValue, forKey: Self.dateFormatKey)
-                cloudStore?.synchronize()
-            }
-            #endif
+            persist(dateFormat.rawValue, forKey: Self.dateFormatKey, sync: true)
         }
+    }
+
+    var startStyle: NoteStartStyle {
+        didSet {
+            guard startStyle != oldValue else { return }
+            persist(startStyle.rawValue, forKey: Self.startStyleKey, sync: true)
+        }
+    }
+
+    var commandTrigger: String {
+        didSet {
+            let trimmed = commandTrigger.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.count != 1 {
+                commandTrigger = oldValue
+                return
+            }
+            if commandTrigger != trimmed {
+                commandTrigger = trimmed
+                return
+            }
+            guard commandTrigger != oldValue else { return }
+            persist(commandTrigger, forKey: Self.commandTriggerKey, sync: true)
+        }
+    }
+
+    private(set) var quickCommands: [QuickCommand] {
+        didSet {
+            guard oldValue != quickCommands, let data = try? JSONEncoder().encode(quickCommands) else { return }
+            persist(data, forKey: Self.quickCommandsKey, sync: true)
+        }
+    }
+
+    func upsertQuickCommand(_ command: QuickCommand) {
+        guard QuickCommand.valid(command) else { return }
+        if let index = quickCommands.firstIndex(where: { $0.id == command.id }) {
+            quickCommands[index] = command
+        } else {
+            quickCommands.append(command)
+        }
+    }
+
+    func removeQuickCommand(id: UUID) {
+        quickCommands.removeAll { $0.id == id }
+    }
+
+    func resetQuickCommands() {
+        quickCommands = QuickCommand.defaults
+    }
+
+    private(set) var shortcuts: [AppShortcutAction: ShortcutBinding] {
+        didSet {
+            guard oldValue != shortcuts, let data = try? JSONEncoder().encode(shortcuts) else { return }
+            persist(data, forKey: Self.shortcutsKey, sync: true)
+        }
+    }
+
+    func binding(for action: AppShortcutAction) -> ShortcutBinding? {
+        shortcuts[action]
+    }
+
+    func setShortcut(_ binding: ShortcutBinding?, for action: AppShortcutAction) {
+        if let binding {
+            guard binding.isValid else { return }
+            var updated = shortcuts
+            // 他のアクションと同じキーが割り当てられていれば解除して衝突を防ぐ
+            for (other, existing) in updated where other != action && existing == binding {
+                updated.removeValue(forKey: other)
+            }
+            updated[action] = binding
+            shortcuts = updated
+        } else {
+            var updated = shortcuts
+            updated.removeValue(forKey: action)
+            shortcuts = updated
+        }
+    }
+
+    func resetShortcuts() {
+        shortcuts = Self.defaultShortcuts
+    }
+
+    static var defaultShortcuts: [AppShortcutAction: ShortcutBinding] {
+        Dictionary(uniqueKeysWithValues: AppShortcutAction.allCases.map { ($0, $0.defaultBinding) })
+    }
+
+    var mcpAllowWrite: Bool {
+        didSet {
+            guard mcpAllowWrite != oldValue else { return }
+            defaults.set(mcpAllowWrite, forKey: Self.mcpAllowWriteKey)
+        }
+    }
+
+    var mcpBinaryPath: String {
+        didSet {
+            guard mcpBinaryPath != oldValue else { return }
+            defaults.set(mcpBinaryPath, forKey: Self.mcpBinaryPathKey)
+        }
+    }
+
+    static var defaultMCPBinaryPath: String {
+        #if os(macOS)
+        FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/nota-mcp").path
+        #else
+        (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin/nota-mcp")
+        #endif
+    }
+
+    var mcpClaudeCodeSnippet: String {
+        let path = mcpBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultMCPBinaryPath : mcpBinaryPath
+        let writeArg = mcpAllowWrite ? " --allow-write" : ""
+        return "claude mcp add --scope user --transport stdio nota -- \(path)\(writeArg)"
+    }
+
+    var mcpCodexSnippet: String {
+        let path = mcpBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultMCPBinaryPath : mcpBinaryPath
+        let args = mcpAllowWrite ? "[\"--allow-write\"]" : "[]"
+        return "[mcp_servers.nota]\ncommand = \"\(path)\"\nargs = \(args)"
+    }
+
+    var mcpMuseSnippet: String {
+        let path = mcpBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultMCPBinaryPath : mcpBinaryPath
+        let args = mcpAllowWrite ? "[\"--allow-write\"]" : "[]"
+        return "{\n  \"mcpServers\": {\n    \"nota\": { \"command\": \"\(path)\", \"args\": \(args) }\n  }\n}"
     }
 
     var isCloudSyncEnabled: Bool {
@@ -154,17 +466,37 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let localLabels = AutomationLabel.decode(defaults.data(forKey: Self.labelsKey)) ?? AutomationLabel.presets
+        let localCommands = Self.decodeCommands(defaults.data(forKey: Self.quickCommandsKey)) ?? QuickCommand.defaults
+        let localShortcuts = Self.decodeShortcuts(defaults.data(forKey: Self.shortcutsKey)) ?? Self.defaultShortcuts
+        self.mcpAllowWrite = defaults.bool(forKey: Self.mcpAllowWriteKey)
+        self.mcpBinaryPath = defaults.string(forKey: Self.mcpBinaryPathKey) ?? Self.defaultMCPBinaryPath
         #if NOTA_CLOUDKIT
         let cloud = NSUbiquitousKeyValueStore.default
         self.cloudStore = cloud
         cloud.synchronize()
         let raw = cloud.string(forKey: Self.dateFormatKey) ?? defaults.string(forKey: Self.dateFormatKey)
         self.dateFormat = raw.flatMap(DateDisplayFormat.init(rawValue:)) ?? .relative
+        let startRaw = cloud.string(forKey: Self.startStyleKey) ?? defaults.string(forKey: Self.startStyleKey)
+        self.startStyle = startRaw.flatMap(NoteStartStyle.init(rawValue:)) ?? .title
+        let triggerRaw = cloud.string(forKey: Self.commandTriggerKey) ?? defaults.string(forKey: Self.commandTriggerKey)
+        self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         if let data = cloud.data(forKey: Self.labelsKey), let labels = AutomationLabel.decode(data) {
             self.automationLabels = labels
             defaults.set(data, forKey: Self.labelsKey)
         } else {
             self.automationLabels = localLabels
+        }
+        if let data = cloud.data(forKey: Self.quickCommandsKey), let commands = Self.decodeCommands(data) {
+            self.quickCommands = commands
+            defaults.set(data, forKey: Self.quickCommandsKey)
+        } else {
+            self.quickCommands = localCommands
+        }
+        if let data = cloud.data(forKey: Self.shortcutsKey), let decoded = Self.decodeShortcuts(data) {
+            self.shortcuts = decoded
+            defaults.set(data, forKey: Self.shortcutsKey)
+        } else {
+            self.shortcuts = localShortcuts
         }
         self.observer = NotificationCenter.default.addObserver(
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
@@ -177,9 +509,35 @@ final class AppSettings {
         }
         #else
         self.automationLabels = localLabels
+        self.quickCommands = localCommands
+        self.shortcuts = localShortcuts
         let raw = defaults.string(forKey: Self.dateFormatKey)
         self.dateFormat = raw.flatMap(DateDisplayFormat.init(rawValue:)) ?? .relative
+        let startRaw = defaults.string(forKey: Self.startStyleKey)
+        self.startStyle = startRaw.flatMap(NoteStartStyle.init(rawValue:)) ?? .title
+        let triggerRaw = defaults.string(forKey: Self.commandTriggerKey)
+        self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         #endif
+    }
+
+    private func persist(_ value: Any, forKey key: String, sync: Bool) {
+        defaults.set(value, forKey: key)
+        #if NOTA_CLOUDKIT
+        if sync, !applyingCloudUpdate {
+            cloudStore?.set(value, forKey: key)
+            cloudStore?.synchronize()
+        }
+        #endif
+    }
+
+    private static func decodeCommands(_ data: Data?) -> [QuickCommand]? {
+        guard let data, let commands = try? JSONDecoder().decode([QuickCommand].self, from: data) else { return nil }
+        return commands.filter(QuickCommand.valid)
+    }
+
+    private static func decodeShortcuts(_ data: Data?) -> [AppShortcutAction: ShortcutBinding]? {
+        guard let data, let map = try? JSONDecoder().decode([AppShortcutAction: ShortcutBinding].self, from: data) else { return nil }
+        return map.filter { $0.value.isValid }
     }
 
     #if NOTA_CLOUDKIT
@@ -193,7 +551,15 @@ final class AppSettings {
         if let raw = cloudStore?.string(forKey: Self.dateFormatKey), let updated = DateDisplayFormat(rawValue: raw) {
             dateFormat = updated
         }
+        if let raw = cloudStore?.string(forKey: Self.startStyleKey), let updated = NoteStartStyle(rawValue: raw) {
+            startStyle = updated
+        }
+        if let raw = cloudStore?.string(forKey: Self.commandTriggerKey), raw.count == 1 {
+            commandTrigger = raw
+        }
         if let labels = AutomationLabel.decode(cloudStore?.data(forKey: Self.labelsKey)) { automationLabels = labels }
+        if let commands = Self.decodeCommands(cloudStore?.data(forKey: Self.quickCommandsKey)) { quickCommands = commands }
+        if let decoded = Self.decodeShortcuts(cloudStore?.data(forKey: Self.shortcutsKey)) { shortcuts = decoded }
     }
     #endif
 }
@@ -241,52 +607,548 @@ struct SettingsView: View {
     @Bindable var settings: AppSettings
     #if os(macOS)
     let importer: AppleNotesImporter?
+    var exportStatus: String? = nil
+    var onExportNow: (() async -> Void)? = nil
     #endif
+
+    var body: some View {
+        #if os(macOS)
+        TabView {
+            GeneralSettingsTab(settings: settings, importer: importer)
+                .tabItem { Label("一般", systemImage: "gearshape") }
+            LabelsSettingsTab(settings: settings)
+                .tabItem { Label("ラベル", systemImage: "tag") }
+            QuickCommandsSettingsTab(settings: settings)
+                .tabItem { Label("コマンド", systemImage: "terminal") }
+            ShortcutsSettingsTab(settings: settings)
+                .tabItem { Label("ショートカット", systemImage: "keyboard") }
+            MCPSettingsTab(settings: settings, exportStatus: exportStatus, onExportNow: onExportNow)
+                .tabItem { Label("MCP", systemImage: "point.3.connected.trianglepath.dotted") }
+        }
+        .frame(width: 540, height: 500)
+        #else
+        Form {
+            GeneralSettingsSection(settings: settings)
+            LabelsSettingsSection(settings: settings)
+            QuickCommandsSettingsSection(settings: settings)
+        }
+        .formStyle(.grouped)
+        .navigationTitle("設定")
+        #endif
+    }
+}
+
+private struct GeneralSettingsSection: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Section {
+            Picker("日付の書式", selection: $settings.dateFormat) {
+                ForEach(DateDisplayFormat.allCases) { format in
+                    Text(format.label).tag(format)
+                }
+            }
+            LabeledContent("表示例") {
+                Text(settings.dateFormat.format(.now))
+                    .foregroundStyle(.secondary)
+            }
+            Picker("新規メモ開始スタイル", selection: $settings.startStyle) {
+                ForEach(NoteStartStyle.allCases) { style in
+                    Text(style.label).tag(style)
+                }
+            }
+            Text("「タイトル」を選んでいる場合でも、1 行目を空行にして改行すると 2 行目から通常の本文スタイルで入力できます。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("表示と入力")
+        } footer: {
+            Text(settings.isCloudSyncEnabled
+                 ? "設定は iCloud 経由で iPhone と Mac に同期されます。"
+                 : "iCloud 同期が無効のため、設定はこの端末にのみ保存されます。")
+        }
+    }
+}
+
+private struct LabelsSettingsSection: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Section("オートメーションラベル") {
+            ForEach(settings.automationLabels.indices, id: \.self) { slot in
+                let label = settings.automationLabels[slot]
+                DisclosureGroup {
+                    AutomationLabelFields(settings: settings, slot: slot, draft: label).id(label)
+                } label: {
+                    Label(label.name, systemImage: label.symbol).foregroundStyle(label.color)
+                }
+            }
+        }
+    }
+}
+
+private struct QuickCommandsSettingsSection: View {
+    @Bindable var settings: AppSettings
+    @State private var triggerDraft = ""
+    @State private var adding = false
+    @State private var newKeyword = ""
+    @State private var newTitle = ""
+    @State private var newKind: NewCommandKind = .linePrefix
+    @State private var newPayload = ""
+    @State private var newLabelSlot = 0
+
+    private var trimmedKeyword: String {
+        newKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var keywordHasWhitespace: Bool {
+        trimmedKeyword.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+    }
+
+    private var canAddCommand: Bool {
+        !trimmedKeyword.isEmpty && !keywordHasWhitespace
+            && !newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private enum NewCommandKind: String, CaseIterable, Identifiable {
+        case linePrefix = "行頭書式"
+        case insertText = "テキスト挿入"
+        case setLabel = "ラベル付与"
+        case toggleDone = "完了タスク切替"
+        case clearLabel = "ラベル解除"
+        case togglePin = "ピン留め切替"
+
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        Section {
+            HStack {
+                Text("トリガー文字")
+                Spacer()
+                TextField(";", text: $triggerDraft)
+                    .frame(width: 48)
+                    .multilineTextAlignment(.center)
+                    .textFieldStyle(.roundedBorder)
+                    .onAppear { triggerDraft = settings.commandTrigger }
+                    .onChange(of: settings.commandTrigger) { _, newValue in
+                        if triggerDraft != newValue { triggerDraft = newValue }
+                    }
+                    .onChange(of: triggerDraft) { _, newValue in
+                        let filtered = newValue.filter { !$0.isWhitespace }
+                        if let last = filtered.last {
+                            let single = String(last)
+                            if triggerDraft != single { triggerDraft = single }
+                            if settings.commandTrigger != single { settings.commandTrigger = single }
+                        }
+                    }
+                    .onSubmit {
+                        if triggerDraft.trimmingCharacters(in: .whitespacesAndNewlines).count != 1 {
+                            triggerDraft = settings.commandTrigger
+                        }
+                    }
+            }
+            Text("本文の行頭または空白のあとに「\(settings.commandTrigger)」を入力するとコマンドパレットが開きます。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("クイックコマンド")
+        }
+
+        Section {
+            ForEach(settings.quickCommands) { command in
+                HStack(spacing: 10) {
+                    Image(systemName: command.displaySymbol(labels: settings.automationLabels))
+                        .foregroundStyle(Color.notaAmber)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(command.displayTitle(labels: settings.automationLabels))
+                        Text("\(settings.commandTrigger)\(command.keyword)  ·  \(command.action.kindLabel)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        settings.removeQuickCommand(id: command.id)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("削除")
+                }
+            }
+
+            if adding {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("キーワード（例: memo, todo）", text: $newKeyword)
+                    TextField("表示名（例: 議事録テンプレート）", text: $newTitle)
+                    Picker("動作", selection: $newKind) {
+                        ForEach(NewCommandKind.allCases) { kind in
+                            Text(kind.rawValue).tag(kind)
+                        }
+                    }
+                    if newKind == .linePrefix || newKind == .insertText {
+                        TextField(newKind == .linePrefix ? "行頭に付ける文字列（例: ## ）" : "挿入するテキスト", text: $newPayload)
+                    } else if newKind == .setLabel {
+                        Picker("対象ラベル", selection: $newLabelSlot) {
+                            ForEach(settings.automationLabels.indices, id: \.self) { slot in
+                                Text(settings.automationLabels[slot].name).tag(slot)
+                            }
+                        }
+                    }
+                    if keywordHasWhitespace {
+                        Text("キーワードに空白は含められません。")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    HStack {
+                        Button("キャンセル") { resetDraft() }
+                        Spacer()
+                        Button("追加") { saveNewCommand() }
+                            .disabled(!canAddCommand)
+                    }
+                }
+                .padding(.vertical, 4)
+            } else {
+                HStack {
+                    Button("コマンドを追加", systemImage: "plus") { adding = true }
+                    Spacer()
+                    Button("初期設定に戻す") { settings.resetQuickCommands() }
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("登録済みコマンド（\(settings.quickCommands.count)件）")
+        }
+    }
+
+    private func resetDraft() {
+        adding = false
+        newKeyword = ""
+        newTitle = ""
+        newPayload = ""
+        newKind = .linePrefix
+        newLabelSlot = 0
+    }
+
+    private func saveNewCommand() {
+        let action: QuickCommandAction
+        let symbol: String
+        switch newKind {
+        case .linePrefix:
+            action = .linePrefix(newPayload)
+            symbol = "text.alignleft"
+        case .insertText:
+            action = .insertText(newPayload)
+            symbol = "text.badge.plus"
+        case .setLabel:
+            action = .setLabel(newLabelSlot)
+            symbol = "tag.fill"
+        case .toggleDone:
+            action = .toggleDone
+            symbol = "checkmark.circle"
+        case .clearLabel:
+            action = .clearLabel
+            symbol = "tag.slash"
+        case .togglePin:
+            action = .togglePin
+            symbol = "pin"
+        }
+        let command = QuickCommand(
+            keyword: newKeyword.trimmingCharacters(in: .whitespacesAndNewlines),
+            title: newTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+            symbol: symbol,
+            action: action
+        )
+        settings.upsertQuickCommand(command)
+        resetDraft()
+    }
+}
+
+#if os(macOS)
+private struct GeneralSettingsTab: View {
+    @Bindable var settings: AppSettings
+    let importer: AppleNotesImporter?
+    @State private var showingImportHelp = false
+
+    var body: some View {
+        Form {
+            GeneralSettingsSection(settings: settings)
+            Section("データ移行") {
+                if let importer {
+                    HStack(spacing: 8) {
+                        Button("Apple メモから取り込む") { Task { await importer.run() } }
+                            .disabled(importer.isRunning)
+                        Button {
+                            showingImportHelp.toggle()
+                        } label: {
+                            Image(systemName: "questionmark.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("macOS 純正「メモ」の本文・フォルダを Nota へ複製します（元のメモは変更されません）。")
+                        .popover(isPresented: $showingImportHelp, arrowEdge: .trailing) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Apple メモからの取り込み").font(.headline)
+                                Text("macOS 純正の「メモ」アプリにあるロックされていないメモの本文・添付画像・フォルダ構成を Nota へ複製します。")
+                                Text("元の Apple メモは変更・削除されません。初回実行時は macOS の自動化アクセス許可ダイアログが表示されます。")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .font(.caption)
+                            .padding(12)
+                            .frame(width: 280)
+                        }
+                        if importer.isRunning { ProgressView().controlSize(.small) }
+                    }
+                    Text(importer.lastResult).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("ストアを開けないため取り込めません")
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct LabelsSettingsTab: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Form {
+            LabelsSettingsSection(settings: settings)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct QuickCommandsSettingsTab: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Form {
+            QuickCommandsSettingsSection(settings: settings)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct ShortcutsSettingsTab: View {
+    @Bindable var settings: AppSettings
+    @State private var recordingAction: AppShortcutAction?
+    @State private var monitor: Any?
+    @State private var recordingWindow: NSWindow?
 
     var body: some View {
         Form {
             Section {
-                Picker("日付の書式", selection: $settings.dateFormat) {
-                    ForEach(DateDisplayFormat.allCases) { format in
-                        Text(format.label).tag(format)
+                ForEach(AppShortcutAction.allCases) { action in
+                    HStack {
+                        Text(actionTitle(for: action))
+                        Spacer()
+                        ShortcutRecorderRow(
+                            binding: settings.binding(for: action),
+                            isRecording: recordingAction == action,
+                            onToggleRecording: {
+                                if recordingAction == action {
+                                    stopRecording()
+                                } else {
+                                    startRecording(for: action)
+                                }
+                            },
+                            onClear: {
+                                if recordingAction == action { stopRecording() }
+                                settings.setShortcut(nil, for: action)
+                            }
+                        )
                     }
-                }
-                LabeledContent("表示例") {
-                    Text(settings.dateFormat.format(.now))
-                        .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("一覧の表示")
+                Text("キーボードショートカット")
             } footer: {
-                Text(settings.isCloudSyncEnabled
-                     ? "設定は iCloud 経由で iPhone と Mac に同期されます。"
-                     : "iCloud 同期が無効のため、設定はこの端末にのみ保存されます。")
+                HStack {
+                    Text("ボタンをクリックして修飾キー（⌘ / ⌥ / ⌃）とキーを押すと登録できます。Esc でキャンセルします。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("初期設定に戻す") {
+                        stopRecording()
+                        settings.resetShortcuts()
+                    }
+                    .controlSize(.small)
+                }
             }
-            Section("オートメーションラベル") {
-                ForEach(settings.automationLabels.indices, id: \.self) { slot in
-                    let label = settings.automationLabels[slot]
-                    DisclosureGroup {
-                        AutomationLabelFields(settings: settings, slot: slot, draft: label).id(label)
-                    } label: {
-                        Label(label.name, systemImage: label.symbol).foregroundStyle(label.color)
+        }
+        .formStyle(.grouped)
+        .onDisappear { stopRecording() }
+    }
+
+    private func startRecording(for action: AppShortcutAction) {
+        stopRecording()
+        recordingAction = action
+        recordingWindow = NSApp.keyWindow
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // 録音を開始した設定ウィンドウ以外へのキー入力は奪わず、録音を自動終了する
+            guard let targetWindow = recordingWindow, event.window === targetWindow else {
+                stopRecording()
+                return event
+            }
+            if event.keyCode == 53 { // Escape
+                stopRecording()
+                return nil
+            }
+            let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            guard let chars = event.charactersIgnoringModifiers?.lowercased(), chars.count == 1 else {
+                return nil
+            }
+            let candidate = ShortcutBinding(
+                key: chars,
+                command: flags.contains(.command),
+                shift: flags.contains(.shift),
+                option: flags.contains(.option),
+                control: flags.contains(.control)
+            )
+            if candidate.isValid, let currentAction = recordingAction {
+                settings.setShortcut(candidate, for: currentAction)
+                stopRecording()
+            }
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        recordingAction = nil
+        recordingWindow = nil
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    private func actionTitle(for action: AppShortcutAction) -> String {
+        switch action {
+        case .label1 where settings.automationLabels.indices.contains(0):
+            return "ラベル「\(settings.automationLabels[0].name)」を切替"
+        case .label2 where settings.automationLabels.indices.contains(1):
+            return "ラベル「\(settings.automationLabels[1].name)」を切替"
+        case .label3 where settings.automationLabels.indices.contains(2):
+            return "ラベル「\(settings.automationLabels[2].name)」を切替"
+        default:
+            return action.title
+        }
+    }
+}
+
+/// Raycast 風のキーボードショートカット録音ボタン
+private struct ShortcutRecorderRow: View {
+    let binding: ShortcutBinding?
+    let isRecording: Bool
+    let onToggleRecording: () -> Void
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onToggleRecording) {
+                Text(isRecording ? "キーを入力…" : (binding?.displayString ?? "未設定"))
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(isRecording ? Color.white : (binding == nil ? Color.secondary : Color.primary))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .frame(minWidth: 88)
+                    .background(
+                        isRecording ? Color.notaAmber : Color.primary.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 6)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            if binding != nil && !isRecording {
+                Button(action: onClear) {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("ショートカットを解除")
+            }
+        }
+    }
+}
+
+private struct MCPSettingsTab: View {
+    @Bindable var settings: AppSettings
+    let exportStatus: String?
+    let onExportNow: (() async -> Void)?
+    @State private var copiedClient: String?
+
+    private var binaryExists: Bool {
+        FileManager.default.isExecutableFile(atPath: settings.mcpBinaryPath)
+    }
+
+    private var exportPath: String {
+        FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/share/nota/export").path
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("MCP 書き込みを許可", isOn: $settings.mcpAllowWrite)
+                Text("既定は読み取り専用です。オンにするとクライアント側の --allow-write 指定と組み合わせてメモの作成・更新を許可します。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("MCP サーバー権限")
+            }
+
+            Section("パスと書き出し") {
+                TextField("nota-mcp 実行ファイル", text: $settings.mcpBinaryPath)
+                    .font(.caption.monospaced())
+                HStack {
+                    Label(binaryExists ? "バイナリ配置済み" : "未配置（nota-mcp が見つかりません）",
+                          systemImage: binaryExists ? "checkmark.circle.fill" : "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(binaryExists ? .green : .orange)
+                    Spacer()
+                }
+                LabeledContent("エクスポート先") {
+                    Text(exportPath).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                if let onExportNow {
+                    HStack {
+                        Button("今すぐ書き出す") { Task { await onExportNow() } }
+                        if let exportStatus {
+                            Text(exportStatus).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
-            #if os(macOS)
-            Section("データ移行") {
-                if let importer {
-                    Button("Apple メモから取り込む") { Task { await importer.run() } }
-                        .disabled(importer.isRunning)
-                    if importer.isRunning { ProgressView("取り込み中…").controlSize(.small) }
-                    Text(importer.lastResult).font(.caption).foregroundStyle(.secondary)
-                } else { Text("ストアを開けないため取り込めません") }
+
+            Section("クライアント接続設定（クリックでコピー）") {
+                snippetRow(name: "Claude Code", text: settings.mcpClaudeCodeSnippet)
+                snippetRow(name: "Codex (~/.codex/config.toml)", text: settings.mcpCodexSnippet)
+                snippetRow(name: "Muse (~/.config/muse/settings.json)", text: settings.mcpMuseSnippet)
             }
-            #endif
         }
         .formStyle(.grouped)
-        .navigationTitle("設定")
-        #if os(macOS)
-        .frame(width: 460, height: 520)
-        #endif
+    }
+
+    private func snippetRow(name: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(name).font(.caption.bold())
+                Spacer()
+                Button(copiedClient == name ? "コピー済み" : "コピー") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    copiedClient = name
+                }
+                .controlSize(.small)
+            }
+            Text(text)
+                .font(.caption2.monospaced())
+                .textSelection(.enabled)
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        }
     }
 }
+#endif

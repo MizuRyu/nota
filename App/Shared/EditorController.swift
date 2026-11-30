@@ -8,25 +8,64 @@ import UIKit
 typealias PlatformTextView = UITextView
 #endif
 
+/// クイックコマンドパレットの表示状態
+struct QuickCommandMenuState: Equatable {
+    var triggerRange: NSRange
+    var query: String
+    var commands: [QuickCommand]
+    var selectedIndex: Int
+}
+
 /// 編集画面の text view の delegate。Mac と iPhone で同じ手順で読み込み、整形し、保存する
 @MainActor
 final class EditorController: NSObject {
     let library: Library
     let session: EditSession
+    let settings: AppSettings?
+    var onQuickCommandChange: ((QuickCommandMenuState?) -> Void)?
+    private(set) var quickCommandState: QuickCommandMenuState? {
+        didSet {
+            if oldValue != quickCommandState {
+                onQuickCommandChange?(quickCommandState)
+            }
+        }
+    }
     private weak var textView: PlatformTextView?
     private var seen: Set<NSTextAttachment> = []
     private var activeLines: NSRange?
     private var styling = false
 
-    init(library: Library, session: EditSession) {
+    private var startStyle: NoteStartStyle {
+        settings?.startStyle ?? .title
+    }
+
+    init(library: Library, session: EditSession, settings: AppSettings? = nil) {
         self.library = library
         self.session = session
+        self.settings = settings
         super.init()
         // why: 同じメモの画面が 2 つある間は、後に作成した画面が表示を続けるので、その画面が同期の後に読み直す
         session.reload = { [weak self] generation in
             guard let self else { return }
             Task { await self.reload(since: generation) }
         }
+    }
+
+    /// 設定変更（開始スタイル等）の直後に装飾を再適用する
+    func refreshDecoration() {
+        guard let textView, !styling, !isComposing(textView) else { return }
+        styling = true
+        defer { styling = false }
+        let storage = storage(of: textView)
+        let selection = selection(in: textView)
+        storage.beginEditing()
+        BodyText.decorate(storage, selection: selection, startStyle: startStyle)
+        storage.endEditing()
+        #if os(macOS)
+        textView.needsDisplay = true
+        #else
+        textView.setNeedsDisplay()
+        #endif
     }
 
     /// 最初の表示で呼ぶ。セッションの下書きか本文を表示する
@@ -64,17 +103,27 @@ final class EditorController: NSObject {
 
     func didEdit(_ textView: PlatformTextView) {
         // 変換中の日本語の文字列は確定していないので、整形も保存もしない。属性の変更は変換を中断させる
-        guard !styling, !isComposing(textView) else { return }
+        guard !styling else { return }
+        if isComposing(textView) {
+            quickCommandState = nil
+            return
+        }
         styling = true
         defer { styling = false }
         let storage = storage(of: textView)
         let selection = selection(in: textView)
         activeLines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
         storage.beginEditing()
-        BodyText.normalize(storage, selection: selection)
+        BodyText.normalize(storage, selection: selection, startStyle: startStyle)
         storage.endEditing()
+        #if os(macOS)
+        textView.needsDisplay = true
+        #else
+        textView.setNeedsDisplay()
+        #endif
         importPastedImages(in: textView)
         library.edit(BodyText.body(from: storage), in: session)
+        updateQuickCommandState(in: textView)
     }
 
     // why: 名前の付いたリンクの直後に入力した文字が、リンクの一部にならないようにする
@@ -88,10 +137,197 @@ final class EditorController: NSObject {
         if lines != activeLines {
             activeLines = lines
             storage.beginEditing()
-            BodyText.decorate(storage, selection: selection)
+            BodyText.decorate(storage, selection: selection, startStyle: startStyle)
             storage.endEditing()
+            #if os(macOS)
+            textView.needsDisplay = true
+            #else
+            textView.setNeedsDisplay()
+            #endif
         }
         textView.typingAttributes = BodyText.baseAttributes
+        updateQuickCommandState(in: textView)
+    }
+
+    // MARK: - リスト・引用の編集操作
+
+    func handleReturn(in textView: PlatformTextView) -> Bool {
+        guard !isComposing(textView) else { return false }
+        if quickCommandState != nil {
+            return confirmQuickCommand()
+        }
+        let storage = storage(of: textView)
+        let current = currentSelection(in: textView)
+        guard let edit = BodyText.handleReturn(in: storage.string as NSString, selection: current) else { return false }
+        applyEdit(edit, to: textView)
+        return true
+    }
+
+    func handleTab(in textView: PlatformTextView, shift: Bool) -> Bool {
+        guard !isComposing(textView) else { return false }
+        if quickCommandState != nil {
+            return confirmQuickCommand()
+        }
+        let storage = storage(of: textView)
+        let current = currentSelection(in: textView)
+        guard let edit = BodyText.handleTab(in: storage.string as NSString, selection: current, shift: shift) else { return false }
+        applyEdit(edit, to: textView)
+        return true
+    }
+
+    func handleCheckboxClick(at characterIndex: Int, in textView: PlatformTextView) -> Bool {
+        guard !isComposing(textView) else { return false }
+        let storage = storage(of: textView)
+        guard let edit = BodyText.toggleCheckbox(at: characterIndex, in: storage.string as NSString) else { return false }
+        applyEdit(edit, to: textView)
+        return true
+    }
+
+    // MARK: - クイックコマンド
+
+    func openQuickCommandPalette() {
+        guard let textView, !isComposing(textView) else { return }
+        let commands = settings?.quickCommands ?? QuickCommand.defaults
+        guard !commands.isEmpty else { return }
+        let current = currentSelection(in: textView)
+        quickCommandState = QuickCommandMenuState(
+            triggerRange: NSRange(location: current.location, length: 0),
+            query: "",
+            commands: commands,
+            selectedIndex: 0
+        )
+    }
+
+    func moveQuickCommandSelection(delta: Int) -> Bool {
+        if let textView, isComposing(textView) { return false }
+        guard var state = quickCommandState, !state.commands.isEmpty else { return false }
+        let count = state.commands.count
+        state.selectedIndex = (state.selectedIndex + delta % count + count) % count
+        quickCommandState = state
+        return true
+    }
+
+    func dismissQuickCommand() -> Bool {
+        guard quickCommandState != nil else { return false }
+        quickCommandState = nil
+        return true
+    }
+
+    @discardableResult
+    func confirmQuickCommand(at index: Int? = nil) -> Bool {
+        guard let textView, !isComposing(textView), let state = quickCommandState else {
+            quickCommandState = nil
+            return false
+        }
+        let targetIndex = index ?? state.selectedIndex
+        guard state.commands.indices.contains(targetIndex) else {
+            quickCommandState = nil
+            return false
+        }
+        let command = state.commands[targetIndex]
+        quickCommandState = nil
+        let storage = storage(of: textView)
+        guard NSMaxRange(state.triggerRange) <= storage.length else { return false }
+        let edit = BodyText.applyQuickCommand(command, in: storage.string as NSString, triggerRange: state.triggerRange)
+        if !edit.patches.isEmpty {
+            applyEdit(edit, to: textView)
+        }
+        executeMetadataAction(command.action)
+        return true
+    }
+
+    private func executeMetadataAction(_ action: QuickCommandAction) {
+        let noteID = session.note
+        switch action {
+        case .setLabel(let slot):
+            let labels = settings?.automationLabels ?? AutomationLabel.presets
+            guard labels.indices.contains(slot) else { return }
+            let targetID = labels[slot].id
+            let currentFlag = library.notes.first(where: { $0.id == noteID })?.agentFlag ?? session.agentFlag
+            let nextFlag: String? = (currentFlag == targetID) ? nil : targetID
+            library.updateMetadata(for: noteID, agentFlag: .some(nextFlag))
+        case .clearLabel:
+            library.updateMetadata(for: noteID, agentFlag: .some(nil))
+        case .togglePin:
+            Task {
+                if let note = await library.note(noteID) {
+                    library.updateMetadata(for: noteID, isPinned: !note.isPinned)
+                }
+            }
+        case .insertText, .linePrefix, .toggleDone:
+            break
+        }
+    }
+
+    private func updateQuickCommandState(in textView: PlatformTextView) {
+        guard let selection = selection(in: textView) else {
+            quickCommandState = nil
+            return
+        }
+        let trigger = settings?.commandTrigger ?? ";"
+        let storage = storage(of: textView)
+        guard let detected = BodyText.activeQuickCommandQuery(in: storage.string as NSString, selection: selection, trigger: trigger) else {
+            // ショートカット（⌘K 等）で直接開いた場合はカーソル位置が変わらない限り維持する
+            if let existing = quickCommandState, existing.triggerRange.length == 0,
+               existing.triggerRange.location == selection.location {
+                return
+            }
+            quickCommandState = nil
+            return
+        }
+        let allCommands = settings?.quickCommands ?? QuickCommand.defaults
+        let labels = settings?.automationLabels ?? AutomationLabel.presets
+        let filtered = allCommands.filter { $0.matches(detected.query, labels: labels) }
+        guard !filtered.isEmpty else {
+            quickCommandState = nil
+            return
+        }
+        let preservedIndex = min(quickCommandState?.selectedIndex ?? 0, filtered.count - 1)
+        quickCommandState = QuickCommandMenuState(
+            triggerRange: detected.triggerRange,
+            query: detected.query,
+            commands: filtered,
+            selectedIndex: preservedIndex
+        )
+    }
+
+    private func applyEdit(_ edit: BodyText.TextEditResult, to textView: PlatformTextView) {
+        let ordered = edit.patches.sorted { $0.range.location > $1.range.location }
+        #if os(macOS)
+        let ranges = ordered.map { NSValue(range: $0.range) }
+        let strings = ordered.map(\.text)
+        guard textView.shouldChangeText(inRanges: ranges, replacementStrings: strings),
+              let storage = textView.textStorage else { return }
+        storage.beginEditing()
+        for patch in ordered where NSMaxRange(patch.range) <= storage.length {
+            storage.replaceCharacters(in: patch.range, with: patch.text)
+        }
+        storage.endEditing()
+        let clampedLoc = min(edit.newSelection.location, storage.length)
+        textView.setSelectedRange(NSRange(location: clampedLoc, length: 0))
+        textView.didChangeText()
+        #else
+        for patch in ordered where NSMaxRange(patch.range) <= textView.textStorage.length {
+            if let start = textView.position(from: textView.beginningOfDocument, offset: patch.range.location),
+               let end = textView.position(from: start, offset: patch.range.length),
+               let uiRange = textView.textRange(from: start, to: end) {
+                textView.replace(uiRange, withText: patch.text)
+            } else {
+                textView.textStorage.replaceCharacters(in: patch.range, with: patch.text)
+            }
+        }
+        let clampedLoc = min(edit.newSelection.location, textView.textStorage.length)
+        textView.selectedRange = NSRange(location: clampedLoc, length: 0)
+        didEdit(textView)
+        #endif
+    }
+
+    private func currentSelection(in textView: PlatformTextView) -> NSRange {
+        #if os(macOS)
+        textView.selectedRange()
+        #else
+        textView.selectedRange
+        #endif
     }
 
     private func selection(in textView: PlatformTextView) -> NSRange? {
@@ -142,7 +378,7 @@ final class EditorController: NSObject {
     private func show(_ body: Body, _ contents: [AttachmentID: (data: Data, typeIdentifier: String)],
                       in textView: PlatformTextView) {
         styling = true
-        storage(of: textView).setAttributedString(BodyText.attributedString(for: body) { contents[$0] })
+        storage(of: textView).setAttributedString(BodyText.attributedString(for: body, startStyle: startStyle) { contents[$0] })
         styling = false
         activeLines = nil
         didChangeSelection(textView)

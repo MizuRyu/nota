@@ -5,12 +5,14 @@ import UniformTypeIdentifiers
 import AppKit
 typealias PlatformImage = NSImage
 private typealias BodyFont = NSFont
+private typealias BodyFontColor = NSColor
 private let quoteColor = NSColor.secondaryLabelColor
 private let codeBackground = NSColor.quaternaryLabelColor
 #else
 import UIKit
 typealias PlatformImage = UIImage
 private typealias BodyFont = UIFont
+private typealias BodyFontColor = UIColor
 private let quoteColor = UIColor.secondaryLabel
 private let codeBackground = UIColor.quaternaryLabel
 #endif
@@ -55,6 +57,36 @@ final class ImageAttachment: NSTextAttachment {
 enum BodyText {
     /// 入力から検出したリンクの印。印のあるリンクは、編集のたびに文字から求め直す。印の無いリンクは表示文字列を持つ
     static let detectedLink = NSAttributedString.Key("NotaDetectedLink")
+    /// 引用行の左アクセントバー描画用属性
+    static let quoteLine = NSAttributedString.Key("NotaQuoteLine")
+    /// 非アクティブ行の箇条書きマーカー（黒丸描画用、値はネスト深さ Int）
+    static let bulletMarker = NSAttributedString.Key("NotaBulletMarker")
+    /// 非アクティブ行のチェックボックス描画用属性（値は完了状態 Bool）
+    static let checkboxMarker = NSAttributedString.Key("NotaCheckboxMarker")
+
+    struct TextPatch: Equatable, Sendable {
+        let range: NSRange
+        let text: String
+    }
+
+    struct TextEditResult: Equatable, Sendable {
+        /// 適用時は末尾（大きい location）から順に置換すること
+        let patches: [TextPatch]
+        let newSelection: NSRange
+
+        var replacementRange: NSRange { patches.first?.range ?? NSRange(location: 0, length: 0) }
+        var replacementText: String { patches.first?.text ?? "" }
+
+        init(replacementRange: NSRange, replacementText: String, newSelection: NSRange) {
+            self.patches = [TextPatch(range: replacementRange, text: replacementText)]
+            self.newSelection = newSelection
+        }
+
+        init(patches: [TextPatch], newSelection: NSRange) {
+            self.patches = patches
+            self.newSelection = newSelection
+        }
+    }
 
     static var baseAttributes: [NSAttributedString.Key: Any] {
         #if os(macOS)
@@ -65,6 +97,7 @@ enum BodyText {
     }
 
     static func attributedString(for body: Body,
+                                 startStyle: NoteStartStyle = .title,
                                  content: (AttachmentID) -> (data: Data, typeIdentifier: String)?)
         -> NSMutableAttributedString {
         let base = baseAttributes
@@ -84,7 +117,7 @@ enum BodyText {
                 result.append(image)
             }
         }
-        decorate(result)
+        decorate(result, startStyle: startStyle)
         return result
     }
 
@@ -115,7 +148,9 @@ enum BodyText {
 
     /// 書式を本文が保持する属性だけにし、入力した URL をリンクにする。
     /// 全文を処理する。長い本文で入力の遅延が実測で問題になった時点で、編集した段落だけに限定する
-    static func normalize(_ text: NSMutableAttributedString, selection: NSRange? = nil) {
+    static func normalize(_ text: NSMutableAttributedString,
+                          selection: NSRange? = nil,
+                          startStyle: NoteStartStyle = .title) {
         let full = NSRange(location: 0, length: text.length)
         let base = baseAttributes
         text.enumerateAttributes(in: full) { attributes, range, _ in
@@ -124,7 +159,7 @@ enum BodyText {
             if !NSDictionary(dictionary: attributes).isEqual(to: kept) { text.setAttributes(kept, range: range) }
         }
 
-        decorate(text, selection: selection)
+        decorate(text, selection: selection, startStyle: startStyle)
         var current: [NSRange: URL] = [:]
         text.enumerateAttribute(.link, in: full) { value, range, _ in
             if let url = url(value), text.attribute(detectedLink, at: range.location, effectiveRange: nil) != nil {
@@ -163,7 +198,18 @@ enum BodyText {
     }
 
     // 記号を削除すると選択位置・リンク・添付がずれるため、元の UTF-16 範囲に表示属性だけを付ける。
-    static func decorate(_ text: NSMutableAttributedString, selection: NSRange? = nil) {
+    static func decorate(_ text: NSMutableAttributedString,
+                         selection: NSRange? = nil,
+                         startStyle: NoteStartStyle = .title) {
+        let full = NSRange(location: 0, length: text.length)
+        if full.length > 0 {
+            let base = baseAttributes
+            text.addAttributes(base, range: full)
+            for key: NSAttributedString.Key in [.backgroundColor, .paragraphStyle, .strikethroughStyle,
+                                                quoteLine, bulletMarker, checkboxMarker] {
+                text.removeAttribute(key, range: full)
+            }
+        }
         let source = text.string
         let string = source as NSString
         let size = BodyFont.preferredFont(forTextStyle: .body).pointSize
@@ -180,7 +226,7 @@ enum BodyText {
         }
         let normal = BodyFont.preferredFont(forTextStyle: .body)
         let mono = BodyFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        var first = true
+        var lineIndex = 0
         var opening: NSRange?
         var start = 0
         while start < string.length {
@@ -188,6 +234,8 @@ enum BodyText {
             string.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
             let range = NSRange(location: start, length: contentsEnd - start)
             let paragraphRange = NSRange(location: start, length: end - start)
+            let currentLineIndex = lineIndex
+            lineIndex += 1
             start = end
             let line = string.substring(with: range)
             let fence = line.hasPrefix("```")
@@ -206,23 +254,64 @@ enum BodyText {
                     mark(range, visible: visible, font: mono)
                     opening = nil
                 } else if fence { opening = range }
-                first = false
                 continue
             }
             guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            let heading: CGFloat? = first || line.hasPrefix("# ") ? 22
-                : line.hasPrefix("## ") ? 20 : line.hasPrefix("### ") ? 18 : nil
-            first = false
-            if let heading { text.addAttribute(.font, value: BodyFont.boldSystemFont(ofSize: heading), range: range) }
-            let quote = line.hasPrefix("> ")
             let visible = isActive(paragraphRange)
-            if quote || line.hasPrefix("- ") || line.hasPrefix("* ") {
+            let parsedList = parseListLine(line)
+            let quote = line.hasPrefix("> ")
+            let explicitHeading: CGFloat? = line.hasPrefix("# ") ? 22
+                : line.hasPrefix("## ") ? 20
+                : line.hasPrefix("### ") ? 18 : nil
+            // 暗黙タイトルは startStyle == .title かつ 1 行目（lineIndex == 0）が通常の本文のときのみ適用する。
+            // 1 行目を空行にして 2 行目から書き始めた場合はタイトルにならない。
+            let implicitTitle = startStyle == .title && currentLineIndex == 0 && !quote && parsedList == nil && explicitHeading == nil
+            let heading = explicitHeading ?? (implicitTitle ? 22 : nil)
+            if let heading {
+                text.addAttribute(.font, value: BodyFont.boldSystemFont(ofSize: heading), range: range)
+            }
+            if quote {
+                // 引用ブロックは左端を通常本文と揃え、一文字下がらないようにする。
+                // 左側の縦アクセントバーは BodyTextView が quoteLine 属性を見て描画する。
                 let paragraph = NSMutableParagraphStyle()
-                paragraph.firstLineHeadIndent = 12
-                paragraph.headIndent = quote ? 12 : 26
+                paragraph.firstLineHeadIndent = 0
+                paragraph.headIndent = 0
                 text.addAttribute(.paragraphStyle, value: paragraph, range: range)
-                if quote {
-                    text.addAttributes([.foregroundColor: quoteColor, .backgroundColor: codeBackground], range: range)
+                text.addAttributes([.foregroundColor: quoteColor, .backgroundColor: codeBackground, quoteLine: true], range: range)
+            } else if let list = parsedList {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.firstLineHeadIndent = 0
+                paragraph.headIndent = 18 + CGFloat(list.depth) * 14
+                text.addAttribute(.paragraphStyle, value: paragraph, range: range)
+                switch list.kind {
+                case .bullet:
+                    let markerRange = NSRange(location: range.location + list.indentUTF16, length: 1)
+                    if visible {
+                        text.addAttribute(.foregroundColor, value: quoteColor, range: markerRange)
+                    } else {
+                        text.addAttributes([.foregroundColor: BodyFontColor.clear, bulletMarker: list.depth], range: markerRange)
+                    }
+                case .checkbox(let checked):
+                    // "- [ ] " または "- [x] " の 5 文字（"- [ ]"）をボックス描画対象にする
+                    let boxRange = NSRange(location: range.location + list.indentUTF16, length: 5)
+                    if visible {
+                        text.addAttribute(.foregroundColor, value: quoteColor, range: boxRange)
+                    } else {
+                        text.addAttributes([.foregroundColor: BodyFontColor.clear, checkboxMarker: checked], range: boxRange)
+                    }
+                    if checked {
+                        let contentStart = range.location + list.prefixUTF16
+                        let contentLength = NSMaxRange(range) - contentStart
+                        if contentLength > 0 {
+                            text.addAttributes([
+                                .foregroundColor: quoteColor,
+                                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                            ], range: NSRange(location: contentStart, length: contentLength))
+                        }
+                    }
+                case .ordered:
+                    let numRange = NSRange(location: range.location + list.indentUTF16, length: list.prefixUTF16 - list.indentUTF16)
+                    text.addAttribute(.foregroundColor, value: quoteColor, range: numRange)
                 }
             }
             if let prefix = ["### ", "## ", "# ", "> "].first(where: line.hasPrefix) {
@@ -241,6 +330,306 @@ enum BodyText {
             let active = activeLines.map { NSMaxRange($0) > begin.location } ?? false
             mark(begin, visible: active, font: mono)
         }
+    }
+
+    // MARK: - リスト・引用の解析と編集 UX
+
+    enum ListKind: Equatable, Sendable {
+        case bullet(Character)
+        case checkbox(checked: Bool)
+        case ordered(Int)
+    }
+
+    struct ParsedListLine: Equatable, Sendable {
+        let indent: String
+        let indentUTF16: Int
+        let depth: Int
+        let kind: ListKind
+        let prefixUTF16: Int
+        let content: String
+    }
+
+    static func parseListLine(_ line: String) -> ParsedListLine? {
+        var idx = line.startIndex
+        var spaceCount = 0
+        while idx < line.endIndex, line[idx] == " " || line[idx] == "\t" {
+            spaceCount += (line[idx] == "\t") ? 2 : 1
+            idx = line.index(after: idx)
+        }
+        let indent = String(line[..<idx])
+        let rest = String(line[idx...])
+        let indentUTF16 = indent.utf16.count
+        let depth = spaceCount / 2
+
+        // チェックリスト: "- [ ] ", "- [x] ", "* [ ] " など
+        if rest.count >= 6 {
+            let chars = Array(rest.prefix(6))
+            if (chars[0] == "-" || chars[0] == "*" || chars[0] == "+"),
+               chars[1] == " ", chars[2] == "[",
+               (chars[3] == " " || chars[3] == "x" || chars[3] == "X"),
+               chars[4] == "]", chars[5] == " " {
+                let checked = chars[3] == "x" || chars[3] == "X"
+                let content = String(rest.dropFirst(6))
+                return ParsedListLine(indent: indent, indentUTF16: indentUTF16, depth: depth,
+                                      kind: .checkbox(checked: checked), prefixUTF16: indentUTF16 + 6, content: content)
+            }
+        }
+        // 箇条書き: "- ", "* ", "+ "
+        if rest.count >= 2 {
+            let first = rest[rest.startIndex]
+            let second = rest[rest.index(after: rest.startIndex)]
+            if (first == "-" || first == "*" || first == "+") && second == " " {
+                let content = String(rest.dropFirst(2))
+                return ParsedListLine(indent: indent, indentUTF16: indentUTF16, depth: depth,
+                                      kind: .bullet(first), prefixUTF16: indentUTF16 + 2, content: content)
+            }
+        }
+        // 番号付きリスト: "1. "（算術オーバーフローを防ぐため 9 桁以下に制限）
+        if let dotIndex = rest.firstIndex(of: ".") {
+            let numStr = String(rest[..<dotIndex])
+            let afterDot = rest.index(after: dotIndex)
+            if !numStr.isEmpty, numStr.count <= 9, numStr.allSatisfy(\.isNumber), let number = Int(numStr),
+               afterDot < rest.endIndex, rest[afterDot] == " " {
+                let prefixLen = numStr.utf16.count + 2
+                let contentStart = rest.index(after: afterDot)
+                let content = String(rest[contentStart...])
+                return ParsedListLine(indent: indent, indentUTF16: indentUTF16, depth: depth,
+                                      kind: .ordered(number), prefixUTF16: indentUTF16 + prefixLen, content: content)
+            }
+        }
+        return nil
+    }
+
+    /// Enter キー押下時のリスト・引用の自動継続と空行解除
+    static func handleReturn(in string: NSString, selection: NSRange) -> TextEditResult? {
+        guard selection.length == 0, selection.location <= string.length else { return nil }
+        var lineStart = 0, lineEnd = 0, contentsEnd = 0
+        string.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: selection)
+        let lineRange = NSRange(location: lineStart, length: contentsEnd - lineStart)
+        let line = string.substring(with: lineRange)
+
+        if let list = parseListLine(line) {
+            let contentOffset = lineStart + list.prefixUTF16
+            // マーカーより前にカーソルがあるときは標準の改行に任せる
+            guard selection.location >= contentOffset else { return nil }
+            if list.content.trimmingCharacters(in: .whitespaces).isEmpty {
+                // 空のリスト行で Enter → リスト記号を消して通常行へ戻す
+                return TextEditResult(
+                    replacementRange: lineRange,
+                    replacementText: "",
+                    newSelection: NSRange(location: lineStart, length: 0)
+                )
+            }
+            let nextPrefix: String
+            switch list.kind {
+            case .bullet(let marker):
+                nextPrefix = "\(list.indent)\(marker) "
+            case .checkbox:
+                nextPrefix = "\(list.indent)- [ ] "
+            case .ordered(let number):
+                nextPrefix = "\(list.indent)\(number + 1). "
+            }
+            let insertion = "\n" + nextPrefix
+            return TextEditResult(
+                replacementRange: selection,
+                replacementText: insertion,
+                newSelection: NSRange(location: selection.location + insertion.utf16.count, length: 0)
+            )
+        }
+
+        // 引用行の自動継続・空引用解除
+        if line.hasPrefix("> ") {
+            guard selection.location >= lineStart + 2 else { return nil }
+            let content = String(line.dropFirst(2))
+            if content.trimmingCharacters(in: .whitespaces).isEmpty {
+                return TextEditResult(
+                    replacementRange: lineRange,
+                    replacementText: "",
+                    newSelection: NSRange(location: lineStart, length: 0)
+                )
+            }
+            let insertion = "\n> "
+            return TextEditResult(
+                replacementRange: selection,
+                replacementText: insertion,
+                newSelection: NSRange(location: selection.location + insertion.utf16.count, length: 0)
+            )
+        }
+
+        return nil
+    }
+
+    /// リスト行での Tab / Shift+Tab によるインデント増減
+    static func handleTab(in string: NSString, selection: NSRange, shift: Bool) -> TextEditResult? {
+        guard selection.length == 0, selection.location <= string.length else { return nil }
+        var lineStart = 0, lineEnd = 0, contentsEnd = 0
+        string.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: selection)
+        let lineRange = NSRange(location: lineStart, length: contentsEnd - lineStart)
+        let line = string.substring(with: lineRange)
+        guard parseListLine(line) != nil else { return nil }
+
+        if shift {
+            if line.hasPrefix("  ") {
+                return TextEditResult(
+                    replacementRange: NSRange(location: lineStart, length: 2),
+                    replacementText: "",
+                    newSelection: NSRange(location: max(lineStart, selection.location - 2), length: 0)
+                )
+            } else if line.hasPrefix("\t") || line.hasPrefix(" ") {
+                return TextEditResult(
+                    replacementRange: NSRange(location: lineStart, length: 1),
+                    replacementText: "",
+                    newSelection: NSRange(location: max(lineStart, selection.location - 1), length: 0)
+                )
+            }
+            return nil
+        } else {
+            return TextEditResult(
+                replacementRange: NSRange(location: lineStart, length: 0),
+                replacementText: "  ",
+                newSelection: NSRange(location: selection.location + 2, length: 0)
+            )
+        }
+    }
+
+    /// カーソル位置のチェックボックスをトグルする（クリック操作用）
+    static func toggleCheckbox(at characterIndex: Int, in string: NSString) -> TextEditResult? {
+        guard characterIndex >= 0, characterIndex < string.length else { return nil }
+        var lineStart = 0, lineEnd = 0, contentsEnd = 0
+        string.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: characterIndex, length: 0))
+        let line = string.substring(with: NSRange(location: lineStart, length: contentsEnd - lineStart))
+        guard let list = parseListLine(line), case .checkbox(let checked) = list.kind else { return nil }
+        let checkCharLocation = lineStart + list.indentUTF16 + 3
+        guard checkCharLocation < string.length else { return nil }
+        let replacement = checked ? " " : "x"
+        return TextEditResult(
+            replacementRange: NSRange(location: checkCharLocation, length: 1),
+            replacementText: replacement,
+            newSelection: NSRange(location: lineStart + list.prefixUTF16, length: 0)
+        )
+    }
+
+    // MARK: - クイックコマンド（; トリガー）
+
+    /// カーソル直前のトリガー（例: ";h1"）を検出する。行頭または空白直後のトリガーのみ反応する。
+    static func activeQuickCommandQuery(in string: NSString,
+                                        selection: NSRange,
+                                        trigger: String) -> (triggerRange: NSRange, query: String)? {
+        guard selection.length == 0, selection.location <= string.length, trigger.count == 1 else { return nil }
+        var lineStart = 0, lineEnd = 0, contentsEnd = 0
+        string.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: selection)
+        let prefixRange = NSRange(location: lineStart, length: selection.location - lineStart)
+        let beforeCursor = string.substring(with: prefixRange)
+        guard let triggerChar = trigger.first else { return nil }
+
+        // 末尾から空白に当たるまで遡ってトリガー文字を探す
+        var idx = beforeCursor.endIndex
+        while idx > beforeCursor.startIndex {
+            let prev = beforeCursor.index(before: idx)
+            let ch = beforeCursor[prev]
+            if ch.isWhitespace { return nil }
+            if ch == triggerChar {
+                let validBoundary = prev == beforeCursor.startIndex || beforeCursor[beforeCursor.index(before: prev)].isWhitespace
+                guard validBoundary else { return nil }
+                let query = String(beforeCursor[idx...])
+                let triggerUTF16Start = lineStart + String(beforeCursor[..<prev]).utf16.count
+                let triggerRange = NSRange(location: triggerUTF16Start, length: selection.location - triggerUTF16Start)
+                return (triggerRange, query)
+            }
+            idx = prev
+        }
+        return nil
+    }
+
+    /// テキスト変更を伴うクイックコマンド（挿入・行頭書式・完了切替）の編集結果を計算する。
+    /// メタデータ系コマンド（ラベル・ピン）はトリガー文字列の削除のみ返す。
+    static func applyQuickCommand(_ command: QuickCommand,
+                                  in string: NSString,
+                                  triggerRange: NSRange) -> TextEditResult {
+        switch command.action {
+        case .insertText(let inserted):
+            let cursorOffset: Int
+            if inserted == "```\n\n```" {
+                cursorOffset = 4 // 中央の空行へ
+            } else {
+                cursorOffset = inserted.utf16.count
+            }
+            return TextEditResult(
+                replacementRange: triggerRange,
+                replacementText: inserted,
+                newSelection: NSRange(location: triggerRange.location + cursorOffset, length: 0)
+            )
+        case .linePrefix(let prefix):
+            // 行内の画像添付やリンク属性を壊さないよう、トリガー削除と行頭プレフィックス置換を最小範囲のパッチに分ける
+            var lineStart = 0, lineEnd = 0, contentsEnd = 0
+            string.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: triggerRange.location, length: 0))
+            let lineRange = NSRange(location: lineStart, length: contentsEnd - lineStart)
+            let line = string.substring(with: lineRange)
+            let existingPrefixLen = knownPrefixUTF16Length(in: line)
+            let prefixRange = NSRange(location: lineStart, length: existingPrefixLen)
+
+            var patches: [TextPatch] = []
+            if triggerRange.location >= NSMaxRange(prefixRange) {
+                if triggerRange.length > 0 {
+                    patches.append(TextPatch(range: triggerRange, text: ""))
+                }
+                patches.append(TextPatch(range: prefixRange, text: prefix))
+                let deltaBeforeTrigger = prefix.utf16.count - existingPrefixLen
+                let newCursor = max(lineStart, triggerRange.location + deltaBeforeTrigger)
+                return TextEditResult(patches: patches, newSelection: NSRange(location: newCursor, length: 0))
+            } else {
+                let union = NSUnionRange(prefixRange, triggerRange)
+                patches.append(TextPatch(range: union, text: prefix))
+                return TextEditResult(patches: patches, newSelection: NSRange(location: lineStart + prefix.utf16.count, length: 0))
+            }
+        case .toggleDone:
+            var lineStart = 0, lineEnd = 0, contentsEnd = 0
+            string.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: triggerRange.location, length: 0))
+            let lineRange = NSRange(location: lineStart, length: contentsEnd - lineStart)
+            let line = string.substring(with: lineRange)
+
+            let prefixRange: NSRange
+            let newPrefix: String
+            if let list = parseListLine(line), case .checkbox(let checked) = list.kind {
+                prefixRange = NSRange(location: lineStart + list.indentUTF16 + 3, length: 1)
+                newPrefix = checked ? " " : "x"
+            } else {
+                let existingLen = knownPrefixUTF16Length(in: line)
+                prefixRange = NSRange(location: lineStart, length: existingLen)
+                newPrefix = "- [x] "
+            }
+
+            var patches: [TextPatch] = []
+            if triggerRange.location >= NSMaxRange(prefixRange) {
+                if triggerRange.length > 0 {
+                    patches.append(TextPatch(range: triggerRange, text: ""))
+                }
+                patches.append(TextPatch(range: prefixRange, text: newPrefix))
+                let delta = newPrefix.utf16.count - prefixRange.length
+                let newCursor = max(lineStart, triggerRange.location + delta)
+                return TextEditResult(patches: patches, newSelection: NSRange(location: newCursor, length: 0))
+            } else {
+                let union = NSUnionRange(prefixRange, triggerRange)
+                patches.append(TextPatch(range: union, text: newPrefix))
+                return TextEditResult(patches: patches, newSelection: NSRange(location: union.location + newPrefix.utf16.count, length: 0))
+            }
+        case .setLabel, .clearLabel, .togglePin:
+            return TextEditResult(
+                replacementRange: triggerRange,
+                replacementText: "",
+                newSelection: NSRange(location: triggerRange.location, length: 0)
+            )
+        }
+    }
+
+    private static func knownPrefixUTF16Length(in line: String) -> Int {
+        for prefix in ["### ", "## ", "# ", "> "] {
+            if line.hasPrefix(prefix) { return prefix.utf16.count }
+        }
+        if let list = parseListLine(line) {
+            return list.prefixUTF16
+        }
+        return 0
     }
 
     /// 添付がある場合は OS のリッチ貼り付けを使い、normalize で画像以外の書式を除去する。

@@ -88,6 +88,7 @@ struct AutomationLabelMenu: View {
     let library: Library
     let id: NoteID
     let flag: String?
+    var iconOnly: Bool = false
 
     var body: some View {
         let current = settings.label(for: flag)
@@ -103,11 +104,18 @@ struct AutomationLabelMenu: View {
             }
             .pickerStyle(.inline)
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "tag")
-                Text(current?.name ?? "ラベル").lineLimit(1)
+            if iconOnly {
+                Image(systemName: current?.symbol ?? "tag")
+                    .foregroundStyle(current?.color ?? .primary)
+                    .accessibilityLabel(current?.name ?? "ラベル")
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: current?.symbol ?? "tag")
+                    Text(current?.name ?? "ラベル").lineLimit(1)
+                }
             }
         }
+        .help(current?.name ?? "ラベル")
         .tint(current?.color)
     }
 }
