@@ -57,6 +57,8 @@ final class AppleNotesImporter {
 
     func run() async {
         guard !isRunning else { return }
+        isRunning = true
+        defer { isRunning = false }
         let task = Task { await performRun() }
         runningTask = task
         await task.value
@@ -69,10 +71,6 @@ final class AppleNotesImporter {
     }
 
     private func performRun() async {
-        isRunning = true
-        lastResult = "取り込み中..."
-        defer { isRunning = false }
-
         library.flush()
         await library.written()
 

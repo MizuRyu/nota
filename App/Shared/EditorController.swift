@@ -30,6 +30,10 @@ final class EditorController: NSObject {
     /// 最初の表示で呼ぶ。セッションの下書きか本文を表示する
     func load(into textView: PlatformTextView) async {
         self.textView = textView
+        session.hasUncommittedInput = { [weak self, weak textView] in
+            guard let self, let textView else { return false }
+            return self.isComposing(textView)
+        }
         guard let body = await library.content(of: session) else { return }
         let contents = await contents(of: body)
         // why: 添付の読み込みの間に読み直しがセッションの版を進めた場合は、その版の本文を表示する

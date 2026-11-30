@@ -44,6 +44,49 @@ struct LibraryTests {
         return server
     }
 
+    @Test func switchingAwayDiscardsAnUnopenedEmptyNote() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = Library(store: try NoteStore(directory: directory))
+        try await library.newNote()
+        let first = try #require(library.selection)
+        try await library.newNote()
+        await library.written()
+        #expect(library.selection != first)
+        #expect(library.notes.map(\.id) == [library.selection])
+    }
+
+    @Test func onlyClosingTheLastViewDiscardsWhitespace() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, _, note) = try await acceptedNote()
+        let session = library.openSession(for: note.id)
+        library.didLoad(note, in: session)
+        let other = library.openSession(for: note.id)
+        library.edit(Body([.text("　 \n\t")]), in: session)
+        library.close(session)
+        await library.written()
+        #expect(library.notes.count == 1)
+        library.close(other)
+        await library.written()
+        #expect(library.notes.isEmpty && library.selection == nil)
+    }
+
+    @Test func deactivationKeepsTextAndImagesButDiscardsAnEmptyDraft() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, note) = try await acceptedNote()
+        let session = library.openSession(for: note.id)
+        library.didLoad(note, in: session)
+        for body in [Body([.text("本文")]), Body([.image(AttachmentID(contentOf: SampleNote.image))])] {
+            library.edit(body, in: session)
+            library.deactivate()
+            await library.written()
+            #expect(try await store.notes().first?.body == body && library.selection == note.id)
+        }
+        library.edit(.empty, in: session)
+        library.deactivate()
+        await library.written()
+        #expect(library.notes.isEmpty && library.selection == nil)
+    }
+
     @Test func metadataAndDraftAdvanceTogetherWithoutForking() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, note) = try await acceptedNote()

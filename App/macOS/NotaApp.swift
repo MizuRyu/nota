@@ -4,6 +4,7 @@ import SwiftUI
 
 @main
 struct NotaApp: App {
+    @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var settings = AppSettings()
 
@@ -12,7 +13,7 @@ struct NotaApp: App {
             switch delegate.launch {
             case .success(let session):
                 LibraryView(library: session.library, settings: settings)
-                    .tint(.orange)
+                    .tint(.notaAmber)
             case .failure(let error):
                 Text("保存の層を開けません\n\(String(describing: error))").padding()
             }
@@ -20,9 +21,11 @@ struct NotaApp: App {
         .defaultSize(width: 900, height: 600)
         .commands {
             let session = try? delegate.launch.get()
+            LibraryCommands()
             CommandGroup(replacing: .newItem) {
                 Button("新規メモ") {
                     guard let library = session?.library else { return }
+                    openWindow(id: "main")
                     Task { await library.attempt(library.newNote) }
                 }
                     .keyboardShortcut("n")
@@ -44,7 +47,8 @@ struct NotaApp: App {
             }
         }
         Settings {
-            SettingsView(settings: settings)
+            SettingsView(settings: settings, importer: (try? delegate.launch.get())?.importer)
+                .tint(.notaAmber)
         }
     }
 }
@@ -63,7 +67,7 @@ private struct ImportCommand: View {
     var body: some View {
         Button("Apple メモから取り込む") { Task { await importer.run() } }
             .disabled(importer.isRunning)
-        Text(importer.lastResult)
+        Text(importer.isRunning ? "取り込み中…" : importer.lastResult)
     }
 }
 
@@ -79,12 +83,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillResignActive(_ notification: Notification) {
-        (try? launch.get())?.library.flush()
+        (try? launch.get())?.library.deactivate()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let session = try? launch.get() else { return .terminateNow }
-        session.library.flush()
+        session.library.deactivate()
         Task {
             await session.importer.finish()
             await session.library.written()
@@ -95,13 +99,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+private struct SidebarActions: FocusedValueKey {
+    struct Value {
+        var toggle: () -> Void
+        var search: () -> Void
+        var library: Library
+    }
+}
+
+private extension FocusedValues {
+    var sidebarActions: SidebarActions.Value? {
+        get { self[SidebarActions.self] }
+        set { self[SidebarActions.self] = newValue }
+    }
+}
+
+private struct LibraryCommands: Commands {
+    @FocusedValue(\.sidebarActions) private var actions
+
+    var body: some Commands {
+        CommandGroup(after: .sidebar) {
+            Button("サイドバーの表示／非表示") { actions?.toggle() }
+                .keyboardShortcut("b").disabled(actions == nil)
+        }
+        CommandGroup(after: .textEditing) {
+            Button("メモを検索") { actions?.search() }.keyboardShortcut("f").disabled(actions == nil)
+        }
+        CommandMenu("メモ") {
+            let library = actions?.library
+            Button("ピン留めを切り替える") {
+                guard let library, let id = library.selection else { return }
+                Task { if let note = await library.note(id) { library.updateMetadata(for: id, isPinned: !note.isPinned) } }
+            }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(library?.selection == nil)
+            Button("memo-night 印を切り替える") {
+                guard let library, let id = library.selection else { return }
+                Task {
+                    if let note = await library.note(id) {
+                        library.updateMetadata(for: id, agentFlag: .some(note.agentFlag == "memo-night" ? nil : "memo-night"))
+                    }
+                }
+            }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(library?.selection == nil)
+        }
+    }
+}
+
 private struct LibraryView: View {
     @Bindable var library: Library
     var settings: AppSettings
+    @State private var visibility = NavigationSplitViewVisibility.all
+    @FocusState private var searching: Bool
+    @State private var searchRequest = 0
 
     var body: some View {
         let sections = groupNotes(library.notes, folder: library.folderFilter)
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $visibility) {
             List(selection: $library.selection) {
                 NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
             }
@@ -109,16 +160,17 @@ private struct LibraryView: View {
             .onDeleteCommand {
                 if let id = library.selection { library.delete(id) }
             }
-            .safeAreaInset(edge: .bottom) {
-                Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(.bar)
+            .safeAreaInset(edge: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(library.folderFilter.title).font(.title2.bold())
+                    Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ").font(.caption).foregroundStyle(.secondary)
+                    TextField("検索", text: $library.query).textFieldStyle(.roundedBorder)
+                        .focused($searching)
+                        .onChange(of: searchRequest) { searching = true }
+                        .onAppear { if searchRequest != 0 { searching = true } }
+                }.padding(12)
             }
             .accountMismatchNotice(library)
-            .searchable(text: $library.query, placement: .sidebar, prompt: "検索")
             .navigationSplitViewColumnWidth(min: 220, ideal: 280)
         } detail: {
             if let id = library.selection {
@@ -127,6 +179,12 @@ private struct LibraryView: View {
                 Text("メモを選択してください").foregroundStyle(.secondary)
             }
         }
+        .focusedSceneValue(\.sidebarActions, SidebarActions.Value(toggle: {
+            visibility = visibility == .detailOnly ? .all : .detailOnly
+        }, search: {
+            visibility = .all
+            searchRequest += 1
+        }, library: library))
         .failureAlert(library)
     }
 }

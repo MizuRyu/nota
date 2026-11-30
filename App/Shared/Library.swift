@@ -11,7 +11,14 @@ final class Library {
     var query = "" {
         didSet { Task { await reload() } }
     }
-    var selection: NoteID?
+    var selection: NoteID? {
+        didSet {
+            // 新規作成直後など、まだ編集画面を開いていないメモにも離脱の契機が必要。
+            if let oldValue, oldValue != selection, sessions[oldValue] == nil {
+                discardIfEmpty(oldValue, leavingSelection: true)
+            }
+        }
+    }
     /// 直近に失敗した操作。画面が表示して nil に戻す
     var failure: String?
     /// iCloud のアカウントが最初に同期したアカウントと異なるため、同期を停止している
@@ -88,6 +95,7 @@ final class Library {
     func close(_ session: EditSession) {
         session.views -= 1
         save(session)
+        if !session.isOpen { discardIfEmpty(session.note) }
         retire(session)
     }
 
@@ -109,6 +117,28 @@ final class Library {
     func flush() {
         autosave?.cancel()
         for session in sessions.values where session.isOpen { save(session) }
+    }
+
+    func deactivate() {
+        flush()
+        var ids = Set(sessions.values.filter(\.isOpen).map(\.note))
+        if let selection { ids.insert(selection) }
+        for id in ids { discardIfEmpty(id, allowOpen: true) }
+    }
+
+    private func discardIfEmpty(_ id: NoteID, leavingSelection: Bool = false, allowOpen: Bool = false) {
+        let session = sessions[id]
+        if let body = session?.shown, !body.isDiscardable { return }
+        let generation = session?.generation
+        write { [self] store in
+            // 待機中の添付取り込み、再表示、保存失敗の下書きがあれば破棄しない。
+            let current = sessions[id]
+            guard !(leavingSelection && selection == id), allowOpen || current?.isOpen != true,
+                  current == nil || current === session, session?.generation == generation,
+                  session?.draft == nil, session?.hasUncommittedInput?() != true,
+                  try await store.discardIfEmpty(id) else { return }
+            if selection == id, session?.generation == generation { selection = nil }
+        }
     }
 
     /// 開始した書き込みがすべて完了するまで待つ
@@ -135,6 +165,7 @@ final class Library {
 
     /// 編集画面が note を表示した時点で呼ぶ。以後のセッションの保存は、note の版を基準として渡す
     func didLoad(_ note: Note, in session: EditSession) {
+        session.modifiedAt = note.modifiedAt
         session.body = note.body
         session.agentFlag = note.agentFlag
         session.revision = note.revision
@@ -305,6 +336,19 @@ final class Library {
     }
 }
 
+private extension Body {
+    var isDiscardable: Bool { attachmentIDs.isEmpty && title.isEmpty }
+}
+
+private extension NoteStore {
+    // 同期が本文を置換しても消さないよう、確認と削除を同じ actor で行う。
+    func discardIfEmpty(_ id: NoteID) throws -> Bool {
+        guard let note = try note(id), note.deletedAt == nil, note.body.isDiscardable else { return false }
+        try delete(id)
+        return true
+    }
+}
+
 /// 1 つのメモの編集の状態。Library がメモの ID ごとに 1 つ所有し、同じメモの編集画面はすべて同じセッションを使う
 // why: 画面ごとに作ると、画面の開閉の通知と保存の完了の順序によって、下書きと読み込んだ版が別のセッションに分かれる
 @MainActor @Observable
@@ -314,6 +358,8 @@ final class EditSession {
     /// 読み込んだ版。保存のたびに保存した版に進める。読み込みの前は nil
     fileprivate(set) var revision: RevisionID?
     fileprivate(set) var agentFlag: String?
+    fileprivate(set) var modifiedAt: Date?
+    @ObservationIgnored var hasUncommittedInput: (() -> Bool)?
     fileprivate(set) var body: Body?
     /// 未保存の下書き。保存のコミットの成功まで保持する
     fileprivate(set) var draft: Body?

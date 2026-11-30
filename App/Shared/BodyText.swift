@@ -4,9 +4,15 @@ import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 typealias PlatformImage = NSImage
+private typealias BodyFont = NSFont
+private let quoteColor = NSColor.secondaryLabelColor
+private let codeBackground = NSColor.quaternaryLabelColor
 #else
 import UIKit
 typealias PlatformImage = UIImage
+private typealias BodyFont = UIFont
+private let quoteColor = UIColor.secondaryLabel
+private let codeBackground = UIColor.quaternaryLabel
 #endif
 
 /// 本文の画像の 1 文字。表示用に画像の内容も保持する
@@ -78,6 +84,7 @@ enum BodyText {
                 result.append(image)
             }
         }
+        decorate(result)
         return result
     }
 
@@ -117,6 +124,7 @@ enum BodyText {
             if !NSDictionary(dictionary: attributes).isEqual(to: kept) { text.setAttributes(kept, range: range) }
         }
 
+        decorate(text)
         var current: [NSRange: URL] = [:]
         text.enumerateAttribute(.link, in: full) { value, range, _ in
             if let url = url(value), text.attribute(detectedLink, at: range.location, effectiveRange: nil) != nil {
@@ -148,6 +156,57 @@ enum BodyText {
             text.addAttributes([.link: url, detectedLink: true], range: range)
         }
     }
+
+    // 記号は表示文字として残し、TextKit の UTF-16 範囲にだけ属性を適用する。
+    private static func decorate(_ text: NSMutableAttributedString) {
+        let source = text.string
+        let string = source as NSString
+        let size = BodyFont.preferredFont(forTextStyle: .body).pointSize
+        let code: [NSAttributedString.Key: Any] = [
+            .font: BodyFont.monospacedSystemFont(ofSize: size, weight: .regular), .backgroundColor: codeBackground,
+        ]
+        var first = true
+        var fenced = false
+        var start = 0
+        while start < string.length {
+            var end = 0, contentsEnd = 0
+            string.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+            let range = NSRange(location: start, length: contentsEnd - start)
+            start = end
+            let line = string.substring(with: range)
+            let fence = line.hasPrefix("```")
+            if fenced || fence {
+                text.addAttributes(code, range: range)
+                if fence { fenced.toggle() }
+                first = false
+                continue
+            }
+            guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            let heading: CGFloat? = first || line.hasPrefix("# ") ? 22
+                : line.hasPrefix("## ") ? 20 : line.hasPrefix("### ") ? 18 : nil
+            first = false
+            if let heading { text.addAttribute(.font, value: BodyFont.boldSystemFont(ofSize: heading), range: range) }
+            let quote = line.hasPrefix("> ")
+            if quote || line.hasPrefix("- ") || line.hasPrefix("* ") {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.firstLineHeadIndent = 12
+                paragraph.headIndent = quote ? 12 : 26
+                text.addAttribute(.paragraphStyle, value: paragraph, range: range)
+                if quote { text.addAttribute(.foregroundColor, value: quoteColor, range: range) }
+            }
+            for match in inlineCode.matches(in: source, range: range) {
+                text.addAttributes(code, range: match.range)
+            }
+        }
+    }
+
+    /// 添付がある場合は OS のリッチ貼り付けを使い、normalize で画像以外の書式を除去する。
+    static func prefersPlainPaste(types: [String], html: String?) -> Bool {
+        !types.compactMap(UTType.init).contains { $0.conforms(to: .image) || $0.conforms(to: .rtfd) || $0.conforms(to: .flatRTFD) }
+            && html?.range(of: "<(img|picture|object|svg)\\b", options: [.regularExpression, .caseInsensitive]) == nil
+    }
+
+    private static let inlineCode = try! NSRegularExpression(pattern: "`[^`]+`")
 
     // why: 貼り付けとドラッグの経路は OS と元のアプリで異なるので、OS の text view が挿入した添付から内容を取り出して取り込む
     static func importable(_ attachment: NSTextAttachment) -> (data: Data, typeIdentifier: String)? {

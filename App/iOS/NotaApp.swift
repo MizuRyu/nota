@@ -19,13 +19,13 @@ struct NotaApp: App {
             switch launch {
             case .success(let library):
                 LibraryView(library: library, settings: settings)
-                    .tint(.orange)
+                    .tint(.notaAmber)
             case .failure(let error):
                 Text("保存の層を開けません\n\(String(describing: error))").padding()
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active, case .success(let library) = launch { library.flush() }
+            if phase != .active, case .success(let library) = launch { library.deactivate() }
         }
     }
 }
@@ -44,12 +44,19 @@ private struct LibraryView: View {
             .listStyle(.insetGrouped)
             .accountMismatchNotice(library)
             .navigationTitle(library.folderFilter.title)
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $library.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "検索")
             .navigationDestination(for: NoteID.self) { id in
                 NoteEditor(library: library, id: id)
                     .navigationBarTitleDisplayMode(.inline)
             }
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text(library.folderFilter.title).font(.headline)
+                        Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) { FolderMenu(library: library) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("設定", systemImage: "ellipsis.circle") {
@@ -57,10 +64,6 @@ private struct LibraryView: View {
                     }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Spacer()
-                    Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     Spacer()
                     Button("新規メモ", systemImage: "square.and.pencil") {
                         Task { await library.attempt(library.newNote) }

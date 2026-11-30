@@ -69,6 +69,10 @@ private struct NativeNoteText: UIViewRepresentable {
         // why: 画像の貼り付けとドラッグを OS の text view が添付として受け取り、EditorController が取り込む
         textView.allowsEditingTextAttributes = true
         textView.isEditable = false
+        textView.tintColor = UIColor(.notaAmber)
+        textView.backgroundColor = .systemBackground
+        textView.smartDashesType = .no
+        textView.smartQuotesType = .no
         textView.alwaysBounceVertical = true
         textView.keyboardDismissMode = .interactive
         textView.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
@@ -80,6 +84,16 @@ private struct NativeNoteText: UIViewRepresentable {
 }
 
 private final class BodyTextView: UITextView {
+    override func paste(_ sender: Any?) {
+        let board = UIPasteboard.general
+        if board.numberOfItems == 1, board.hasStrings,
+           BodyText.prefersPlainPaste(types: board.types,
+                                      html: board.data(forPasteboardType: UTType.html.identifier).flatMap { String(decoding: $0, as: UTF8.self) }),
+           let plain = board.string {
+            insertText(plain)
+        } else { super.paste(sender) }
+    }
+
     // why: 本文は太字、斜体、下線を保持しないので、書式の操作をメニューに表示しない
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         let formatting = [#selector(toggleBoldface(_:)), #selector(toggleItalics(_:)), #selector(toggleUnderline(_:))]

@@ -30,6 +30,9 @@ struct NoteRow: View {
             Label(note.folder ?? "メモ", systemImage: "folder")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
+        .padding(.vertical, 2).padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
     }
 
     // why: 題名の `Body.title` と同じく空白だけの行を飛ばし、題名の次の行を副題にする

@@ -40,6 +40,51 @@ struct BodyTextTests {
         #expect(text.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil)
     }
 
+    @Test func titleAndHeadingFontsDoNotChangeTheStoredMarkdown() throws {
+        let source = " \r\n題名📝\n# 一\n## 二\n### 三\n本文"
+        let body = Body([.text(source)])
+        let text = BodyText.attributedString(for: body) { _ in nil }
+        for (token, size) in [("題名", 22), ("# 一", 22), ("## 二", 20), ("### 三", 18)] {
+            let index = (source as NSString).range(of: token).location
+            let font = try #require(text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
+            #expect(font.pointSize == CGFloat(size) && font.fontDescriptor.symbolicTraits.contains(.bold))
+        }
+        #expect(BodyText.body(from: text) == body)
+    }
+
+    @Test func quotedAndListLinesHaveIndentAndRemovingMarkersRestoresNormalText() throws {
+        let text = NSMutableAttributedString(string: "題名\n> 引用\n- [x] 完了\n* 項目")
+        BodyText.normalize(text)
+        for marker in ["> ", "- ", "* "] {
+            let index = (text.string as NSString).range(of: marker).location
+            let paragraph = try #require(text.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle)
+            #expect(paragraph.headIndent > 0)
+            if marker == "> " { #expect(text.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor == .secondaryLabelColor) }
+        }
+        text.deleteCharacters(in: NSRange(location: 3, length: 2))
+        BodyText.normalize(text)
+        #expect(text.attribute(.paragraphStyle, at: 3, effectiveRange: nil) == nil)
+    }
+
+    @Test func fencedAndInlineCodeKeepDelimitersAndStopAtTheirBoundaries() throws {
+        let source = "題名\n```swift\n# コード\n```\n本文 `let 📝` 続き"
+        let text = NSMutableAttributedString(string: source)
+        BodyText.normalize(text)
+        for token in ["```swift", "# コード", "`let 📝`", "続き"] {
+            let index = (source as NSString).range(of: token).location
+            let font = try #require(text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
+            #expect(font.fontDescriptor.symbolicTraits.contains(.monoSpace) == (token != "続き"))
+            #expect((text.attribute(.backgroundColor, at: index, effectiveRange: nil) != nil) == (token != "続き"))
+        }
+        #expect(BodyText.body(from: text) == Body([.text(source)]))
+    }
+
+    @Test func pastePrefersMarkdownSourceUnlessRichContentCarriesAnImage() {
+        #expect(BodyText.prefersPlainPaste(types: ["public.html", "public.utf8-plain-text"], html: "<h1>題名</h1>"))
+        #expect(!BodyText.prefersPlainPaste(types: ["public.png"], html: nil))
+        #expect(!BodyText.prefersPlainPaste(types: ["public.html"], html: "<IMG src='image.png'>"))
+    }
+
     @Test func pastedImageIsLeftOutUntilImportedAndCopiesCarryTheSameContent() throws {
         let pasted = NSTextAttachment(data: SampleNote.image, ofType: SampleNote.imageTypeIdentifier)
         let text = NSMutableAttributedString(string: "前")

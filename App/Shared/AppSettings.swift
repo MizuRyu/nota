@@ -135,8 +135,15 @@ final class AppSettings {
     #endif
 }
 
+extension Color {
+    static let notaAmber = Color(red: 0.92, green: 0.70, blue: 0.14)
+}
+
 struct SettingsView: View {
     @Bindable var settings: AppSettings
+    #if os(macOS)
+    let importer: AppleNotesImporter?
+    #endif
 
     var body: some View {
         Form {
@@ -157,11 +164,21 @@ struct SettingsView: View {
                      ? "設定は iCloud 経由で iPhone と Mac に同期されます。"
                      : "iCloud 同期が無効のため、設定はこの端末にのみ保存されます。")
             }
+            #if os(macOS)
+            Section("データ移行") {
+                if let importer {
+                    Button("Apple メモから取り込む") { Task { await importer.run() } }
+                        .disabled(importer.isRunning)
+                    if importer.isRunning { ProgressView("取り込み中…").controlSize(.small) }
+                    Text(importer.lastResult).font(.caption).foregroundStyle(.secondary)
+                } else { Text("ストアを開けないため取り込めません") }
+            }
+            #endif
         }
         .formStyle(.grouped)
         .navigationTitle("設定")
         #if os(macOS)
-        .frame(width: 420, height: 200)
+        .frame(width: 460, height: 340)
         #endif
     }
 }

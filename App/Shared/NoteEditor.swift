@@ -20,10 +20,16 @@ struct NoteEditor: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(8)
                         }
+                        if let date = library.notes.first(where: { $0.id == session.note })?.modifiedAt ?? session.modifiedAt {
+                            Text(date.formatted(.dateTime.year().month(.wide).day().hour().minute().locale(Locale(identifier: "ja_JP"))))
+                                .font(.caption).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity).padding(.top, 8)
+                        }
                         NoteText(library: library, session: session)
                     }
                 }
             }
+            .background(.background)
             .toolbar {
                 if let session {
                     AgentFlagButton(library: library, id: session.note, flag: session.agentFlag)
