@@ -1,5 +1,5 @@
 import Foundation
-import SchedaModel
+import NotaModel
 
 struct NoteSection: Identifiable, Equatable, Sendable {
     let id: String

@@ -33,7 +33,7 @@ enum NewNoteFailure: Error, CustomLocalizedStringResourceConvertible {
     }
 }
 
-struct SchedaShortcuts: AppShortcutsProvider {
+struct NotaShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: NewNoteIntent(),

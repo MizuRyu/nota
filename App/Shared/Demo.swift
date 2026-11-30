@@ -2,14 +2,14 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-import SchedaModel
+import NotaModel
 import UniformTypeIdentifiers
 
-// 起動の引数 -SchedaDemo は、保存の層を一時のディレクトリに作成し、見本のメモ 3 件を入れて起動する。
-// -SchedaOpenFirst を加えると、最初のメモを選択した状態で起動する
+// 起動の引数 -NotaDemo は、保存の層を一時のディレクトリに作成し、見本のメモ 3 件を入れて起動する。
+// -NotaOpenFirst を加えると、最初のメモを選択した状態で起動する
 extension Library {
-    static let demoDirectory: URL? = CommandLine.arguments.contains("-SchedaDemo")
-        ? FileManager.default.temporaryDirectory.appending(path: "scheda-demo", directoryHint: .isDirectory)
+    static let demoDirectory: URL? = CommandLine.arguments.contains("-NotaDemo")
+        ? FileManager.default.temporaryDirectory.appending(path: "nota-demo", directoryHint: .isDirectory)
         : nil
 
     func seedDemo() {
@@ -33,7 +33,7 @@ extension Library {
                 .text("\n来週の土曜までに確認する"),
             ]), for: NoteID(), basedOn: nil, at: now)
         }
-        guard CommandLine.arguments.contains("-SchedaOpenFirst") else { return }
+        guard CommandLine.arguments.contains("-NotaOpenFirst") else { return }
         Task {
             await written()
             selection = notes.first?.id

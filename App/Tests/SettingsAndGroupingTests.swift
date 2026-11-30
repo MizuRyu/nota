@@ -1,5 +1,5 @@
 import Foundation
-import SchedaModel
+import NotaModel
 import Testing
 
 struct SettingsAndGroupingTests {

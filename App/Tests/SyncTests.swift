@@ -1,9 +1,9 @@
 import CloudKit
 import Foundation
-import SchedaCloud
-import SchedaFixtures
-import SchedaModel
-import SchedaStore
+import NotaCloud
+import NotaFixtures
+import NotaModel
+import NotaStore
 import Testing
 
 final class SyncTests: Sendable {

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
-import SchedaModel
-import SchedaStore
+import NotaModel
+import NotaStore
 
 @MainActor @Observable
 final class Library {

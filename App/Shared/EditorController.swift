@@ -1,5 +1,5 @@
 import Foundation
-import SchedaModel
+import NotaModel
 #if os(macOS)
 import AppKit
 typealias PlatformTextView = NSTextView

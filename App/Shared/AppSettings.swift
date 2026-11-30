@@ -72,7 +72,7 @@ final class AppSettings {
         didSet {
             guard dateFormat != oldValue else { return }
             defaults.set(dateFormat.rawValue, forKey: Self.dateFormatKey)
-            #if SCHEDA_CLOUDKIT
+            #if NOTA_CLOUDKIT
             if !applyingCloudUpdate {
                 cloudStore?.set(dateFormat.rawValue, forKey: Self.dateFormatKey)
                 cloudStore?.synchronize()
@@ -82,7 +82,7 @@ final class AppSettings {
     }
 
     var isCloudSyncEnabled: Bool {
-        #if SCHEDA_CLOUDKIT
+        #if NOTA_CLOUDKIT
         return cloudStore != nil
         #else
         return false
@@ -90,7 +90,7 @@ final class AppSettings {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    #if SCHEDA_CLOUDKIT
+    #if NOTA_CLOUDKIT
     @ObservationIgnored private let cloudStore: NSUbiquitousKeyValueStore?
     @ObservationIgnored nonisolated(unsafe) private var observer: (any NSObjectProtocol)?
     @ObservationIgnored private var applyingCloudUpdate = false
@@ -98,7 +98,7 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        #if SCHEDA_CLOUDKIT
+        #if NOTA_CLOUDKIT
         let cloud = NSUbiquitousKeyValueStore.default
         self.cloudStore = cloud
         cloud.synchronize()
@@ -119,7 +119,7 @@ final class AppSettings {
         #endif
     }
 
-    #if SCHEDA_CLOUDKIT
+    #if NOTA_CLOUDKIT
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
     }

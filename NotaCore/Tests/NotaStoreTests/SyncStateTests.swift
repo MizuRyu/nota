@@ -1,0 +1,182 @@
+import Foundation
+import NotaFixtures
+import NotaModel
+@testable import NotaStore
+import Testing
+
+struct SyncStateTests {
+    let workspace = Workspace()
+
+    @Test("T21 受信した添付のファイルが blobs/ に複製され、ハッシュが一致しないファイルは拒否されて行もファイルも残らない")
+    func receiveAttachment() async throws {
+        let store = try workspace.open()
+        let received = Workspace()
+        try FileManager.default.createDirectory(at: received.directory, withIntermediateDirectories: true)
+        let file = received.directory.appending(path: "asset")
+        try SampleNote.image.write(to: file)
+
+        let attachment = NotaModel.Attachment(id: AttachmentID(contentOf: SampleNote.image), typeIdentifier: SampleNote.imageTypeIdentifier)
+        try await store.applyServer(attachment, file: file, systemFields: systemFields)
+        let blob = store.attachmentFile(attachment.id)
+        #expect(blob?.deletingLastPathComponent().lastPathComponent == "blobs")
+        #expect(blob.flatMap { try? Data(contentsOf: $0) } == SampleNote.image)
+        #expect(try await store.attachment(attachment.id) == attachment)
+        #expect(try await store.pendingItems().isEmpty)
+
+        let mismatched = NotaModel.Attachment(id: AttachmentID(contentOf: Data("別の画像".utf8)), typeIdentifier: "public.png")
+        let error = await #expect(throws: StoreError.self) {
+            try await store.applyServer(mismatched, file: file, systemFields: systemFields)
+        }
+        guard case .attachmentHashMismatch? = error else {
+            Issue.record("attachmentHashMismatch にならない: \(String(describing: error))")
+            return
+        }
+        #expect(try await store.attachment(mismatched.id) == nil)
+        #expect(store.attachmentFile(mismatched.id) == nil)
+        #expect(try workspace.contents(of: "blobs") == [attachment.id.description])
+        #expect(try workspace.contents(of: "tmp").isEmpty)
+    }
+
+    @Test("T22 forgetServerVersions の後に、対象が送信待ちになり、システムフィールドが nil になる")
+    func forget() async throws {
+        let store = try workspace.open()
+        let id = NoteID()
+        let image = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
+        let unused = try await store.importAttachment(Data("参照されない".utf8), typeIdentifier: "public.data")
+        _ = try await store.save(SampleNote.body, for: id, basedOn: nil, at: date)
+        guard case .attachment(let attachment, let file, _)? = try await store.beginSend(.attachment(image.id)) else {
+            Issue.record("添付が送信待ちでない")
+            return
+        }
+        try await store.applyServer(attachment, file: file, systemFields: systemFields)
+        try await acceptSend(of: id, in: store)
+        #expect(try await store.pendingItems().isEmpty)
+
+        try await store.forgetServerVersions(of: [.note(id)])
+        #expect(try await store.pendingItems() == [.note(id)])
+        guard case .note(_, let noteFields)? = try await store.beginSend(.note(id)) else {
+            Issue.record("メモが送信待ちでない")
+            return
+        }
+        #expect(noteFields == nil)
+
+        try await store.forgetServerVersions(of: nil)
+        // どのメモも参照していない添付は、全件の消去でも送信待ちにならない
+        #expect(try await store.pendingItems() == [.attachment(image.id), .note(id)])
+        #expect(try await store.beginSend(.attachment(unused.id)) == nil)
+        guard case .attachment(_, _, let attachmentFields)? = try await store.beginSend(.attachment(image.id)) else {
+            Issue.record("添付が送信待ちでない")
+            return
+        }
+        #expect(attachmentFields == nil)
+    }
+
+    @Test("T23 markUnreadable のメモは pendingItems と beginSend から除外され、applyServer の成功で復帰する")
+    func unreadable() async throws {
+        let store = try workspace.open()
+        let id = NoteID()
+        _ = try await store.save(text("分岐の元"), for: id, basedOn: nil, at: date)
+        let base = try await acceptSend(of: id, in: store)
+        _ = try await store.save(text("端末の編集"), for: id, basedOn: base.revision, at: date.addingTimeInterval(10))
+
+        try await store.markUnreadable(id)
+        #expect(try await store.pendingItems().isEmpty)
+        #expect(try await store.beginSend(.note(id)) == nil)
+
+        #expect(try await store.applyServer(base, systemFields: systemFields) == .keptLocal)
+        #expect(try await store.pendingItems() == [.note(id)])
+        #expect(try await store.beginSend(.note(id)) != nil)
+    }
+
+    @Test("T24 エンジンの状態が往復し、nil の設定で消去され、古い本文の版で保存した状態は nil になる")
+    func engineState() async throws {
+        let state = Data("engine-state".utf8)
+        do {
+            let store = try workspace.open()
+            #expect(try await store.engineState() == nil)
+            try await store.setEngineState(state)
+            #expect(try await store.engineState() == state)
+        }
+        do {
+            let store = try workspace.open()
+            #expect(try await store.engineState() == state)
+            try await store.setEngineState(nil)
+            #expect(try await store.engineState() == nil)
+            try await store.setEngineState(state)
+        }
+        try Database(path: workspace.database.path).run(
+            "UPDATE meta SET value = ? WHERE key = 'engine_state_format'",
+            [.blob(Data(String(Body.formatVersion - 1).utf8))]
+        )
+        let store = try workspace.open()
+        #expect(try await store.engineState() == nil)
+    }
+
+    @Test("T46 同期は最初に照合したアカウントだけを受理し、開き直したストアも同じアカウントだけを受理する")
+    func syncAccount() async throws {
+        do {
+            let store = try workspace.open()
+            #expect(try await store.admitSyncAccount("_first"))
+            #expect(try await !store.admitSyncAccount("_other"))
+            #expect(try await store.admitSyncAccount("_first"))
+        }
+        let store = try workspace.open()
+        #expect(try await !store.admitSyncAccount("_other"))
+        #expect(try await store.admitSyncAccount("_first"))
+    }
+
+    @Test("T47 アカウントを保存していないのに受理済みの record があるストアは、どのアカウントも受理しない")
+    func carriedStore() async throws {
+        let store = try workspace.open()
+        let id = NoteID()
+        _ = try await store.save(text("持ち込んだメモ"), for: id, basedOn: nil, at: date)
+        try await acceptSend(of: id, in: store)
+
+        #expect(try await !store.admitSyncAccount("_first"))
+        #expect(try await !store.admitSyncAccount("_other"))
+    }
+
+    @Test("T48 アカウントを保存していないストアは、システムフィールドを消去した後のサーバーの版、結果が未確定の送信、エンジンの状態のどれかがあれば、どのアカウントも受理しない")
+    func carriedStoreWithoutSystemFields() async throws {
+        let forgotten = Workspace(), sending = Workspace(), engine = Workspace()
+        do {
+            let store = try forgotten.open()
+            let id = NoteID()
+            _ = try await store.save(text("受理済みのメモ"), for: id, basedOn: nil, at: date)
+            let accepted = try await acceptSend(of: id, in: store)
+            _ = try await store.save(text("未送信の編集"), for: id, basedOn: accepted.revision, at: date)
+            try await store.forgetServerVersions(of: nil)
+        }
+        do {
+            let store = try sending.open()
+            let id = NoteID()
+            _ = try await store.save(text("送信中のメモ"), for: id, basedOn: nil, at: date)
+            #expect(try await store.beginSend(.note(id)) != nil)
+        }
+        try await engine.open().setEngineState(Data("engine-state".utf8))
+
+        for workspace in [forgotten, sending, engine] {
+            #expect(try await !workspace.open().admitSyncAccount("_other"))
+        }
+    }
+
+    @Test("T25 新規のディレクトリでスキーマが作成され、新しい user_version のファイルは拒否されて変更されない")
+    func schema() throws {
+        _ = try workspace.open()
+        do {
+            let database = try Database(path: workspace.database.path)
+            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 1)
+            let tables = try database.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            #expect(tables.compactMap(\.first?.text) == ["attachment", "meta", "note", "sent_revision", "sync_record"])
+            try database.execute("PRAGMA user_version = 2")
+        }
+        let before = try Data(contentsOf: workspace.database)
+
+        let error = #expect(throws: StoreError.self) { try workspace.open() }
+        guard case .newerSchema(found: 2)? = error else {
+            Issue.record("newerSchema にならない: \(String(describing: error))")
+            return
+        }
+        #expect(try Data(contentsOf: workspace.database) == before)
+    }
+}

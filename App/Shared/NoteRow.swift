@@ -1,4 +1,4 @@
-import SchedaModel
+import NotaModel
 import SwiftUI
 
 struct NoteRow: View {

@@ -1,7 +1,7 @@
 import Foundation
-import SchedaFixtures
-import SchedaModel
-import SchedaStore
+import NotaFixtures
+import NotaModel
+import NotaStore
 import Testing
 
 @MainActor

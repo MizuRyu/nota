@@ -1,4 +1,4 @@
-import SchedaModel
+import NotaModel
 import SwiftUI
 
 /// 編集画面。表示している間、Library の編集のセッションを 1 つ開く

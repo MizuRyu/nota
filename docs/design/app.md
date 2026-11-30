@@ -12,9 +12,9 @@ App/
   iOS/                    iPhone だけのコード
 ```
 
-- ターゲットは `Scheda-macOS` と `Scheda-iOS` の 2 つ。どちらも `SchedaCore` のパッケージをローカルの依存として使用する。
-- 対応する最小の OS は iOS 17 と macOS 14 で、`SchedaCore` と同じである。
-- bundle ID は `project.yml` の 1 か所の変数で定義する。値は仮の `dev.local.scheda` で、本人の承認の後に確定する。
+- ターゲットは `Nota-macOS` と `Nota-iOS` の 2 つ。どちらも `NotaCore` のパッケージをローカルの依存として使用する。
+- 対応する最小の OS は iOS 17 と macOS 14 で、`NotaCore` と同じである。
+- bundle ID は `project.yml` の 1 か所の変数で定義する。値は仮の `dev.local.nota` で、本人の承認の後に確定する。
 - 署名は、Mac は「Sign to Run Locally」、iPhone のシミュレーターは署名無しでビルドする。iCloud の entitlement は P5 で、本人のチームが決まった後に追加する。
 - Mac は App Sandbox を使用しない。配布しない本人専用のアプリで、書き出し先を本人が読める固定の場所に置くためである。
 
@@ -41,7 +41,7 @@ App/
 
 `Library` は `NoteStore` を 1 つ所有し、保存、削除、画像の取り込みを `NoteStore` に委ねる。画面は `NoteStore` を直接呼ばない。
 
-保存の層の置き場は、Application Support の下の `Scheda/store` である。
+保存の層の置き場は、Application Support の下の `Nota/store` である。
 
 ## 編集画面
 
@@ -73,13 +73,13 @@ App/
 
 ## 書き出し
 
-Mac だけが書き出す。書き出し先は `~/.local/share/scheda/export` で、保存の 2 秒後と、メニューの「書き出し」で実行する。書き出しの失敗はアプリを止めず、メニューの下に最後の結果を表示する。
+Mac だけが書き出す。書き出し先は `~/.local/share/nota/export` で、保存の 2 秒後と、メニューの「書き出し」で実行する。書き出しの失敗はアプリを止めず、メニューの下に最後の結果を表示する。
 
 ## 検証
 
-- 起動の引数 `-SchedaDemo` を指定すると、保存の層を一時のディレクトリに作成し、見本のメモ 3 件を入れて起動する。DEBUG のビルドだけで有効にする。画面の画像の取得と、操作の確認に使用する。
+- 起動の引数 `-NotaDemo` を指定すると、保存の層を一時のディレクトリに作成し、見本のメモ 3 件を入れて起動する。DEBUG のビルドだけで有効にする。画面の画像の取得と、操作の確認に使用する。
 - Mac の画面の画像は `screencapture -l <ウィンドウの ID>`、iPhone の画面の画像は `xcrun simctl io booted screenshot` で取得する。
-- iPhone の UI テスト `WalkthroughTests` は、見本のメモを開く、新規メモを書く、検索する、削除するを順に実行する。操作の動画は、`xcrun simctl io <端末> recordVideo` で録画しながら、`TEST_RUNNER_SCHEDA_PACE=1` を設定して UI テストを実行して作成する。
+- iPhone の UI テスト `WalkthroughTests` は、見本のメモを開く、新規メモを書く、検索する、削除するを順に実行する。操作の動画は、`xcrun simctl io <端末> recordVideo` で録画しながら、`TEST_RUNNER_NOTA_PACE=1` を設定して UI テストを実行して作成する。
 
 ## P2 の比較を省略した理由
 

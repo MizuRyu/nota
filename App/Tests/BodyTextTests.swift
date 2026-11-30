@@ -1,6 +1,6 @@
 import AppKit
-import SchedaFixtures
-import SchedaModel
+import NotaFixtures
+import NotaModel
 import Testing
 
 @MainActor

@@ -1,6 +1,6 @@
-# scheda の実装計画
+# Nota の実装計画
 
-名前の scheda は仮の名前である。pstack の `figure-it-out` と `multi-phase-plan` の手順で作成した。
+pstack の `figure-it-out` と `multi-phase-plan` の手順で作成した。
 
 ## 改訂
 
@@ -114,7 +114,7 @@ Markdown、添付、SQLite の出力先、更新の契機、再実行時の更�
 
 ## 本人が決める項目
 
-- [ ] アプリの名前。仮の名前は scheda である。
+- [x] アプリ名は Nota に決定した。
 - [ ] 署名に使用する開発チーム。
 - [ ] bundle ID と CloudKit のコンテナの識別子。登録の前に承認を得る。既存の自作アプリから慣例を読み取れなかった。
 - [ ] Production へのスキーマの昇格の時期。

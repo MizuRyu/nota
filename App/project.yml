@@ -1,15 +1,15 @@
-name: Scheda
+name: Nota
 options:
   developmentLanguage: ja
   deploymentTarget:
     iOS: "17.0"
     macOS: "14.0"
 packages:
-  SchedaCore:
-    path: ../SchedaCore
+  NotaCore:
+    path: ../NotaCore
 settings:
   base:
-    SCHEDA_BUNDLE_ID: dev.local.nota
+    NOTA_BUNDLE_ID: dev.local.nota
     SWIFT_VERSION: "6.0"
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_CFBundleDisplayName: Nota
@@ -18,7 +18,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEAD_CODE_STRIPPING: YES
 targets:
-  Scheda-macOS:
+  Nota-macOS:
     type: application
     platform: macOS
     sources: [Shared, macOS, Assets.xcassets]
@@ -26,20 +26,20 @@ targets:
       Debug: Base.xcconfig
       Release: Base.xcconfig
     dependencies:
-      - package: SchedaCore
-        products: [SchedaModel, SchedaStore, SchedaCloud, SchedaExport]
+      - package: NotaCore
+        products: [NotaModel, NotaStore, NotaCloud, NotaExport]
     settings:
       base:
         PRODUCT_NAME: Nota
-        PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID)
+        PRODUCT_BUNDLE_IDENTIFIER: $(NOTA_BUNDLE_ID)
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSAppleEventsUsageDescription: Apple メモから既存のメモと添付画像を取り込むために使用します。
-        CODE_SIGN_IDENTITY: $(SCHEDA_IDENTITY)
+        CODE_SIGN_IDENTITY: $(NOTA_IDENTITY)
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: NO
     scheme:
-      testTargets: [SchedaTests]
-  Scheda-iOS:
+      testTargets: [NotaTests]
+  Nota-iOS:
     type: application
     platform: iOS
     sources: [Shared, iOS, Assets.xcassets]
@@ -47,23 +47,23 @@ targets:
       Debug: Base.xcconfig
       Release: Base.xcconfig
     dependencies:
-      - package: SchedaCore
-        products: [SchedaModel, SchedaStore, SchedaCloud]
+      - package: NotaCore
+        products: [NotaModel, NotaStore, NotaCloud]
     settings:
       base:
         PRODUCT_NAME: Nota
-        PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID)
+        PRODUCT_BUNDLE_IDENTIFIER: $(NOTA_BUNDLE_ID)
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_FILE: iOS/Info.plist
-        CODE_SIGNING_ALLOWED: $(SCHEDA_SIGNING_ALLOWED)
-        CODE_SIGN_IDENTITY: $(SCHEDA_IDENTITY)
+        CODE_SIGNING_ALLOWED: $(NOTA_SIGNING_ALLOWED)
+        CODE_SIGN_IDENTITY: $(NOTA_IDENTITY)
         CODE_SIGN_STYLE: Automatic
     scheme:
-      testTargets: [SchedaUITests]
-  SchedaUITests:
+      testTargets: [NotaUITests]
+  NotaUITests:
     type: bundle.ui-testing
     platform: iOS
     sources: [UITests]
@@ -71,15 +71,15 @@ targets:
       Debug: Base.xcconfig
       Release: Base.xcconfig
     dependencies:
-      - target: Scheda-iOS
+      - target: Nota-iOS
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID).uitests
+        PRODUCT_BUNDLE_IDENTIFIER: $(NOTA_BUNDLE_ID).uitests
         TARGETED_DEVICE_FAMILY: "1"
-        CODE_SIGNING_ALLOWED: $(SCHEDA_SIGNING_ALLOWED)
-        CODE_SIGN_IDENTITY: $(SCHEDA_IDENTITY)
+        CODE_SIGNING_ALLOWED: $(NOTA_SIGNING_ALLOWED)
+        CODE_SIGN_IDENTITY: $(NOTA_IDENTITY)
         CODE_SIGN_STYLE: Automatic
-  SchedaTests:
+  NotaTests:
     type: bundle.unit-test
     platform: macOS
     sources:
@@ -94,10 +94,10 @@ targets:
       - Shared/Sync.swift
       - macOS/AppleNotesImporter.swift
     dependencies:
-      - package: SchedaCore
-        products: [SchedaModel, SchedaStore, SchedaCloud, SchedaFixtures]
+      - package: NotaCore
+        products: [NotaModel, NotaStore, NotaCloud, NotaFixtures]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(SCHEDA_BUNDLE_ID).tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(NOTA_BUNDLE_ID).tests
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual

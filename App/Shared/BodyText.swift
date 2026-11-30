@@ -1,5 +1,5 @@
 import Foundation
-import SchedaModel
+import NotaModel
 import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
@@ -48,7 +48,7 @@ final class ImageAttachment: NSTextAttachment {
 
 enum BodyText {
     /// 入力から検出したリンクの印。印のあるリンクは、編集のたびに文字から求め直す。印の無いリンクは表示文字列を持つ
-    static let detectedLink = NSAttributedString.Key("SchedaDetectedLink")
+    static let detectedLink = NSAttributedString.Key("NotaDetectedLink")
 
     static var baseAttributes: [NSAttributedString.Key: Any] {
         #if os(macOS)

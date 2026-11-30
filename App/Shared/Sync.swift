@@ -1,15 +1,15 @@
 import CloudKit
 import Foundation
 import os
-import SchedaCloud
-import SchedaModel
-import SchedaStore
+import NotaCloud
+import NotaModel
+import NotaStore
 
 /// CKSyncEngine を所有し、事象ごとに docs/design/core.md の「同期用の永続データ」の表のとおりに NoteStore を呼ぶ。
 /// 画面の状態は持たない
 actor Sync: CKSyncEngineDelegate {
     static let zoneID = CKRecordZone.ID(zoneName: "Notes")
-    private static let log = Logger(subsystem: "scheda", category: "sync")
+    private static let log = Logger(subsystem: "nota", category: "sync")
 
     let store: NoteStore
     private weak var library: Library?
@@ -261,10 +261,10 @@ actor Sync: CKSyncEngineDelegate {
 }
 
 extension Library {
-    /// SCHEDA_CLOUDKIT を定義したビルドだけが同期を開始する。iCloud の entitlement の無いビルドで CKContainer を作成すると、
+    /// NOTA_CLOUDKIT を定義したビルドだけが同期を開始する。iCloud の entitlement の無いビルドで CKContainer を作成すると、
     /// アプリが終了するため
     func startSync() {
-        #if SCHEDA_CLOUDKIT
+        #if NOTA_CLOUDKIT
         guard let bundleID = Bundle.main.bundleIdentifier else { return }
         let sync = Sync(store: store, library: self)
         self.sync = sync

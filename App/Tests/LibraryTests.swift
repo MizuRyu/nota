@@ -1,10 +1,10 @@
 import AppKit
 import CloudKit
 import Foundation
-import SchedaCloud
-import SchedaFixtures
-import SchedaModel
-import SchedaStore
+import NotaCloud
+import NotaFixtures
+import NotaModel
+import NotaStore
 import Testing
 
 /// 編集画面の読み込み、同期の適用、編集画面の保存の順序。編集画面は Library のセッションを開き、

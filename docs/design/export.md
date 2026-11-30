@@ -1,10 +1,10 @@
-# 書き出しのターゲット `SchedaExport` の設計
+# 書き出しのターゲット `NotaExport` の設計
 
 対象は [plan.md](../plan.md) の段階 P7 である。Mac のアプリが保存しているメモを、エージェントが読める Markdown ファイルと SQLite の索引に書き出す。モデルから Markdown への対応は [core.md](core.md) の「対応の表」が正である。
 
 ## 構成
 
-`SchedaCore` のパッケージにターゲット `SchedaExport` を追加する。依存は `SchedaModel`、`SchedaStore`、OS の SQLite3 と UniformTypeIdentifiers である。
+`NotaCore` のパッケージにターゲット `NotaExport` を追加する。依存は `NotaModel`、`NotaStore`、OS の SQLite3 と UniformTypeIdentifiers である。
 
 書き出しを呼ぶのは Mac のアプリのプロセスだけである。`NoteStore` は書き込むプロセスを 1 つに限定しているので、アプリの外から `NoteStore` を開くコマンドは作成しない。アプリの外のプロセスは、書き出した結果だけを読む。
 
@@ -30,13 +30,13 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) 
 
 ```
 <root>/
-  .scheda-export          書き出しが作成した出力先であることを示す空のファイル
+  .nota-export          書き出しが作成した出力先であることを示す空のファイル
   notes/<NoteID>.md
   attachments/<AttachmentID>.<拡張子>
   index.sqlite
 ```
 
-- 出力先は利用者が選択するディレクトリである。`.scheda-export` が無い出力先は、空の場合だけ受理して `.scheda-export` を作成する。既存の項目がある場合は `foreignDirectory` で拒否し、何も変更しない。
+- 出力先は利用者が選択するディレクトリである。`.nota-export` が無い出力先は、空の場合だけ受理して `.nota-export` を作成する。既存の項目がある場合は `foreignDirectory` で拒否し、何も変更しない。
 - 書き出しは毎回、削除済みでない全部のメモを対象にする。差分の管理はしない。メモが数千件を超えて所要時間が実測で 1 秒を超えた時点で、差分の方式を追加する。
 - ファイルは、内容が既存のファイルと異なる場合だけ書き込む。エージェントが更新時刻で変更を判定できるようにするためである。書き込みは一時ファイルへの書き込みと rename で行う。
 - `notes/` にあって、削除済みでないメモに対応しない `.md` のファイルは削除する。`attachments/` にあって、書き出したメモが参照しないファイルも削除する。削除の対象は、名前がメモの ID か添付の ID の形式と一致する通常のファイルだけである。ディレクトリとリンクは削除しない。

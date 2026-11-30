@@ -1,7 +1,7 @@
 import Foundation
 import Observation
-import SchedaExport
-import SchedaStore
+import NotaExport
+import NotaStore
 
 @MainActor @Observable
 final class Exporter {

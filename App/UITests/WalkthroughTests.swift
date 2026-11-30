@@ -1,12 +1,12 @@
 import XCTest
 
 /// iPhone のアプリで、見本のメモを開く、新規メモを書く、検索する、削除するを順に実行する。
-/// 録画に使うときは、xcodebuild を実行する環境に TEST_RUNNER_SCHEDA_PACE=倍率 を設定し、各操作の後の待ち時間に掛ける
+/// 録画に使うときは、xcodebuild を実行する環境に TEST_RUNNER_NOTA_PACE=倍率 を設定し、各操作の後の待ち時間に掛ける
 final class WalkthroughTests: XCTestCase {
     @MainActor
     func testWalkthrough() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-SchedaDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
+        app.launchArguments = ["-NotaDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         app.launch()
 
         let shopping = app.staticTexts["買う物"]
@@ -60,7 +60,7 @@ final class WalkthroughTests: XCTestCase {
     }
 
     private func pause(_ seconds: Double) {
-        guard let pace = ProcessInfo.processInfo.environment["SCHEDA_PACE"].flatMap(Double.init) else { return }
+        guard let pace = ProcessInfo.processInfo.environment["NOTA_PACE"].flatMap(Double.init) else { return }
         Thread.sleep(forTimeInterval: seconds * pace)
     }
 }

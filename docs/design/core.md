@@ -1,24 +1,24 @@
-# 核のパッケージ `SchedaCore` の設計
+# 核のパッケージ `NotaCore` の設計
 
-対象は [plan.md](../plan.md) の段階 P1 である。端末内の保存の形式は、P0b の同期の試作の結果で変更する可能性がある。変更の影響は `SchedaStore` の内部と移行の手順に収まる。
+対象は [plan.md](../plan.md) の段階 P1 である。端末内の保存の形式は、P0b の同期の試作の結果で変更する可能性がある。変更の影響は `NotaStore` の内部と移行の手順に収まる。
 
 ## 構成
 
-Swift Package は 1 つで、置き場は `SchedaCore/`。`platforms` は `.macOS(.v14)` と `.iOS(.v17)`、言語モードは Swift 6、外部のパッケージへの依存は 0 個である。
+Swift Package は 1 つで、置き場は `NotaCore/`。`platforms` は `.macOS(.v14)` と `.iOS(.v17)`、言語モードは Swift 6、外部のパッケージへの依存は 0 個である。
 
 | ターゲット | 所有する状態 | import する OS の framework | 役割 |
 |---|---|---|---|
-| `SchedaModel` | 無し。値の型と純粋関数だけ | Foundation、CryptoKit | ID、本文、メモ、衝突の判定 |
-| `SchedaStore` | 引数で受け取るディレクトリの `scheda.sqlite`、`blobs/`、`tmp/`。書き込むプロセスは 1 つ | SQLite3 | 保存、検索、送信待ち、同期用の永続データ |
-| `SchedaCloud` | 無し | CloudKit | モデルと `CKRecord` の相互変換 |
-| `SchedaFixtures` | 無し | 無し | 日本語の本文、PNG 1 枚、リンク 1 個を含む共通の見本のメモ |
+| `NotaModel` | 無し。値の型と純粋関数だけ | Foundation、CryptoKit | ID、本文、メモ、衝突の判定 |
+| `NotaStore` | 引数で受け取るディレクトリの `nota.sqlite`、`blobs/`、`tmp/`。書き込むプロセスは 1 つ | SQLite3 | 保存、検索、送信待ち、同期用の永続データ |
+| `NotaCloud` | 無し | CloudKit | モデルと `CKRecord` の相互変換 |
+| `NotaFixtures` | 無し | 無し | 日本語の本文、PNG 1 枚、リンク 1 個を含む共通の見本のメモ |
 
-`SchedaStore` と `SchedaCloud` は相互に依存しない。`SchedaStore` の公開の API には SQL の型もテーブルの名前も出現しない。`CKSyncEngine` のインスタンスは P5 のアプリが所有し、核はエンジンの状態を不透明な `Data` として保存する。`SchedaFixtures` は、P2、P5、P7 が同じ画像付きのメモで検証するための入力である。
+`NotaStore` と `NotaCloud` は相互に依存しない。`NotaStore` の公開の API には SQL の型もテーブルの名前も出現しない。`CKSyncEngine` のインスタンスは P5 のアプリが所有し、核はエンジンの状態を不透明な `Data` として保存する。`NotaFixtures` は、P2、P5、P7 が同じ画像付きのメモで検証するための入力である。
 
 ## 型と関数
 
 ```swift
-// ---- SchedaModel ----
+// ---- NotaModel ----
 public struct NoteID: Hashable, Sendable, LosslessStringConvertible {
     public init()                          // 乱数の UUID
     public init?(_ description: String)    // 小文字の UUID 文字列だけを受理する
@@ -81,7 +81,7 @@ public enum Resolution: Equatable, Sendable {
 public func resolve(local: LocalState?, server: Note) -> Resolution
 public func conflictCopyID(of original: NoteID, localRevision: RevisionID) -> NoteID
 
-// ---- SchedaStore ----
+// ---- NotaStore ----
 public enum Outgoing: Sendable {
     case note(Note, systemFields: Data?)
     case attachment(Attachment, file: URL, systemFields: Data?)
@@ -115,7 +115,7 @@ public actor NoteStore {
     public func setEngineState(_ data: Data?) throws
 }
 
-// ---- SchedaCloud ----
+// ---- NotaCloud ----
 public enum NoteRecord {
     public static let recordType = "Note"
     public static func record(for note: Note, systemFields: Data?, zoneID: CKRecordZone.ID) throws -> CKRecord
@@ -159,7 +159,7 @@ public enum Saved: Equatable, Sendable {
 |---|---|---|
 | メモ | 作成した端末が 1 回生成する乱数の UUID | 小文字の 36 文字。record の名前と Markdown のファイル名に使用する |
 | 版 | 端末での保存と削除のたびに生成する乱数の UUID。受信の適用ではサーバーの値を複製する | 小文字の 36 文字。record のフィールド `revision` |
-| 衝突の複製 | `SHA-256("scheda-conflict-1" ‖ 元のメモの UUID 16 バイト ‖ 端末の版の UUID 16 バイト)` の先頭 16 バイトに、RFC 9562 の版 8 と variant のビットを設定した UUID | メモと同じ |
+| 衝突の複製 | `SHA-256("nota-conflict-1" ‖ 元のメモの UUID 16 バイト ‖ 端末の版の UUID 16 バイト)` の先頭 16 バイトに、RFC 9562 の版 8 と variant のビットを設定した UUID | メモと同じ |
 | 添付 | ファイルの全バイトの SHA-256 | 小文字の 16 進 64 文字。record の名前と blob のファイル名に使用する |
 
 record の名前の長さが 36 文字と 64 文字で異なるので、メモと添付の名前は重複しない。添付は内容が変化しないので、添付の衝突は「同じ内容が既に存在する」の 1 種類だけである。
@@ -184,7 +184,7 @@ record の名前の長さが 36 文字と 64 文字で異なるので、メモ�
 
 ```
 <directory>/
-  scheda.sqlite        WAL、synchronous=FULL
+  nota.sqlite        WAL、synchronous=FULL
   blobs/<添付の ID>    画像の実体。拡張子は付与しない。追加だけで、上書きも削除もしない
   tmp/                 blob を書き込む途中のファイル。init が空にする
 ```
@@ -252,7 +252,7 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 | `failedRecordSaves` の `serverRecordChanged` | エラーの `serverRecord` を `applyServer` に渡す。`serverRecord` が `unsupportedFormat` の場合は `markUnreadable`。添付の場合も同じで、同じ内容が既に存在するので成功として扱う |
 | `failedRecordSaves` の `unknownItem`、受信した record の削除 | `forgetServerVersions`。システムフィールドを消去して `pending = 1` にし、端末内のデータを再送信する |
 | `failedRecordSaves` の `zoneNotFound`、ゾーンの削除 | `.saveZone` を登録してから `forgetServerVersions(of: nil)` |
-| ゾーンの ID の変更 | `forgetServerVersions(of: nil)`。`SchedaCloud` は、システムフィールドの record の ID が引数のゾーンと一致しない場合に例外を投げる |
+| ゾーンの ID の変更 | `forgetServerVersions(of: nil)`。`NotaCloud` は、システムフィールドの record の ID が引数のゾーンと一致しない場合に例外を投げる |
 | `fetchedRecordZoneChanges` の `modifications` | `applyServer`。本文を復号できない record は、`unsupportedFormat` と `malformed` のどちらも `markUnreadable` にしてログに記録する |
 | `applyServer` が例外を投げた | `setEngineState(nil)` を呼び、そのエンジンからの後続の `stateUpdate` を保存しない。次の起動で全件を再取得する。受信した変更を保存できないまま、エンジンの状態だけが進行することを防止する |
 | `stateUpdate` | `setEngineState` |
@@ -312,7 +312,7 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 
 `record(for:systemFields:zoneID:)` は、`systemFields` がある場合はシステムフィールドから record を復元してフィールドを設定し、無い場合は新規の record を生成する。メモから添付への `CKRecord.Reference` は設定しない。
 
-Markdown への対応。生成のコードはターゲット `SchedaExport` が所有し、規則の詳細は [export.md](export.md) が正である。
+Markdown への対応。生成のコードはターゲット `NotaExport` が所有し、規則の詳細は [export.md](export.md) が正である。
 
 | モデル | Markdown |
 |---|---|
@@ -365,7 +365,7 @@ Swift Testing で作成し、macOS を対象にした `swift test` で実行す�
 | T34 | Store | 読めない版として保留したメモは、`forgetServerVersions` の後に送信待ちに復帰する |
 | T35 | Store | 実体もファイルも無い添付の適用は拒否され、行が残らない |
 | T36 | Store | 添付の送信待ちは、未受理の添付をメモが参照しているかどうかと常に一致する |
-| T37 | Store | `save` の直後にプロセスが強制終了しても、メモと送信待ちが残る。別のプロセス `SchedaCrashProbe` を SIGKILL で終了させて検証する |
+| T37 | Store | `save` の直後にプロセスが強制終了しても、メモと送信待ちが残る。別のプロセス `NotaCrashProbe` を SIGKILL で終了させて検証する |
 | T38 | Store | 復元の後に、受理済みのままの版は、サーバーの新しい編集で置換され、複製は作成されない |
 | T39 | Store | 復元の後に、受理済みのままの版は、サーバーの削除で削除され、再送信されない |
 | T40 | Store | 取り込みが先、参照が後の添付は送信待ちになり、参照が消えると送信待ちから外れる |

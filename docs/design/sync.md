@@ -6,14 +6,14 @@
 
 同期のコードは常にコンパイルし、起動だけを本人のチームの設定の有無で切り替える。
 
-- `App/Signing.xcconfig` を Git の管理から除外し、`project.yml` から存在する場合だけ読み込む。内容は `DEVELOPMENT_TEAM`、`CODE_SIGN_ENTITLEMENTS`、`SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) SCHEDA_CLOUDKIT` の 3 つである。見本を `App/Signing.xcconfig.example` に置く。
-- `SCHEDA_CLOUDKIT` が定義されたビルドだけが同期を開始する。iCloud の entitlement の無いビルドで `CKContainer` を作成するとアプリが終了するためである。
-- コンテナの識別子は `iCloud.` に bundle ID を続けた値で、`project.yml` の bundle ID の変数から導出する。仮の値は `iCloud.dev.local.scheda` である。コンテナは作成すると削除できないので、本人の承認の後に初めて Xcode の自動署名で登録する。
+- `App/Signing.xcconfig` を Git の管理から除外し、`project.yml` から存在する場合だけ読み込む。内容は `DEVELOPMENT_TEAM`、`CODE_SIGN_ENTITLEMENTS`、`SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) NOTA_CLOUDKIT` の 3 つである。見本を `App/Signing.xcconfig.example` に置く。
+- `NOTA_CLOUDKIT` が定義されたビルドだけが同期を開始する。iCloud の entitlement の無いビルドで `CKContainer` を作成するとアプリが終了するためである。
+- コンテナの識別子は `iCloud.` に bundle ID を続けた値で、`project.yml` の bundle ID の変数から導出する。仮の値は `iCloud.dev.local.nota` である。コンテナは作成すると削除できないので、本人の承認の後に初めて Xcode の自動署名で登録する。
 - ゾーンは private database の 1 つで、名前は `Notes` である。
 
 ## 同期の担当
 
-`Shared/` の型 `Sync` 1 つが `CKSyncEngine` を所有し、`CKSyncEngineDelegate` を実装する。`Sync` は `NoteStore` と `SchedaCloud` の変換だけを使用し、画面の状態は持たない。受信を適用した後は `Library` に一覧の再読込を依頼する。
+`Shared/` の型 `Sync` 1 つが `CKSyncEngine` を所有し、`CKSyncEngineDelegate` を実装する。`Sync` は `NoteStore` と `NotaCloud` の変換だけを使用し、画面の状態は持たない。受信を適用した後は `Library` に一覧の再読込を依頼する。
 
 | 契機 | `Sync` の処理 |
 |---|---|
@@ -38,5 +38,5 @@ iCloud のアカウントの切り替えは、別のアカウントに本人の�
 
 | 段階 | 署名の無い m-work で確認できる内容 | 本人の操作の後に確認する内容 |
 |---|---|---|
-| P5 | 2 つのアプリのビルド。`SCHEDA_CLOUDKIT` を定義したビルドのコンパイル。`Sync` の事象の処理のうち、`CKSyncEngine` を作成せずに呼べる部分の単体テスト | 実機 2 台での同期。完成の判定の 1 番目と 2 番目 |
+| P5 | 2 つのアプリのビルド。`NOTA_CLOUDKIT` を定義したビルドのコンパイル。`Sync` の事象の処理のうち、`CKSyncEngine` を作成せずに呼べる部分の単体テスト | 実機 2 台での同期。完成の判定の 1 番目と 2 番目 |
 | P6 | 2 つのアプリのビルド。アプリの bundle に App Intents のメタデータが含まれること。`NewNoteIntent.perform()` が新規メモを 1 つ選択した状態にする単体テスト | ショートカットと Siri の実行。完成の判定の 3 番目 |

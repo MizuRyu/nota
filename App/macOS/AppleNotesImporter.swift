@@ -1,8 +1,8 @@
 import Foundation
 import ImageIO
 import Observation
-import SchedaModel
-import SchedaStore
+import NotaModel
+import NotaStore
 import UniformTypeIdentifiers
 
 @MainActor @Observable
@@ -77,7 +77,7 @@ final class AppleNotesImporter {
         await library.written()
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appending(path: "SchedaAppleNotesImport-\(UUID().uuidString)", directoryHint: .isDirectory)
+            .appending(path: "NotaAppleNotesImport-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = library.store

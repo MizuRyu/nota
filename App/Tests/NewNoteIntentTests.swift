@@ -1,5 +1,5 @@
 import Foundation
-import SchedaStore
+import NotaStore
 import SQLite3
 import Testing
 
@@ -30,7 +30,7 @@ struct NewNoteIntentTests {
         // 別の接続が書き込みのトランザクションを保持する間、保存の層の書き込みは SQLITE_BUSY で失敗する
         var lock: OpaquePointer?
         defer { sqlite3_close_v2(lock) }
-        try #require(sqlite3_open(directory.appending(path: "scheda.sqlite").path, &lock) == SQLITE_OK)
+        try #require(sqlite3_open(directory.appending(path: "nota.sqlite").path, &lock) == SQLITE_OK)
         try #require(sqlite3_exec(lock, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
 
         let error = await #expect(throws: (any Error).self) { try await NewNoteIntent().perform() }
