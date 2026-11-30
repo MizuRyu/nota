@@ -22,6 +22,11 @@ struct NoteText: NSViewRepresentable {
         // why: 画像の貼り付けとドラッグを OS の text view が添付として受け取り、EditorController が取り込む
         textView.importsGraphics = true
         textView.insertionPointColor = NSColor(.notaAmber)
+        textView.linkTextAttributes = [
+            .foregroundColor: NSColor(.notaAmber),
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand,
+        ]
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = false
         textView.drawsBackground = false
@@ -79,7 +84,13 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
-        if accepted { Task { @MainActor in (delegate as? EditorController)?.didChangeSelection(self) } }
+        if accepted {
+            Task { @MainActor in
+                let controller = delegate as? EditorController
+                controller?.library.isEditorFocused = true
+                controller?.didChangeSelection(self)
+            }
+        }
         return accepted
     }
 
@@ -90,6 +101,7 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
                 // ポップオーバー表示直後にフォーカスを戻した場合は閉じない
                 guard self.window?.firstResponder !== self else { return }
                 let controller = delegate as? EditorController
+                controller?.library.isEditorFocused = false
                 _ = controller?.dismissQuickCommand()
                 controller?.didChangeSelection(self)
             }

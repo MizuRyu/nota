@@ -21,6 +21,8 @@ final class Library {
     }
     /// 直近に失敗した操作。画面が表示して nil に戻す
     var failure: String?
+    /// エディタ本文にフォーカスが入っているか（macOS サイドバーの選択色切替に使用）
+    var isEditorFocused = false
     /// iCloud のアカウントが最初に同期したアカウントと異なるため、同期を停止している
     var accountMismatch = false
 

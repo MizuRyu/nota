@@ -5,19 +5,30 @@ struct NoteRow: View {
     let note: Note
     let dateFormat: DateDisplayFormat
     let showsFolder: Bool
+    var isSelected: Bool = false
+    var isEditorFocused: Bool = false
     @Environment(AppSettings.self) private var settings
 
+    private var isActiveYellowSelection: Bool {
+        #if os(macOS)
+        isSelected && !isEditorFocused
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
                 if note.conflict != nil {
-                    Text("衝突の複製").foregroundStyle(.orange)
+                    Text("衝突の複製").foregroundStyle(isActiveYellowSelection ? .white : .orange)
                 }
                 Text(note.body.title.isEmpty ? "新規メモ" : note.body.title)
+                    .foregroundStyle(isActiveYellowSelection ? .white : .primary)
                 if let label = settings.label(for: note.agentFlag) {
                     Label(label.name, systemImage: label.symbol).font(.caption2).padding(.horizontal, 4)
-                        .foregroundStyle(label.color)
-                        .background(label.color.opacity(0.15), in: Capsule())
+                        .foregroundStyle(isActiveYellowSelection ? .white : label.color)
+                        .background((isActiveYellowSelection ? Color.white.opacity(0.2) : label.color.opacity(0.15)), in: Capsule())
                 }
             }
             .font(.headline)
@@ -28,7 +39,7 @@ struct NoteRow: View {
                 Text(secondLine)
             }
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(isActiveYellowSelection ? Color.white.opacity(0.82) : .secondary)
             .lineLimit(1)
             if showsFolder {
                 HStack(spacing: 4) {
@@ -42,14 +53,26 @@ struct NoteRow: View {
             }
         }
         #if os(macOS)
-        .padding(.vertical, 2).padding(.horizontal, 8)
+        .padding(.vertical, 11)
+        .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+        .background(macRowBackground, in: RoundedRectangle(cornerRadius: 8))
         #else
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         #endif
     }
+
+    #if os(macOS)
+    private var macRowBackground: Color {
+        if isSelected {
+            return isEditorFocused
+                ? Color.primary.opacity(0.16)
+                : Color(red: 0.62, green: 0.49, blue: 0.14)
+        }
+        return .clear
+    }
+    #endif
 
     // why: 題名の `Body.title` と同じく空白だけの行を飛ばし、題名の次の行を副題にする
     private var secondLine: String {

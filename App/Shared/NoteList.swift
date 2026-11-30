@@ -76,19 +76,23 @@ struct NoteSections: View {
             } header: {
                 if section.id == "pinned" {
                     Button { expanded.toggle() } label: {
-                        #if os(iOS)
                         HStack {
                             Text(section.title)
+                                #if os(iOS)
                                 .font(.title3.bold())
+                                #else
+                                .font(.headline)
+                                #endif
                                 .foregroundStyle(.primary)
                             Spacer()
                             Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                 .font(.subheadline.weight(.semibold))
+                                #if os(iOS)
                                 .foregroundStyle(Color.notaAmber)
+                                #else
+                                .foregroundStyle(.secondary)
+                                #endif
                         }
-                        #else
-                        Label(section.title, systemImage: expanded ? "chevron.down" : "chevron.right")
-                        #endif
                     }
                     .buttonStyle(.plain)
                     .textCase(nil)
@@ -97,9 +101,11 @@ struct NoteSections: View {
                     Text(section.title)
                         #if os(iOS)
                         .font(.title3.bold())
+                        #else
+                        .font(.headline)
+                        #endif
                         .foregroundStyle(.primary)
                         .textCase(nil)
-                        #endif
                 }
             }
         }
@@ -116,8 +122,32 @@ struct NoteSections: View {
         }
         .buttonStyle(.plain)
         #else
-        let row = NoteRow(note: note, dateFormat: dateFormat, showsFolder: false)
-        row.tag(note.id)
+        let selected = library.selection == note.id
+        Button {
+            library.selection = note.id
+            library.isEditorFocused = false
+            NSApp.keyWindow?.makeFirstResponder(nil)
+        } label: {
+            VStack(spacing: 0) {
+                NoteRow(
+                    note: note,
+                    dateFormat: dateFormat,
+                    showsFolder: false,
+                    isSelected: selected,
+                    isEditorFocused: library.isEditorFocused
+                )
+                if !selected {
+                    Divider()
+                        .opacity(0.35)
+                        .padding(.leading, 14)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
         #endif
     }
 

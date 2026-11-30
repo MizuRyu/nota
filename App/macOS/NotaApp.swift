@@ -206,9 +206,10 @@ private struct LibraryView: View {
     var body: some View {
         let sections = groupNotes(library.notes, folder: library.folderFilter)
         NavigationSplitView(columnVisibility: $visibility) {
-            List(selection: $library.selection) {
+            List {
                 NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
             }
+            .listStyle(.sidebar)
             .toolbar { FolderMenu(library: library) }
             .onDeleteCommand {
                 if let id = library.selection { library.delete(id) }
@@ -228,7 +229,7 @@ private struct LibraryView: View {
                 }.padding(12)
             }
             .accountMismatchNotice(library)
-            .navigationSplitViewColumnWidth(min: 220, ideal: 280)
+            .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
         } detail: {
             if let id = library.selection {
                 NoteEditor(library: library, id: id, quickCommandRequest: quickCommandRequest).id(id)
