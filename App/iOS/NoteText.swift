@@ -7,13 +7,14 @@ import UIKit
 struct NoteText: View {
     let library: Library
     let session: EditSession
+    let timestamp: String
     @State private var controller: EditorController?
     @State private var photo: PhotosPickerItem?
     @State private var importingFile = false
 
     var body: some View {
         Group {
-            if let controller { NativeNoteText(controller: controller) }
+            if let controller { NativeNoteText(controller: controller, timestamp: timestamp) }
             else { Color.clear }
         }
         .onAppear { if controller == nil { controller = EditorController(library: library, session: session) } }
@@ -61,6 +62,7 @@ struct NoteText: View {
 
 private struct NativeNoteText: UIViewRepresentable {
     let controller: EditorController
+    let timestamp: String
     func makeCoordinator() -> EditorController { controller }
 
     func makeUIView(context: Context) -> UITextView {
@@ -70,20 +72,32 @@ private struct NativeNoteText: UIViewRepresentable {
         textView.allowsEditingTextAttributes = true
         textView.isEditable = false
         textView.tintColor = UIColor(.notaAmber)
-        textView.backgroundColor = .systemBackground
+        textView.backgroundColor = .clear
         textView.smartDashesType = .no
         textView.smartQuotesType = .no
         textView.alwaysBounceVertical = true
         textView.keyboardDismissMode = .interactive
-        textView.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        let header = textView.dateLabel
+        header.text = timestamp
+        header.font = .preferredFont(forTextStyle: .caption1)
+        header.textColor = .secondaryLabel
+        header.translatesAutoresizingMaskIntoConstraints = false
+        textView.addSubview(header)
+        NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo: textView.contentLayoutGuide.topAnchor, constant: 16),
+                                     header.centerXAnchor.constraint(equalTo: textView.frameLayoutGuide.centerXAnchor)])
+        textView.textContainerInset = UIEdgeInsets(top: 36 + header.font.lineHeight, left: 12, bottom: 12, right: 12)
         Task { await context.coordinator.load(into: textView) }
         return textView
     }
 
-    func updateUIView(_ textView: UITextView, context: Context) {}
+    func updateUIView(_ textView: UITextView, context: Context) {
+        (textView as? BodyTextView)?.dateLabel.text = timestamp
+    }
 }
 
 private final class BodyTextView: UITextView {
+    let dateLabel = UILabel()
+
     override func paste(_ sender: Any?) {
         let board = UIPasteboard.general
         if board.numberOfItems == 1, board.hasStrings,
@@ -102,6 +116,9 @@ private final class BodyTextView: UITextView {
 }
 
 extension EditorController: UITextViewDelegate {
+    func textViewDidBeginEditing(_ textView: UITextView) { didChangeSelection(textView) }
+    func textViewDidEndEditing(_ textView: UITextView) { didChangeSelection(textView) }
+
     func textViewDidChange(_ textView: UITextView) {
         didEdit(textView)
     }

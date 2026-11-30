@@ -15,6 +15,8 @@ final class EditorController: NSObject {
     let session: EditSession
     private weak var textView: PlatformTextView?
     private var seen: Set<NSTextAttachment> = []
+    private var activeLines: NSRange?
+    private var styling = false
 
     init(library: Library, session: EditSession) {
         self.library = library
@@ -62,10 +64,14 @@ final class EditorController: NSObject {
 
     func didEdit(_ textView: PlatformTextView) {
         // 変換中の日本語の文字列は確定していないので、整形も保存もしない。属性の変更は変換を中断させる
-        guard !isComposing(textView) else { return }
+        guard !styling, !isComposing(textView) else { return }
+        styling = true
+        defer { styling = false }
         let storage = storage(of: textView)
+        let selection = selection(in: textView)
+        activeLines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
         storage.beginEditing()
-        BodyText.normalize(storage)
+        BodyText.normalize(storage, selection: selection)
         storage.endEditing()
         importPastedImages(in: textView)
         library.edit(BodyText.body(from: storage), in: session)
@@ -73,8 +79,27 @@ final class EditorController: NSObject {
 
     // why: 名前の付いたリンクの直後に入力した文字が、リンクの一部にならないようにする
     func didChangeSelection(_ textView: PlatformTextView) {
-        guard !isComposing(textView) else { return }
+        guard !styling, !isComposing(textView) else { return }
+        styling = true
+        defer { styling = false }
+        let storage = storage(of: textView)
+        let selection = selection(in: textView)
+        let lines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
+        if lines != activeLines {
+            activeLines = lines
+            storage.beginEditing()
+            BodyText.decorate(storage, selection: selection)
+            storage.endEditing()
+        }
         textView.typingAttributes = BodyText.baseAttributes
+    }
+
+    private func selection(in textView: PlatformTextView) -> NSRange? {
+        #if os(macOS)
+        textView.window?.firstResponder === textView ? textView.selectedRange() : nil
+        #else
+        textView.isFirstResponder ? textView.selectedRange : nil
+        #endif
     }
 
     #if os(iOS)
@@ -116,8 +141,11 @@ final class EditorController: NSObject {
 
     private func show(_ body: Body, _ contents: [AttachmentID: (data: Data, typeIdentifier: String)],
                       in textView: PlatformTextView) {
+        styling = true
         storage(of: textView).setAttributedString(BodyText.attributedString(for: body) { contents[$0] })
-        textView.typingAttributes = BodyText.baseAttributes
+        styling = false
+        activeLines = nil
+        didChangeSelection(textView)
     }
 
     private func contents(of body: Body) async -> [AttachmentID: (data: Data, typeIdentifier: String)] {

@@ -115,7 +115,7 @@ enum BodyText {
 
     /// 書式を本文が保持する属性だけにし、入力した URL をリンクにする。
     /// 全文を処理する。長い本文で入力の遅延が実測で問題になった時点で、編集した段落だけに限定する
-    static func normalize(_ text: NSMutableAttributedString) {
+    static func normalize(_ text: NSMutableAttributedString, selection: NSRange? = nil) {
         let full = NSRange(location: 0, length: text.length)
         let base = baseAttributes
         text.enumerateAttributes(in: full) { attributes, range, _ in
@@ -124,7 +124,7 @@ enum BodyText {
             if !NSDictionary(dictionary: attributes).isEqual(to: kept) { text.setAttributes(kept, range: range) }
         }
 
-        decorate(text)
+        decorate(text, selection: selection)
         var current: [NSRange: URL] = [:]
         text.enumerateAttribute(.link, in: full) { value, range, _ in
             if let url = url(value), text.attribute(detectedLink, at: range.location, effectiveRange: nil) != nil {
@@ -157,27 +157,55 @@ enum BodyText {
         }
     }
 
-    // 記号は表示文字として残し、TextKit の UTF-16 範囲にだけ属性を適用する。
-    private static func decorate(_ text: NSMutableAttributedString) {
+    static func selectedLines(in string: NSString, selection: NSRange?) -> NSRange? {
+        guard let selection, selection.location <= string.length, selection.length <= string.length - selection.location else { return nil }
+        return string.lineRange(for: selection)
+    }
+
+    // 記号を削除すると選択位置・リンク・添付がずれるため、元の UTF-16 範囲に表示属性だけを付ける。
+    static func decorate(_ text: NSMutableAttributedString, selection: NSRange? = nil) {
         let source = text.string
         let string = source as NSString
         let size = BodyFont.preferredFont(forTextStyle: .body).pointSize
         let code: [NSAttributedString.Key: Any] = [
             .font: BodyFont.monospacedSystemFont(ofSize: size, weight: .regular), .backgroundColor: codeBackground,
         ]
+        let activeLines = selectedLines(in: string, selection: selection)
+        func isActive(_ range: NSRange) -> Bool {
+            activeLines.map { NSIntersectionRange($0, range).length > 0 } ?? false
+        }
+        func mark(_ range: NSRange, visible: Bool, font: BodyFont) {
+            text.addAttributes([.font: visible ? font : BodyFont.systemFont(ofSize: 0.1),
+                                .foregroundColor: visible ? quoteColor : .clear], range: range)
+        }
+        let normal = BodyFont.preferredFont(forTextStyle: .body)
+        let mono = BodyFont.monospacedSystemFont(ofSize: size, weight: .regular)
         var first = true
-        var fenced = false
+        var opening: NSRange?
         var start = 0
         while start < string.length {
             var end = 0, contentsEnd = 0
             string.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
             let range = NSRange(location: start, length: contentsEnd - start)
+            let paragraphRange = NSRange(location: start, length: end - start)
             start = end
             let line = string.substring(with: range)
             let fence = line.hasPrefix("```")
-            if fenced || fence {
-                text.addAttributes(code, range: range)
-                if fence { fenced.toggle() }
+            if opening != nil || fence {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.firstLineHeadIndent = 14
+                paragraph.headIndent = 14
+                paragraph.tailIndent = -14
+                if opening == nil { paragraph.paragraphSpacingBefore = 8 }
+                if opening != nil && fence { paragraph.paragraphSpacing = 8 }
+                text.addAttribute(.paragraphStyle, value: paragraph, range: paragraphRange)
+                text.addAttributes(code, range: paragraphRange)
+                if let begin = opening, fence {
+                    let visible = isActive(NSUnionRange(begin, paragraphRange))
+                    mark(begin, visible: visible, font: mono)
+                    mark(range, visible: visible, font: mono)
+                    opening = nil
+                } else if fence { opening = range }
                 first = false
                 continue
             }
@@ -187,16 +215,31 @@ enum BodyText {
             first = false
             if let heading { text.addAttribute(.font, value: BodyFont.boldSystemFont(ofSize: heading), range: range) }
             let quote = line.hasPrefix("> ")
+            let visible = isActive(paragraphRange)
             if quote || line.hasPrefix("- ") || line.hasPrefix("* ") {
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.firstLineHeadIndent = 12
                 paragraph.headIndent = quote ? 12 : 26
                 text.addAttribute(.paragraphStyle, value: paragraph, range: range)
-                if quote { text.addAttribute(.foregroundColor, value: quoteColor, range: range) }
+                if quote {
+                    text.addAttributes([.foregroundColor: quoteColor, .backgroundColor: codeBackground], range: range)
+                }
+            }
+            if let prefix = ["### ", "## ", "# ", "> "].first(where: line.hasPrefix) {
+                mark(NSRange(location: range.location, length: prefix.utf16.count), visible: visible,
+                     font: heading.map { BodyFont.boldSystemFont(ofSize: $0) } ?? normal)
             }
             for match in inlineCode.matches(in: source, range: range) {
                 text.addAttributes(code, range: match.range)
+                for index in [match.range.location, NSMaxRange(match.range) - 1] {
+                    mark(NSRange(location: index, length: 1), visible: visible, font: mono)
+                }
             }
+        }
+        if let begin = opening {
+            // 閉じていないフェンスでは、末尾の空行にある挿入点もブロック内。
+            let active = activeLines.map { NSMaxRange($0) > begin.location } ?? false
+            mark(begin, visible: active, font: mono)
         }
     }
 

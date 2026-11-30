@@ -77,6 +77,31 @@ struct SettingsAndGroupingTests {
     }
 
     @MainActor
+    @Test func automationLabelsStartWithThreeDistinctSlots() {
+        let suite = "NotaLabels-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.automationLabels.map(\.id) == ["auto-1", "auto-2", "auto-3"])
+        #expect(settings.label(for: "unknown")?.name == "unknown")
+        #expect(settings.label(for: nil) == nil)
+    }
+
+    @MainActor
+    @Test func customLabelPersistsWithoutOverwritingOtherSlots() {
+        let suite = "NotaLabels-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let custom = AutomationLabel(id: "review", name: "確認", symbol: "star.fill", colorName: "赤")
+        settings.setLabel(custom, at: 1)
+        settings.setLabel(custom, at: 0) // 重複 ID は保存しない。
+        let loaded = AppSettings(defaults: defaults)
+        #expect(loaded.automationLabels == [AutomationLabel.presets[0], custom, AutomationLabel.presets[2]])
+        #expect(loaded.label(for: custom.id) == custom)
+    }
+
+    @MainActor
     @Test func appSettingsPersistsDateFormatToUserDefaults() {
         let suiteName = "NotaSettingsTest-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

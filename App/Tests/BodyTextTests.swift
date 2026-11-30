@@ -44,7 +44,7 @@ struct BodyTextTests {
         let source = " \r\n題名📝\n# 一\n## 二\n### 三\n本文"
         let body = Body([.text(source)])
         let text = BodyText.attributedString(for: body) { _ in nil }
-        for (token, size) in [("題名", 22), ("# 一", 22), ("## 二", 20), ("### 三", 18)] {
+        for (token, size) in [("題名", 22), ("一", 22), ("二", 20), ("三", 18)] {
             let index = (source as NSString).range(of: token).location
             let font = try #require(text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
             #expect(font.pointSize == CGFloat(size) && font.fontDescriptor.symbolicTraits.contains(.bold))
@@ -59,7 +59,7 @@ struct BodyTextTests {
             let index = (text.string as NSString).range(of: marker).location
             let paragraph = try #require(text.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle)
             #expect(paragraph.headIndent > 0)
-            if marker == "> " { #expect(text.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor == .secondaryLabelColor) }
+            if marker == "> " { #expect(text.attribute(.foregroundColor, at: index + 2, effectiveRange: nil) as? NSColor == .secondaryLabelColor) }
         }
         text.deleteCharacters(in: NSRange(location: 3, length: 2))
         BodyText.normalize(text)
@@ -69,7 +69,7 @@ struct BodyTextTests {
     @Test func fencedAndInlineCodeKeepDelimitersAndStopAtTheirBoundaries() throws {
         let source = "題名\n```swift\n# コード\n```\n本文 `let 📝` 続き"
         let text = NSMutableAttributedString(string: source)
-        BodyText.normalize(text)
+        BodyText.normalize(text, selection: NSRange(location: 0, length: text.length))
         for token in ["```swift", "# コード", "`let 📝`", "続き"] {
             let index = (source as NSString).range(of: token).location
             let font = try #require(text.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
@@ -77,6 +77,42 @@ struct BodyTextTests {
             #expect((text.attribute(.backgroundColor, at: index, effectiveRange: nil) != nil) == (token != "続き"))
         }
         #expect(BodyText.body(from: text) == Body([.text(source)]))
+    }
+
+    @Test func syntaxVisibilityFollowsSelectedLinesWithoutEditingSource() throws {
+        let source = "📝\r\n# 一\n## 二\n### 三\n> 引用 `code`\n本文"
+        let ns = source as NSString
+        let body = Body([.text(source)])
+        let text = BodyText.attributedString(for: body) { _ in nil }
+        let tokens = ["# 一", "## 二", "### 三", "> 引用", "`code", "`\n"]
+        for selection in [ns.range(of: "三\n> 引用"), NSRange(location: ns.range(of: "一").location, length: 0)] {
+            BodyText.decorate(text, selection: selection)
+            for (i, token) in tokens.enumerated() {
+                let at = ns.range(of: token).location
+                let visible = selection.length == 0 ? i == 0 : i >= 2
+                let color = text.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor
+                let font = try #require(text.attribute(.font, at: at, effectiveRange: nil) as? NSFont)
+                #expect(color == (visible ? .secondaryLabelColor : .clear))
+                #expect((font.pointSize > 1) == visible)
+            }
+            #expect(BodyText.body(from: text) == body)
+        }
+    }
+
+    @Test func fencesFollowBlockSelectionIncludingUnclosedBlockAtEnd() {
+        let source = "```swift\nlet a\n```\n本文\n```\n未完\n"
+        let ns = source as NSString
+        let text = NSMutableAttributedString(string: source)
+        for (selection, expected) in [(ns.range(of: "let"), [true, true, false]),
+                                      (ns.range(of: "本文"), [false, false, false]),
+                                      (NSRange(location: ns.length, length: 0), [false, false, true])] {
+            BodyText.normalize(text, selection: selection)
+            for (i, token) in ["swift", "```\n本文", "```\n未完"].enumerated() {
+                let color = text.attribute(.foregroundColor, at: ns.range(of: token).location, effectiveRange: nil) as? NSColor
+                #expect(color == (expected[i] ? .secondaryLabelColor : .clear))
+            }
+            #expect(text.string == source)
+        }
     }
 
     @Test func pastePrefersMarkdownSourceUnlessRichContentCarriesAnImage() {

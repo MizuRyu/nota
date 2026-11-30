@@ -33,13 +33,13 @@ struct NoteSections: View {
                             .contextMenu {
                                 pin(note)
                                 move(note)
-                                AgentFlagButton(library: library, id: note.id, flag: note.agentFlag)
+                                AutomationLabelMenu(library: library, id: note.id, flag: note.agentFlag)
                                 delete(note)
                             }
                             .swipeActions(edge: .leading, allowsFullSwipe: false) {
                                 pin(note)
                                 move(note)
-                                AgentFlagButton(library: library, id: note.id, flag: note.agentFlag)
+                                AutomationLabelMenu(library: library, id: note.id, flag: note.agentFlag)
                             }
                             .swipeActions { delete(note) }
                     }
@@ -60,10 +60,11 @@ struct NoteSections: View {
     }
 
     @ViewBuilder private func row(_ note: Note) -> some View {
+        let row = NoteRow(note: note, dateFormat: dateFormat, showsFolder: library.folderFilter == .all)
         #if os(iOS)
-        NavigationLink(value: note.id) { NoteRow(note: note, dateFormat: dateFormat) }
+        NavigationLink(value: note.id) { row }
         #else
-        NoteRow(note: note, dateFormat: dateFormat).tag(note.id)
+        row.tag(note.id)
         #endif
     }
 
@@ -82,16 +83,32 @@ struct NoteSections: View {
     }
 }
 
-struct AgentFlagButton: View {
+struct AutomationLabelMenu: View {
+    @Environment(AppSettings.self) private var settings
     let library: Library
     let id: NoteID
     let flag: String?
 
     var body: some View {
-        let on = flag == "memo-night"
-        Button(on ? "memo-night 印を解除" : "memo-night 印を付ける", systemImage: on ? "moon.fill" : "moon") {
-            library.updateMetadata(for: id, agentFlag: .some(on ? nil : "memo-night"))
+        let current = settings.label(for: flag)
+        Menu {
+            Picker("ラベル", selection: Binding(get: { flag }, set: { library.updateMetadata(for: id, agentFlag: .some($0)) })) {
+                Text("ラベルなし").tag(String?.none)
+                if let current, !settings.automationLabels.contains(current) {
+                    Label(current.name, systemImage: current.symbol).tag(Optional(current.id))
+                }
+                ForEach(settings.automationLabels) { label in
+                    Label(label.name, systemImage: label.symbol).foregroundStyle(label.color).tag(Optional(label.id))
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "tag")
+                Text(current?.name ?? "ラベル").lineLimit(1)
+            }
         }
+        .tint(current?.color)
     }
 }
 

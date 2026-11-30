@@ -13,6 +13,7 @@ struct NotaApp: App {
             switch delegate.launch {
             case .success(let session):
                 LibraryView(library: session.library, settings: settings)
+                    .environment(settings)
                     .tint(.notaAmber)
             case .failure(let error):
                 Text("保存の層を開けません\n\(String(describing: error))").padding()
@@ -21,7 +22,7 @@ struct NotaApp: App {
         .defaultSize(width: 900, height: 600)
         .commands {
             let session = try? delegate.launch.get()
-            LibraryCommands()
+            LibraryCommands(settings: settings)
             CommandGroup(replacing: .newItem) {
                 Button("新規メモ") {
                     guard let library = session?.library else { return }
@@ -115,6 +116,7 @@ private extension FocusedValues {
 }
 
 private struct LibraryCommands: Commands {
+    let settings: AppSettings
     @FocusedValue(\.sidebarActions) private var actions
 
     var body: some Commands {
@@ -131,14 +133,11 @@ private struct LibraryCommands: Commands {
                 guard let library, let id = library.selection else { return }
                 Task { if let note = await library.note(id) { library.updateMetadata(for: id, isPinned: !note.isPinned) } }
             }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(library?.selection == nil)
-            Button("memo-night 印を切り替える") {
-                guard let library, let id = library.selection else { return }
-                Task {
-                    if let note = await library.note(id) {
-                        library.updateMetadata(for: id, agentFlag: .some(note.agentFlag == "memo-night" ? nil : "memo-night"))
-                    }
-                }
-            }.keyboardShortcut("m", modifiers: [.command, .shift]).disabled(library?.selection == nil)
+            if let library, let id = library.selection {
+                AutomationLabelMenu(library: library, id: id, flag: library.notes.first { $0.id == id }?.agentFlag)
+                    .environment(settings)
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+            }
         }
     }
 }
@@ -164,10 +163,14 @@ private struct LibraryView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(library.folderFilter.title).font(.title2.bold())
                     Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ").font(.caption).foregroundStyle(.secondary)
-                    TextField("検索", text: $library.query).textFieldStyle(.roundedBorder)
-                        .focused($searching)
-                        .onChange(of: searchRequest) { searching = true }
-                        .onAppear { if searchRequest != 0 { searching = true } }
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                        TextField("検索", text: $library.query).textFieldStyle(.plain)
+                            .focused($searching)
+                            .onChange(of: searchRequest) { searching = true }
+                            .onAppear { if searchRequest != 0 { searching = true } }
+                    }
+                    .padding(6).background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
                 }.padding(12)
             }
             .accountMismatchNotice(library)

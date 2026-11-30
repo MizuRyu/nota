@@ -19,6 +19,7 @@ struct NotaApp: App {
             switch launch {
             case .success(let library):
                 LibraryView(library: library, settings: settings)
+                    .environment(settings)
                     .tint(.notaAmber)
             case .failure(let error):
                 Text("保存の層を開けません\n\(String(describing: error))").padding()
@@ -79,7 +80,7 @@ private struct LibraryView: View {
                             }
                         }
                 }
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
             }
         }
         .failureAlert(library)

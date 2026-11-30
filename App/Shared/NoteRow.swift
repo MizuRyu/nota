@@ -3,7 +3,9 @@ import SwiftUI
 
 struct NoteRow: View {
     let note: Note
-    var dateFormat: DateDisplayFormat = .relative
+    let dateFormat: DateDisplayFormat
+    let showsFolder: Bool
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -12,9 +14,10 @@ struct NoteRow: View {
                     Text("衝突の複製").foregroundStyle(.orange)
                 }
                 Text(note.body.title.isEmpty ? "新規メモ" : note.body.title)
-                if let flag = note.agentFlag {
-                    Text(flag).font(.caption2).padding(.horizontal, 4)
-                        .background(.tint.opacity(0.15), in: Capsule())
+                if let label = settings.label(for: note.agentFlag) {
+                    Label(label.name, systemImage: label.symbol).font(.caption2).padding(.horizontal, 4)
+                        .foregroundStyle(label.color)
+                        .background(label.color.opacity(0.15), in: Capsule())
                 }
             }
             .font(.headline)
@@ -27,8 +30,10 @@ struct NoteRow: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(1)
-            Label(note.folder ?? "メモ", systemImage: "folder")
-                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if showsFolder {
+                Label(note.folder ?? "メモ", systemImage: "folder")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
         .padding(.vertical, 2).padding(.horizontal, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
