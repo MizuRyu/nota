@@ -82,7 +82,7 @@ struct SettingsAndGroupingTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
-        #expect(settings.automationLabels.map(\.id) == ["auto-1", "auto-2", "auto-3"])
+        #expect(settings.automationLabels.map(\.id) == ["label1", "label2", "label3"])
         #expect(settings.label(for: "unknown")?.name == "unknown")
         #expect(settings.label(for: nil) == nil)
     }
@@ -123,11 +123,13 @@ struct SettingsAndGroupingTests {
 
         let settings = AppSettings(defaults: defaults)
         #expect(settings.startStyle == .title)
+        #expect(settings.tabIndentSpaces == 2)
         #expect(settings.commandTrigger == ";")
         #expect(!settings.quickCommands.isEmpty)
         #expect(settings.mcpAllowWrite == false)
 
         settings.startStyle = .body
+        settings.tabIndentSpaces = 4
         settings.commandTrigger = "/"
         let customCmd = QuickCommand(keyword: "mtg", title: "議事録", symbol: "doc.text", action: .insertText("## 議事録\n"))
         settings.upsertQuickCommand(customCmd)
@@ -140,6 +142,7 @@ struct SettingsAndGroupingTests {
 
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.startStyle == .body)
+        #expect(reloaded.tabIndentSpaces == 4)
         #expect(reloaded.commandTrigger == "/")
         #expect(reloaded.quickCommands.contains(where: { $0.keyword == "mtg" }))
         #expect(reloaded.binding(for: .togglePin) == customShortcut)
@@ -147,5 +150,8 @@ struct SettingsAndGroupingTests {
         #expect(reloaded.mcpAllowWrite == true)
         #expect(reloaded.mcpClaudeCodeSnippet.contains("/opt/bin/nota-mcp --allow-write"))
         #expect(reloaded.mcpCodexSnippet.contains("--allow-write"))
+        #expect(reloaded.mcpGeminiCLISnippet.contains("/opt/bin/nota-mcp"))
+        #expect(reloaded.mcpOpenCodeSnippet.contains("/opt/bin/nota-mcp"))
+        #expect(reloaded.mcpAgentPrompt.contains("nota_list_notes"))
     }
 }

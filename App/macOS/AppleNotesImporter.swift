@@ -46,13 +46,22 @@ final class AppleNotesImporter {
         }
     }
 
+    static let lastImportedAtKey = "nota.lastAppleNotesImportAt"
+
     private(set) var isRunning = false
     private(set) var lastResult = "取り込み: 未実行"
+    private(set) var lastImportedAt: Date?
     @ObservationIgnored private let library: Library
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var runningTask: Task<Void, Never>?
 
-    init(library: Library) {
+    init(library: Library, defaults: UserDefaults = .standard) {
         self.library = library
+        self.defaults = defaults
+        let timestamp = defaults.double(forKey: Self.lastImportedAtKey)
+        if timestamp > 0 {
+            self.lastImportedAt = Date(timeIntervalSince1970: timestamp)
+        }
     }
 
     func run() async {
@@ -87,6 +96,9 @@ final class AppleNotesImporter {
                 return await Self.importNotes(rawNotes, into: store)
             }.value
             await library.refreshAfterImport()
+            let finishedAt = Date.now
+            lastImportedAt = finishedAt
+            defaults.set(finishedAt.timeIntervalSince1970, forKey: Self.lastImportedAtKey)
             lastResult = Self.formatSummary(summary, at: time)
         } catch {
             lastResult = "取り込み \(time): 失敗"

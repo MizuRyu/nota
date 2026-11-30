@@ -65,6 +65,75 @@ final class Library {
         selection = id
     }
 
+    /// 全書式を確認できるビューワーサンプルメモを作成して選択する
+    func newSampleNote() async throws {
+        flush()
+        let id = NoteID()
+        let filter = folderFilter
+        let body = Self.viewerSampleBody
+        try await enqueue { store in
+            _ = try await store.save(body, for: id, basedOn: nil)
+            if case .folder(let name?) = filter { try await store.updateMetadata(for: id, folder: name) }
+        }.value
+        selection = id
+    }
+
+    /// 初回のみ全書式サンプルメモを 1 枚だけ追加する（削除後に再生成はしない）
+    func seedViewerSampleIfNeeded(defaults: UserDefaults = .standard) {
+        let key = "nota.seededViewerSample.v1"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        Task { try? await newSampleNote() }
+    }
+
+    static let viewerSampleBody = Body([
+        .text("""
+        Nota 書式サンプル（全スタイル確認用）
+
+        このメモは Nota が対応するすべての Markdown 装飾と編集 UX を 1 枚で確認するためのサンプルです。カーソルを置いた行だけ生の Markdown 記号が表示され、それ以外の行はライブプレビューで描画されます。
+
+        # 見出し 1（H1）
+        ## 見出し 2（H2）
+        ### 見出し 3（H3）
+
+        ## 箇条書きリスト（3 段階ネスト・Tab / Shift+Tab 対応）
+        - 第 1 階層（黒丸）
+          - 第 2 階層（白丸）
+            - 第 3 階層（四角）
+              - 第 4 階層（ループ）
+        - 改行で次の項目を自動継続、空項目で Enter するとリスト終了
+
+        ## チェックリスト（クリック / タップで切替）
+        - [ ] 未完了タスク（ボックスをクリックして完了にできます）
+        - [x] 完了済みタスク（打ち消し線と琥珀色チェック）
+          - [ ] ネストされたサブタスク
+
+        ## 番号付きリスト
+        1. 最初のステップ
+        2. 改行すると自動で次の番号になります
+        3. 空行で Enter すると解除されます
+
+        ## 引用ブロック
+        > 引用ブロックは左端を通常本文と揃え、左マージン外側に縦バーを描画します。
+        > 複数行の引用も Enter でそのまま続けられます。
+
+        ## インラインコードとコードブロック
+        本文中で `nota_list_notes` や `;h1` のようにインラインコードを記述できます。
+
+        ```swift
+        struct NotaSample {
+            let name = "Nota"
+            func greet() -> String { "Hello, \\(name)!" }
+        }
+        ```
+
+        ## リンクとクイックコマンド
+        URL は自動でリンクになります: 
+        """),
+        .link(text: "https://modelcontextprotocol.io", url: URL(string: "https://modelcontextprotocol.io")!),
+        .text("\n\n行頭または空白のあとで `;` を入力するか、`⌘K` を押すとコマンドパレットが開きます。\n---\n"),
+    ])
+
     func updateMetadata(for id: NoteID, isPinned: Bool? = nil, folder: String?? = nil, agentFlag: String?? = nil) {
         write { [self] store in
             guard let change = try await store.updateMetadata(for: id, isPinned: isPinned, folder: folder, agentFlag: agentFlag),

@@ -60,10 +60,11 @@ struct NoteSections: View {
     }
 
     @ViewBuilder private func row(_ note: Note) -> some View {
-        let row = NoteRow(note: note, dateFormat: dateFormat, showsFolder: library.folderFilter == .all)
         #if os(iOS)
+        let row = NoteRow(note: note, dateFormat: dateFormat, showsFolder: library.folderFilter == .all)
         NavigationLink(value: note.id) { row }
         #else
+        let row = NoteRow(note: note, dateFormat: dateFormat, showsFolder: false)
         row.tag(note.id)
         #endif
     }

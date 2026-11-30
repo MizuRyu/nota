@@ -116,12 +116,17 @@ struct BodyTextTests {
         let nextTodo = try #require(BodyText.handleReturn(in: checked, selection: NSRange(location: checked.length, length: 0)))
         #expect(nextTodo.replacementText == "\n- [ ] ")
 
-        // Tab / Shift+Tab でインデント増減
+        // Tab / Shift+Tab でインデント増減（2 スペースと 4 スペース）
         let indented = try #require(BodyText.handleTab(in: bullet, selection: NSRange(location: bullet.length, length: 0), shift: false))
         #expect(indented.replacementText == "  " && indented.newSelection.location == bullet.length + 2)
+        let indented4 = try #require(BodyText.handleTab(in: bullet, selection: NSRange(location: bullet.length, length: 0), shift: false, indentSpaces: 4))
+        #expect(indented4.replacementText == "    " && indented4.newSelection.location == bullet.length + 4)
         let nested = "  - 項目" as NSString
         let outdented = try #require(BodyText.handleTab(in: nested, selection: NSRange(location: nested.length, length: 0), shift: true))
         #expect(outdented.replacementRange == NSRange(location: 0, length: 2) && outdented.replacementText == "")
+        let nested4 = "    - 項目" as NSString
+        let outdented4 = try #require(BodyText.handleTab(in: nested4, selection: NSRange(location: nested4.length, length: 0), shift: true, indentSpaces: 4))
+        #expect(outdented4.replacementRange == NSRange(location: 0, length: 4) && outdented4.replacementText == "")
 
         // チェックボックストグル
         let toggled = try #require(BodyText.toggleCheckbox(at: 0, in: "- [ ] 未完了" as NSString))

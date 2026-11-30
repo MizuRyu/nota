@@ -39,6 +39,10 @@ final class EditorController: NSObject {
         settings?.startStyle ?? .title
     }
 
+    private var indentSpaces: Int {
+        settings?.tabIndentSpaces ?? 2
+    }
+
     init(library: Library, session: EditSession, settings: AppSettings? = nil) {
         self.library = library
         self.session = session
@@ -59,7 +63,7 @@ final class EditorController: NSObject {
         let storage = storage(of: textView)
         let selection = selection(in: textView)
         storage.beginEditing()
-        BodyText.decorate(storage, selection: selection, startStyle: startStyle)
+        BodyText.decorate(storage, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces)
         storage.endEditing()
         #if os(macOS)
         textView.needsDisplay = true
@@ -114,7 +118,7 @@ final class EditorController: NSObject {
         let selection = selection(in: textView)
         activeLines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
         storage.beginEditing()
-        BodyText.normalize(storage, selection: selection, startStyle: startStyle)
+        BodyText.normalize(storage, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces)
         storage.endEditing()
         #if os(macOS)
         textView.needsDisplay = true
@@ -170,7 +174,7 @@ final class EditorController: NSObject {
         }
         let storage = storage(of: textView)
         let current = currentSelection(in: textView)
-        guard let edit = BodyText.handleTab(in: storage.string as NSString, selection: current, shift: shift) else { return false }
+        guard let edit = BodyText.handleTab(in: storage.string as NSString, selection: current, shift: shift, indentSpaces: indentSpaces) else { return false }
         applyEdit(edit, to: textView)
         return true
     }
@@ -378,7 +382,7 @@ final class EditorController: NSObject {
     private func show(_ body: Body, _ contents: [AttachmentID: (data: Data, typeIdentifier: String)],
                       in textView: PlatformTextView) {
         styling = true
-        storage(of: textView).setAttributedString(BodyText.attributedString(for: body, startStyle: startStyle) { contents[$0] })
+        storage(of: textView).setAttributedString(BodyText.attributedString(for: body, startStyle: startStyle, indentSpaces: indentSpaces) { contents[$0] })
         styling = false
         activeLines = nil
         didChangeSelection(textView)

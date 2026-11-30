@@ -263,9 +263,9 @@ struct AutomationLabel: Codable, Hashable, Identifiable {
     var colorName: String
 
     static let presets = [
-        Self(id: "auto-1", name: "AI 処理", symbol: "sparkles", colorName: "紫"),
-        Self(id: "auto-2", name: "夜間処理", symbol: "bolt.fill", colorName: "青"),
-        Self(id: "auto-3", name: "あとで整理", symbol: "tag.fill", colorName: "緑"),
+        Self(id: "label1", name: "label1", symbol: "sparkles", colorName: "紫"),
+        Self(id: "label2", name: "label2", symbol: "bolt.fill", colorName: "青"),
+        Self(id: "label3", name: "label3", symbol: "tag.fill", colorName: "緑"),
     ]
     static let symbols = ["sparkles", "bolt.fill", "tag.fill", "tray.fill", "bookmark.fill", "star.fill"]
     static let colors: [String: Color] = ["紫": .purple, "青": .blue, "緑": .green, "橙": .orange, "赤": .red]
@@ -291,6 +291,7 @@ struct AutomationLabel: Codable, Hashable, Identifiable {
 final class AppSettings {
     static let dateFormatKey = "nota.dateDisplayFormat"
     static let startStyleKey = "nota.startStyle"
+    static let tabIndentSpacesKey = "nota.tabIndentSpaces"
     static let commandTriggerKey = "nota.commandTrigger"
     static let quickCommandsKey = "nota.quickCommands"
     static let shortcutsKey = "nota.shortcuts"
@@ -329,6 +330,18 @@ final class AppSettings {
         didSet {
             guard startStyle != oldValue else { return }
             persist(startStyle.rawValue, forKey: Self.startStyleKey, sync: true)
+        }
+    }
+
+    var tabIndentSpaces: Int {
+        didSet {
+            let clamped = (tabIndentSpaces == 4) ? 4 : 2
+            if tabIndentSpaces != clamped {
+                tabIndentSpaces = clamped
+                return
+            }
+            guard tabIndentSpaces != oldValue else { return }
+            persist(tabIndentSpaces, forKey: Self.tabIndentSpacesKey, sync: true)
         }
     }
 
@@ -430,22 +443,47 @@ final class AppSettings {
         #endif
     }
 
+    private var resolvedMCPPath: String {
+        let trimmed = mcpBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? Self.defaultMCPBinaryPath : trimmed
+    }
+
     var mcpClaudeCodeSnippet: String {
-        let path = mcpBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultMCPBinaryPath : mcpBinaryPath
         let writeArg = mcpAllowWrite ? " --allow-write" : ""
-        return "claude mcp add --scope user --transport stdio nota -- \(path)\(writeArg)"
+        return "claude mcp add --scope user --transport stdio nota -- \(resolvedMCPPath)\(writeArg)"
     }
 
     var mcpCodexSnippet: String {
-        let path = mcpBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultMCPBinaryPath : mcpBinaryPath
         let args = mcpAllowWrite ? "[\"--allow-write\"]" : "[]"
-        return "[mcp_servers.nota]\ncommand = \"\(path)\"\nargs = \(args)"
+        return "[mcp_servers.nota]\ncommand = \"\(resolvedMCPPath)\"\nargs = \(args)"
     }
 
-    var mcpMuseSnippet: String {
-        let path = mcpBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultMCPBinaryPath : mcpBinaryPath
+    var mcpGeminiCLISnippet: String {
         let args = mcpAllowWrite ? "[\"--allow-write\"]" : "[]"
-        return "{\n  \"mcpServers\": {\n    \"nota\": { \"command\": \"\(path)\", \"args\": \(args) }\n  }\n}"
+        return "{\n  \"mcpServers\": {\n    \"nota\": { \"command\": \"\(resolvedMCPPath)\", \"args\": \(args) }\n  }\n}"
+    }
+
+    var mcpOpenCodeSnippet: String {
+        let commandList = mcpAllowWrite ? "[\"\(resolvedMCPPath)\", \"--allow-write\"]" : "[\"\(resolvedMCPPath)\"]"
+        return "{\n  \"mcp\": {\n    \"nota\": { \"type\": \"local\", \"command\": \(commandList) }\n  }\n}"
+    }
+
+    var mcpAgentPrompt: String {
+        let mode = mcpAllowWrite ? "読み書き（--allow-write 有効）" : "読み取り専用"
+        let argsText = mcpAllowWrite ? "[\"--allow-write\"]" : "[]"
+        return """
+        Nota の MCP サーバーをこの環境へ接続してください。
+
+        - サーバー名: nota
+        - 方式: stdio
+        - 実行ファイル: \(resolvedMCPPath)
+        - 引数: \(argsText)（モード: \(mode)）
+        - エクスポート参照先: ~/.local/share/nota/export
+
+        手順:
+        1. あなたが動作しているクライアント（Claude Code / Codex / Gemini CLI / OpenCode 等）の設定ファイルへ上記 stdio MCP サーバーを登録してください。
+        2. 登録後、`nota_list_notes` を呼び出して接続とメモ一覧取得が成功することを確認してください。
+        """
     }
 
     var isCloudSyncEnabled: Bool {
@@ -478,6 +516,10 @@ final class AppSettings {
         self.dateFormat = raw.flatMap(DateDisplayFormat.init(rawValue:)) ?? .relative
         let startRaw = cloud.string(forKey: Self.startStyleKey) ?? defaults.string(forKey: Self.startStyleKey)
         self.startStyle = startRaw.flatMap(NoteStartStyle.init(rawValue:)) ?? .title
+        let cloudIndent = Int(cloud.longLong(forKey: Self.tabIndentSpacesKey))
+        let localIndent = defaults.integer(forKey: Self.tabIndentSpacesKey)
+        let indentRaw = cloudIndent > 0 ? cloudIndent : localIndent
+        self.tabIndentSpaces = (indentRaw == 4) ? 4 : 2
         let triggerRaw = cloud.string(forKey: Self.commandTriggerKey) ?? defaults.string(forKey: Self.commandTriggerKey)
         self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         if let data = cloud.data(forKey: Self.labelsKey), let labels = AutomationLabel.decode(data) {
@@ -515,6 +557,8 @@ final class AppSettings {
         self.dateFormat = raw.flatMap(DateDisplayFormat.init(rawValue:)) ?? .relative
         let startRaw = defaults.string(forKey: Self.startStyleKey)
         self.startStyle = startRaw.flatMap(NoteStartStyle.init(rawValue:)) ?? .title
+        let indentRaw = defaults.integer(forKey: Self.tabIndentSpacesKey)
+        self.tabIndentSpaces = (indentRaw == 4) ? 4 : 2
         let triggerRaw = defaults.string(forKey: Self.commandTriggerKey)
         self.commandTrigger = (triggerRaw?.count == 1 ? triggerRaw : nil) ?? ";"
         #endif
@@ -553,6 +597,9 @@ final class AppSettings {
         }
         if let raw = cloudStore?.string(forKey: Self.startStyleKey), let updated = NoteStartStyle(rawValue: raw) {
             startStyle = updated
+        }
+        if let cloudIndent = cloudStore?.longLong(forKey: Self.tabIndentSpacesKey), cloudIndent > 0 {
+            tabIndentSpaces = (Int(cloudIndent) == 4) ? 4 : 2
         }
         if let raw = cloudStore?.string(forKey: Self.commandTriggerKey), raw.count == 1 {
             commandTrigger = raw
@@ -623,9 +670,15 @@ struct SettingsView: View {
             ShortcutsSettingsTab(settings: settings)
                 .tabItem { Label("ショートカット", systemImage: "keyboard") }
             MCPSettingsTab(settings: settings, exportStatus: exportStatus, onExportNow: onExportNow)
-                .tabItem { Label("MCP", systemImage: "point.3.connected.trianglepath.dotted") }
+                .tabItem {
+                    Label {
+                        Text("MCP")
+                    } icon: {
+                        Image("mcp-icon")
+                    }
+                }
         }
-        .frame(width: 540, height: 500)
+        .frame(width: 560, height: 540)
         #else
         Form {
             GeneralSettingsSection(settings: settings)
@@ -660,6 +713,10 @@ private struct GeneralSettingsSection: View {
             Text("「タイトル」を選んでいる場合でも、1 行目を空行にして改行すると 2 行目から通常の本文スタイルで入力できます。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Picker("タブのインデント幅", selection: $settings.tabIndentSpaces) {
+                Text("2 スペース").tag(2)
+                Text("4 スペース").tag(4)
+            }
         } header: {
             Text("表示と入力")
         } footer: {
@@ -756,28 +813,6 @@ private struct QuickCommandsSettingsSection: View {
         }
 
         Section {
-            ForEach(settings.quickCommands) { command in
-                HStack(spacing: 10) {
-                    Image(systemName: command.displaySymbol(labels: settings.automationLabels))
-                        .foregroundStyle(Color.notaAmber)
-                        .frame(width: 18)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(command.displayTitle(labels: settings.automationLabels))
-                        Text("\(settings.commandTrigger)\(command.keyword)  ·  \(command.action.kindLabel)")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(role: .destructive) {
-                        settings.removeQuickCommand(id: command.id)
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("削除")
-                }
-            }
-
             if adding {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("キーワード（例: memo, todo）", text: $newKeyword)
@@ -815,6 +850,28 @@ private struct QuickCommandsSettingsSection: View {
                     Spacer()
                     Button("初期設定に戻す") { settings.resetQuickCommands() }
                         .foregroundStyle(.secondary)
+                }
+            }
+
+            ForEach(settings.quickCommands) { command in
+                HStack(spacing: 10) {
+                    Image(systemName: command.displaySymbol(labels: settings.automationLabels))
+                        .foregroundStyle(Color.notaAmber)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(command.displayTitle(labels: settings.automationLabels))
+                        Text("\(settings.commandTrigger)\(command.keyword)  ·  \(command.action.kindLabel)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(role: .destructive) {
+                        settings.removeQuickCommand(id: command.id)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("削除")
                 }
             }
         } header: {
@@ -879,6 +936,8 @@ private struct GeneralSettingsTab: View {
                     HStack(spacing: 8) {
                         Button("Apple メモから取り込む") { Task { await importer.run() } }
                             .disabled(importer.isRunning)
+                        if importer.isRunning { ProgressView().controlSize(.small) }
+                        Spacer()
                         Button {
                             showingImportHelp.toggle()
                         } label: {
@@ -886,6 +945,7 @@ private struct GeneralSettingsTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .padding(.trailing, 4)
                         .help("macOS 純正「メモ」の本文・フォルダを Nota へ複製します（元のメモは変更されません）。")
                         .popover(isPresented: $showingImportHelp, arrowEdge: .trailing) {
                             VStack(alignment: .leading, spacing: 6) {
@@ -898,7 +958,15 @@ private struct GeneralSettingsTab: View {
                             .padding(12)
                             .frame(width: 280)
                         }
-                        if importer.isRunning { ProgressView().controlSize(.small) }
+                    }
+                    LabeledContent("最終取り込み日") {
+                        if let date = importer.lastImportedAt {
+                            Text(DateDisplayFormat.ymdTime.format(date))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("未取り込み")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Text(importer.lastResult).font(.caption).foregroundStyle(.secondary)
                 } else {
@@ -1124,7 +1192,18 @@ private struct MCPSettingsTab: View {
             Section("クライアント接続設定（クリックでコピー）") {
                 snippetRow(name: "Claude Code", text: settings.mcpClaudeCodeSnippet)
                 snippetRow(name: "Codex (~/.codex/config.toml)", text: settings.mcpCodexSnippet)
-                snippetRow(name: "Muse (~/.config/muse/settings.json)", text: settings.mcpMuseSnippet)
+                snippetRow(name: "Gemini CLI (~/.gemini/settings.json)", text: settings.mcpGeminiCLISnippet)
+                snippetRow(name: "OpenCode (opencode.json)", text: settings.mcpOpenCodeSnippet)
+            }
+
+            Section {
+                snippetRow(name: "AI エージェント接続用プロンプト", text: settings.mcpAgentPrompt)
+            } header: {
+                Text("そのまま貼り付けられる接続指示書")
+            } footer: {
+                Text("お使いの AI エージェントにそのまま貼り付けると、現在のパスと権限設定で Nota MCP を接続できます。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

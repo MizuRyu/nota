@@ -40,7 +40,7 @@ struct NoteText: View {
                 .background(.bar)
             }
             if let controller {
-                NativeNoteText(controller: controller, timestamp: timestamp, startStyle: settings.startStyle)
+                NativeNoteText(controller: controller, timestamp: timestamp, startStyle: settings.startStyle, tabIndentSpaces: settings.tabIndentSpaces)
             } else {
                 Color.clear
             }
@@ -103,6 +103,7 @@ private struct NativeNoteText: UIViewRepresentable {
     let controller: EditorController
     let timestamp: String
     let startStyle: NoteStartStyle
+    let tabIndentSpaces: Int
     func makeCoordinator() -> EditorController { controller }
 
     func makeUIView(context: Context) -> UITextView {
@@ -130,6 +131,7 @@ private struct NativeNoteText: UIViewRepresentable {
                                      header.centerXAnchor.constraint(equalTo: textView.frameLayoutGuide.centerXAnchor)])
         textView.textContainerInset = UIEdgeInsets(top: 36 + header.font.lineHeight, left: 16, bottom: 12, right: 16)
         textView.lastStartStyle = startStyle
+        textView.lastTabIndentSpaces = tabIndentSpaces
         Task { await context.coordinator.load(into: textView) }
         return textView
     }
@@ -137,8 +139,9 @@ private struct NativeNoteText: UIViewRepresentable {
     func updateUIView(_ textView: UITextView, context: Context) {
         guard let bodyView = textView as? BodyTextView else { return }
         bodyView.dateLabel.text = timestamp
-        if bodyView.lastStartStyle != startStyle {
+        if bodyView.lastStartStyle != startStyle || bodyView.lastTabIndentSpaces != tabIndentSpaces {
             bodyView.lastStartStyle = startStyle
+            bodyView.lastTabIndentSpaces = tabIndentSpaces
             context.coordinator.refreshDecoration()
         }
     }
@@ -147,6 +150,7 @@ private struct NativeNoteText: UIViewRepresentable {
 private final class BodyTextView: UITextView {
     let dateLabel = UILabel()
     var lastStartStyle: NoteStartStyle = .title
+    var lastTabIndentSpaces = 2
 
     func installCheckboxTap() {
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleCheckboxTap(_:)))

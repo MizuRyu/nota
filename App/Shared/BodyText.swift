@@ -98,6 +98,7 @@ enum BodyText {
 
     static func attributedString(for body: Body,
                                  startStyle: NoteStartStyle = .title,
+                                 indentSpaces: Int = 2,
                                  content: (AttachmentID) -> (data: Data, typeIdentifier: String)?)
         -> NSMutableAttributedString {
         let base = baseAttributes
@@ -117,7 +118,7 @@ enum BodyText {
                 result.append(image)
             }
         }
-        decorate(result, startStyle: startStyle)
+        decorate(result, startStyle: startStyle, indentSpaces: indentSpaces)
         return result
     }
 
@@ -150,7 +151,8 @@ enum BodyText {
     /// 全文を処理する。長い本文で入力の遅延が実測で問題になった時点で、編集した段落だけに限定する
     static func normalize(_ text: NSMutableAttributedString,
                           selection: NSRange? = nil,
-                          startStyle: NoteStartStyle = .title) {
+                          startStyle: NoteStartStyle = .title,
+                          indentSpaces: Int = 2) {
         let full = NSRange(location: 0, length: text.length)
         let base = baseAttributes
         text.enumerateAttributes(in: full) { attributes, range, _ in
@@ -159,7 +161,7 @@ enum BodyText {
             if !NSDictionary(dictionary: attributes).isEqual(to: kept) { text.setAttributes(kept, range: range) }
         }
 
-        decorate(text, selection: selection, startStyle: startStyle)
+        decorate(text, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces)
         var current: [NSRange: URL] = [:]
         text.enumerateAttribute(.link, in: full) { value, range, _ in
             if let url = url(value), text.attribute(detectedLink, at: range.location, effectiveRange: nil) != nil {
@@ -200,7 +202,8 @@ enum BodyText {
     // 記号を削除すると選択位置・リンク・添付がずれるため、元の UTF-16 範囲に表示属性だけを付ける。
     static func decorate(_ text: NSMutableAttributedString,
                          selection: NSRange? = nil,
-                         startStyle: NoteStartStyle = .title) {
+                         startStyle: NoteStartStyle = .title,
+                         indentSpaces: Int = 2) {
         let full = NSRange(location: 0, length: text.length)
         if full.length > 0 {
             let base = baseAttributes
@@ -258,7 +261,7 @@ enum BodyText {
             }
             guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             let visible = isActive(paragraphRange)
-            let parsedList = parseListLine(line)
+            let parsedList = parseListLine(line, indentSpaces: indentSpaces)
             let quote = line.hasPrefix("> ")
             let explicitHeading: CGFloat? = line.hasPrefix("# ") ? 22
                 : line.hasPrefix("## ") ? 20
@@ -349,17 +352,18 @@ enum BodyText {
         let content: String
     }
 
-    static func parseListLine(_ line: String) -> ParsedListLine? {
+    static func parseListLine(_ line: String, indentSpaces: Int = 2) -> ParsedListLine? {
+        let step = max(1, indentSpaces)
         var idx = line.startIndex
         var spaceCount = 0
         while idx < line.endIndex, line[idx] == " " || line[idx] == "\t" {
-            spaceCount += (line[idx] == "\t") ? 2 : 1
+            spaceCount += (line[idx] == "\t") ? step : 1
             idx = line.index(after: idx)
         }
         let indent = String(line[..<idx])
         let rest = String(line[idx...])
         let indentUTF16 = indent.utf16.count
-        let depth = spaceCount / 2
+        let depth = spaceCount / step
 
         // チェックリスト: "- [ ] ", "- [x] ", "* [ ] " など
         if rest.count >= 6 {
@@ -460,34 +464,39 @@ enum BodyText {
     }
 
     /// リスト行での Tab / Shift+Tab によるインデント増減
-    static func handleTab(in string: NSString, selection: NSRange, shift: Bool) -> TextEditResult? {
+    static func handleTab(in string: NSString, selection: NSRange, shift: Bool, indentSpaces: Int = 2) -> TextEditResult? {
         guard selection.length == 0, selection.location <= string.length else { return nil }
+        let step = max(1, indentSpaces)
+        let indentUnit = String(repeating: " ", count: step)
         var lineStart = 0, lineEnd = 0, contentsEnd = 0
         string.getLineStart(&lineStart, end: &lineEnd, contentsEnd: &contentsEnd, for: selection)
         let lineRange = NSRange(location: lineStart, length: contentsEnd - lineStart)
         let line = string.substring(with: lineRange)
-        guard parseListLine(line) != nil else { return nil }
+        guard parseListLine(line, indentSpaces: step) != nil else { return nil }
 
         if shift {
-            if line.hasPrefix("  ") {
-                return TextEditResult(
-                    replacementRange: NSRange(location: lineStart, length: 2),
-                    replacementText: "",
-                    newSelection: NSRange(location: max(lineStart, selection.location - 2), length: 0)
-                )
-            } else if line.hasPrefix("\t") || line.hasPrefix(" ") {
+            if line.hasPrefix("\t") {
                 return TextEditResult(
                     replacementRange: NSRange(location: lineStart, length: 1),
                     replacementText: "",
                     newSelection: NSRange(location: max(lineStart, selection.location - 1), length: 0)
                 )
             }
+            let leadingSpaces = line.prefix(while: { $0 == " " }).count
+            if leadingSpaces > 0 {
+                let removeCount = min(step, leadingSpaces)
+                return TextEditResult(
+                    replacementRange: NSRange(location: lineStart, length: removeCount),
+                    replacementText: "",
+                    newSelection: NSRange(location: max(lineStart, selection.location - removeCount), length: 0)
+                )
+            }
             return nil
         } else {
             return TextEditResult(
                 replacementRange: NSRange(location: lineStart, length: 0),
-                replacementText: "  ",
-                newSelection: NSRange(location: selection.location + 2, length: 0)
+                replacementText: indentUnit,
+                newSelection: NSRange(location: selection.location + step, length: 0)
             )
         }
     }

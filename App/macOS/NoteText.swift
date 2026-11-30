@@ -43,6 +43,7 @@ struct NoteText: NSViewRepresentable {
                                      header.centerXAnchor.constraint(equalTo: textView.centerXAnchor)])
         textView.textContainerInset = NSSize(width: 16, height: 36 + header.intrinsicContentSize.height)
         textView.lastStartStyle = settings.startStyle
+        textView.lastTabIndentSpaces = settings.tabIndentSpaces
         textView.lastQuickCommandRequest = quickCommandRequest
         let coordinator = context.coordinator
         coordinator.onQuickCommandChange = { [weak textView, weak coordinator] state in
@@ -56,8 +57,9 @@ struct NoteText: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? BodyTextView else { return }
         textView.dateLabel.stringValue = timestamp
-        if textView.lastStartStyle != settings.startStyle {
+        if textView.lastStartStyle != settings.startStyle || textView.lastTabIndentSpaces != settings.tabIndentSpaces {
             textView.lastStartStyle = settings.startStyle
+            textView.lastTabIndentSpaces = settings.tabIndentSpaces
             context.coordinator.refreshDecoration()
         }
         if textView.lastQuickCommandRequest != quickCommandRequest {
@@ -70,6 +72,7 @@ struct NoteText: NSViewRepresentable {
 private final class BodyTextView: NSTextView, NSPopoverDelegate {
     let dateLabel = NSTextField(labelWithString: "")
     var lastStartStyle: NoteStartStyle = .title
+    var lastTabIndentSpaces = 2
     var lastQuickCommandRequest = 0
     private var commandPopover: NSPopover?
     private var commandHosting: NSHostingController<QuickCommandPaletteView>?
@@ -285,41 +288,43 @@ private struct QuickCommandPaletteView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(Array(state.commands.enumerated()), id: \.element.id) { index, command in
                         let selected = index == state.selectedIndex
                         Button {
                             onSelect(index)
                         } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: 6) {
                                 Image(systemName: command.displaySymbol(labels: labels))
-                                    .frame(width: 18)
+                                    .font(.caption)
+                                    .frame(width: 15)
                                     .foregroundStyle(selected ? Color.white : Color.notaAmber)
                                 Text(command.displayTitle(labels: labels))
+                                    .font(.callout)
                                     .lineLimit(1)
-                                Spacer(minLength: 8)
+                                Spacer(minLength: 6)
                                 Text("\(trigger)\(command.keyword)")
-                                    .font(.caption.monospaced())
+                                    .font(.caption2.monospaced())
                                     .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(selected ? Color.notaAmber : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                            .background(selected ? Color.notaAmber : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                             .foregroundStyle(selected ? Color.white : Color.primary)
                         }
                         .buttonStyle(.plain)
                         .id(index)
                     }
                 }
-                .padding(6)
+                .padding(4)
             }
             .onChange(of: state.selectedIndex) { _, newValue in
                 proxy.scrollTo(newValue, anchor: .center)
             }
         }
-        .frame(width: 260)
-        .frame(maxHeight: 280)
+        .frame(width: 210)
+        .frame(maxHeight: 220)
     }
 }
 

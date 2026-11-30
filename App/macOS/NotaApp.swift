@@ -33,6 +33,12 @@ struct NotaApp: App {
                     .disabled(session == nil)
             }
             CommandGroup(after: .newItem) {
+                Button("書式サンプルメモを作成") {
+                    guard let library = session?.library else { return }
+                    openWindow(id: "main")
+                    Task { await library.attempt(library.newSampleNote) }
+                }
+                .disabled(session == nil)
                 Divider()
                 if let importer = session?.importer {
                     ImportCommand(importer: importer)
@@ -82,6 +88,7 @@ private struct ImportCommand: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let launch = Result { () throws -> (library: Library, exporter: Exporter, importer: AppleNotesImporter) in
         let library = try Library.open()
+        library.seedViewerSampleIfNeeded()
         let exporter = Exporter(store: library.store, root: Exporter.root)
         let importer = AppleNotesImporter(library: library)
         library.didWrite = { exporter.schedule() }
