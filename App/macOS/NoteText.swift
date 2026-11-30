@@ -15,8 +15,8 @@ struct NoteText: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = BodyTextView.scrollableTextView()
         let textView = scrollView.documentView as! BodyTextView
-        // 描画時に layoutManager を使用するため、初期化時に TextKit 1 互換モードへ確定させておく
-        _ = textView.layoutManager
+        // 描画時に layoutManager を使用するため、初期化時に TextKit 1 互換モードへ確定させ、非連続レイアウトでスクロール負荷を抑える
+        textView.layoutManager?.allowsNonContiguousLayout = true
         textView.delegate = context.coordinator
         textView.isRichText = true
         // why: 画像の貼り付けとドラッグを OS の text view が添付として受け取り、EditorController が取り込む
@@ -152,10 +152,14 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
         super.draw(dirtyRect)
         guard let storage = textStorage, let layoutManager, let textContainer, storage.length > 0 else { return }
         let origin = textContainerOrigin
-        let full = NSRange(location: 0, length: storage.length)
+        // 可視領域（dirtyRect）に交差する文字範囲だけを走査し、スクロール時の O(全文) 描画を避ける
+        let containerRect = dirtyRect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let visibleGlyphs = layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
+        let visibleRange = layoutManager.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
+        guard visibleRange.length > 0 else { return }
 
         // 引用行の左アクセントバー（文字位置は下げず、左マージン外側へ描画する）
-        storage.enumerateAttribute(BodyText.quoteLine, in: full) { value, range, _ in
+        storage.enumerateAttribute(BodyText.quoteLine, in: visibleRange) { value, range, _ in
             guard value != nil else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { lineRect, _, _, _, _ in
@@ -167,7 +171,7 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
         }
 
         // Obsidian ライクな黒丸（黒ちょぼ）描画
-        storage.enumerateAttribute(BodyText.bulletMarker, in: full) { value, range, _ in
+        storage.enumerateAttribute(BodyText.bulletMarker, in: visibleRange) { value, range, _ in
             guard let depth = value as? Int else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
@@ -191,7 +195,7 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
         }
 
         // チェックボックス描画
-        storage.enumerateAttribute(BodyText.checkboxMarker, in: full) { value, range, _ in
+        storage.enumerateAttribute(BodyText.checkboxMarker, in: visibleRange) { value, range, _ in
             guard let checked = value as? Bool else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)

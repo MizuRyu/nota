@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import NotaModel
 import UniformTypeIdentifiers
 #if os(macOS)
@@ -26,8 +27,28 @@ final class ImageAttachment: NSTextAttachment {
     // why: 実体が未受信の画像も、編集して保存したときに参照が消えないように 1 文字として残す
     init(id: AttachmentID, content: (data: Data, typeIdentifier: String)?) {
         attachmentID = id
-        picture = content.flatMap { PlatformImage(data: $0.data) }
+        picture = content.flatMap { Self.makeDisplayImage(from: $0.data) }
         super.init(data: content?.data, ofType: content?.typeIdentifier)
+    }
+
+    /// 描画時の毎フレーム縮小コストを避けるため、表示用画像だけを最大 1080px（Retina 3x で 360pt 相当）に事前デコードする。
+    /// 保存用の元データ（contents）には一切手を加えない。
+    private static func makeDisplayImage(from data: Data) -> PlatformImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1080,
+        ]
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            #if os(macOS)
+            return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            #else
+            return UIImage(cgImage: cgImage, scale: 2.0, orientation: .up)
+            #endif
+        }
+        return PlatformImage(data: data)
     }
 
     required init?(coder: NSCoder) { nil }
