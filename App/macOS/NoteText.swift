@@ -283,7 +283,7 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
                 check.lineWidth = 1.6
                 check.lineCapStyle = .round
                 check.lineJoinStyle = .round
-                NSColor.white.setStroke()
+                NSColor.white.setStroke() // ui-lint-allow:[raw-color] アンバーのチェックボックスに描画するチェック記号の色
                 check.stroke()
             } else {
                 NSColor.secondaryLabelColor.setStroke()
@@ -370,20 +370,20 @@ private struct QuickCommandPaletteView: View {
                                 Image(systemName: command.displaySymbol(labels: labels))
                                     .font(.caption)
                                     .frame(width: 15)
-                                    .foregroundStyle(selected ? Color.white : Color.notaAmber)
+                                    .foregroundStyle(selected ? Color.white : Color.notaAmber) // ui-lint-allow:[raw-color] コマンド候補の選択背景に重ねる前景色
                                 Text(command.displayTitle(labels: labels))
                                     .font(.callout)
                                     .lineLimit(1)
                                 Spacer(minLength: 6)
                                 Text("\(trigger)\(command.keyword)")
                                     .font(.caption2.monospaced())
-                                    .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
+                                    .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary) // ui-lint-allow:[raw-color] コマンド候補の選択背景に重ねる前景色
                             }
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(selected ? Color.notaAmber : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .foregroundStyle(selected ? Color.white : Color.primary) // ui-lint-allow:[raw-color] コマンド候補の選択背景に重ねる前景色
                         }
                         .buttonStyle(.plain)
                         .id(index)

@@ -6,6 +6,16 @@ on:
   pull_request:
 
 jobs:
+  ui-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Lint Swift UI sources
+        run: bun scripts/ui-lint.ts
+      - name: Test UI lint rules
+        run: bun test scripts/ui-lint.test.ts
+
   core-test:
     runs-on: macos-15
     steps:
@@ -28,11 +38,23 @@ jobs:
         run: xcodegen generate
       - name: Run Nota-macOS tests
         working-directory: App
-        run: >-
-          xcodebuild -project Nota.xcodeproj
-          -scheme Nota-macOS
-          -destination 'platform=macOS'
-          -derivedDataPath build
-          test
-          CODE_SIGN_IDENTITY="-"
-          CODE_SIGNING_ALLOWED=NO
+        shell: bash
+        run: |
+          os_build=$(sw_vers -buildVersion)
+          xcode_build=$(xcodebuild -version | awk '/Build version/ {print $3}')
+          # testBaselinePNGsDecodeAtExpectedSize always runs, including on macos-15.
+          # Remove the filters and require pixel comparison when the Actions runner matches
+          # both baseline builds. Verify on the runner with sw_vers -buildVersion and xcodebuild -version.
+          filters=()
+          if [[ "$os_build" != "26B123" || "$xcode_build" != "27B52" ]]; then
+            echo "::notice::Skipping pixel comparison on macOS build $os_build / Xcode build $xcode_build (baseline 26B123 / 27B52)."
+            filters+=("-skip-testing:NotaTests/UIVerificationTests/testWindowSnapshots")
+          fi
+          xcodebuild -project Nota.xcodeproj -scheme Nota-macOS -destination 'platform=macOS' \
+            -derivedDataPath build "${filters[@]}" test CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=NO
+      - name: Save failing macOS test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-test-results
+          path: App/build/Logs/Test/*.xcresult

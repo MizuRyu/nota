@@ -84,9 +84,15 @@ struct NoteSections: View {
                                 .font(.headline)
                                 #endif
                                 .foregroundStyle(.primary)
+                                #if NOTA_UI_TESTS
+                                .background(LayoutProbe(.title))
+                                #endif
                             Spacer()
                             Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                 .font(.subheadline.weight(.semibold))
+                                #if NOTA_UI_TESTS
+                                .background(LayoutProbe(.chevron))
+                                #endif
                                 #if os(iOS)
                                 .foregroundStyle(Color.notaAmber)
                                 #else
@@ -99,6 +105,9 @@ struct NoteSections: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    #if NOTA_UI_TESTS
+                    .background(LayoutProbe(.button))
+                    #endif
                     .textCase(nil)
                     .accessibilityValue(expanded ? "展開中" : "折りたたみ中")
                 } else {

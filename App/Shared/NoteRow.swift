@@ -21,10 +21,13 @@ struct NoteRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
                 if note.conflict != nil {
-                    Text("衝突の複製").foregroundStyle(isActiveYellowSelection ? .white : .orange)
+                    Text("衝突の複製").foregroundStyle(isActiveYellowSelection ? .white : .orange) // ui-lint-allow:[raw-color] 衝突を示す警告色と選択背景に重ねる文字色
                 }
                 Text(note.body.title.isEmpty ? "新規メモ" : note.body.title)
-                    .foregroundStyle(isActiveYellowSelection ? .white : .primary)
+                    .foregroundStyle(isActiveYellowSelection ? .white : .primary) // ui-lint-allow:[raw-color] アンバーの選択背景に重ねる文字色
+                    #if NOTA_UI_TESTS
+                    .background(LayoutProbe(.noteTitle))
+                    #endif
                 if let label = settings.label(for: note.agentFlag) {
                     HStack(spacing: 3) {
                         Image(systemName: label.symbol)
@@ -34,19 +37,22 @@ struct NoteRow: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .foregroundStyle(isActiveYellowSelection ? .white : label.color)
-                    .background((isActiveYellowSelection ? Color.white.opacity(0.2) : label.color.opacity(0.16)), in: Capsule())
+                    .foregroundStyle(isActiveYellowSelection ? .white : label.color) // ui-lint-allow:[raw-color] アンバーの選択背景に重ねる文字色
+                    .background((isActiveYellowSelection ? Color.white.opacity(0.2) : label.color.opacity(0.16)), in: Capsule()) // ui-lint-allow:[raw-color] 選択行にあるラベルの半透明の背景色
                     .fixedSize()
+                    #if NOTA_UI_TESTS
+                    .background(LayoutProbe(.noteLabel(label.id)))
+                    #endif
                 }
             }
             .font(.headline)
             .lineLimit(1)
             HStack(spacing: 8) {
                 Text(dateFormat.format(note.modifiedAt))
-                    .foregroundStyle(isActiveYellowSelection ? .white : .primary)
+                    .foregroundStyle(isActiveYellowSelection ? .white : .primary) // ui-lint-allow:[raw-color] アンバーの選択背景に重ねる文字色
                     .layoutPriority(1)
                 Text(secondLine)
-                    .foregroundStyle(isActiveYellowSelection ? Color.white.opacity(0.82) : .secondary)
+                    .foregroundStyle(isActiveYellowSelection ? Color.white.opacity(0.82) : .secondary) // ui-lint-allow:[raw-color] アンバーの選択背景に重ねる副題色
             }
             .font(.subheadline)
             .lineLimit(1)
@@ -77,7 +83,7 @@ struct NoteRow: View {
         if isSelected {
             return isEditorFocused
                 ? Color.primary.opacity(0.16)
-                : Color(red: 0.62, green: 0.49, blue: 0.14)
+                : Color(red: 0.62, green: 0.49, blue: 0.14) // ui-lint-allow:[raw-color] 一覧にフォーカスがある選択行の背景色
         }
         return .clear
     }

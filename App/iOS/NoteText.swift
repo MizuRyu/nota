@@ -323,7 +323,7 @@ private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
                 check.lineWidth = 1.6
                 check.lineCapStyle = .round
                 check.lineJoinStyle = .round
-                UIColor.white.setStroke()
+                UIColor.white.setStroke() // ui-lint-allow:[raw-color] アンバーのチェックボックスに描画するチェック記号の色
                 check.stroke()
             } else {
                 UIColor.secondaryLabel.setStroke()

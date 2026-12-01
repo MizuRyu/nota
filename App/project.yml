@@ -37,8 +37,6 @@ targets:
         CODE_SIGN_IDENTITY: $(NOTA_IDENTITY)
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: NO
-    scheme:
-      testTargets: [NotaTests]
   Nota-iOS:
     type: application
     platform: iOS
@@ -83,7 +81,8 @@ targets:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - Tests
+      - path: Tests
+        excludes: [Snapshots]
       - Shared/AppSettings.swift
       - Shared/BodyText.swift
       - Shared/Demo.swift
@@ -92,12 +91,30 @@ targets:
       - Shared/NewNoteIntent.swift
       - Shared/NoteGrouping.swift
       - Shared/Sync.swift
+      - Shared/NoteEditor.swift
+      - Shared/NoteList.swift
+      - Shared/NoteRow.swift
+      - macOS/LibraryView.swift
+      - macOS/NoteText.swift
       - macOS/AppleNotesImporter.swift
     dependencies:
       - package: NotaCore
         products: [NotaModel, NotaStore, NotaCloud, NotaFixtures]
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) NOTA_UI_TESTS
         PRODUCT_BUNDLE_IDENTIFIER: $(NOTA_BUNDLE_ID).tests
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
+schemes:
+  Nota-macOS:
+    build:
+      targets:
+        Nota-macOS: all
+    test:
+      targets: [NotaTests]
+      language: ja
+      region: JP
+      environmentVariables:
+        TZ: UTC
+        RECORD_SNAPSHOTS: $(RECORD_SNAPSHOTS)

@@ -56,12 +56,17 @@ cp .build/release/nota-mcp ~/.local/bin/nota-mcp
 ### 4. テストの実行
 
 ```sh
+# UI の静的 Lint（リポジトリのルートで実行）
+bun scripts/ui-lint.ts
+
 # コアライブラリ（NotaCore）の単体テスト
 cd NotaCore && swift test
 
 # macOS アプリ層の単体テスト
 cd ../App && xcodegen generate && xcodebuild -project Nota.xcodeproj -scheme Nota-macOS -destination 'platform=macOS' -derivedDataPath build test CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=NO
 ```
+
+幾何・ヒットテストの検査項目、スナップショットの比較条件、Lint の規則は [SwiftUI の UI 自動検証](docs/design/ui-verification.md) に記載しています。
 
 ## MCP 連携
 

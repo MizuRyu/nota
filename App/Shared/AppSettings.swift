@@ -356,7 +356,7 @@ struct AutomationLabel: Codable, Hashable, Identifiable {
         Self(id: "label3", name: "label3", symbol: "tag.fill", colorName: "緑"),
     ]
     static let symbols = ["sparkles", "bolt.fill", "tag.fill", "tray.fill", "bookmark.fill", "star.fill"]
-    static let colors: [String: Color] = ["紫": .purple, "青": .blue, "緑": .green, "橙": .orange, "赤": .red]
+    static let colors: [String: Color] = ["紫": .purple, "青": .blue, "緑": .green, "橙": .orange, "赤": .red] // ui-lint-allow:[raw-color] ユーザーが名称で選択するラベル色の定義
     var color: Color { Self.colors[colorName] ?? .secondary }
 
     static func valid(_ labels: [Self]) -> Bool {
@@ -764,7 +764,7 @@ final class AppSettings {
 }
 
 extension Color {
-    static let notaAmber = Color(red: 0.92, green: 0.70, blue: 0.14)
+    static let notaAmber = Color(red: 0.92, green: 0.70, blue: 0.14) // ui-lint-allow:[raw-color] Nota のアクセント色の定義
 }
 
 private struct AutomationLabelFields: View {
@@ -1007,7 +1007,7 @@ private struct QuickCommandsSettingsSection: View {
                     if keywordHasWhitespace {
                         Text("キーワードに空白は含められません。")
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(.red) // ui-lint-allow:[raw-color] キーワードの入力エラーを示す警告色
                     }
                     HStack {
                         Button("キャンセル") { resetDraft() }
@@ -1291,7 +1291,7 @@ private struct ShortcutRecorderRow: View {
             Button(action: onToggleRecording) {
                 Text(isRecording ? "キーを入力…" : (binding?.displayString ?? "未設定"))
                     .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(isRecording ? Color.white : (binding == nil ? Color.secondary : Color.primary))
+                    .foregroundStyle(isRecording ? Color.white : (binding == nil ? Color.secondary : Color.primary)) // ui-lint-allow:[raw-color] キー入力待機中のアンバー背景に重ねる文字色
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .frame(minWidth: 88)
@@ -1346,7 +1346,7 @@ private struct MCPSettingsTab: View {
                     Label(binaryExists ? "バイナリ配置済み" : "未配置（nota-mcp が見つかりません）",
                           systemImage: binaryExists ? "checkmark.circle.fill" : "exclamationmark.triangle")
                         .font(.caption)
-                        .foregroundStyle(binaryExists ? .green : .orange)
+                        .foregroundStyle(binaryExists ? .green : .orange) // ui-lint-allow:[raw-color] 実行ファイルの配置状態を表す成功色と警告色
                     Spacer()
                 }
                 LabeledContent("エクスポート先") {

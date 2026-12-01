@@ -22,7 +22,7 @@ struct NoteEditor: View {
                         if let failure = session.failure {
                             Text(failure)
                                 .font(.footnote)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(.red) // ui-lint-allow:[raw-color] 保存エラーを示す警告色
                                 .frame(maxWidth: .infinity)
                                 .padding(8)
                         }
@@ -141,10 +141,10 @@ private struct ActionRingControl: View {
                                 lineWidth: hovered ? 2 : 1
                             )
                         )
-                        .shadow(color: .black.opacity(hovered ? 0.25 : 0.12), radius: hovered ? 6 : 3, y: 2)
+                        .shadow(color: .black.opacity(hovered ? 0.25 : 0.12), radius: hovered ? 6 : 3, y: 2) // ui-lint-allow:[raw-color] リング部品の下に描画する半透明の影色
                     Image(systemName: slot.symbol)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(hovered ? Color.white : slot.color)
+                        .foregroundStyle(hovered ? Color.white : slot.color) // ui-lint-allow:[raw-color] ホバー中のラベル色の上に重ねるアイコン色
                 }
                 #if os(iOS)
                 .frame(width: 44, height: 44)
@@ -161,11 +161,11 @@ private struct ActionRingControl: View {
             if isExpanded, let hoveredIndex, let activeSlot = slots.first(where: { $0.index == hoveredIndex }) {
                 Text(activeSlot.title)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.white) // ui-lint-allow:[raw-color] ラベル色のバッジに重ねる文字色
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(activeSlot.color, in: Capsule())
-                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2) // ui-lint-allow:[raw-color] リング部品の下に描画する半透明の影色
                     .offset(x: -56, y: -(ringRadius + 34))
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -182,7 +182,7 @@ private struct ActionRingControl: View {
                             lineWidth: isExpanded ? 1.8 : 1
                         )
                     )
-                    .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                    .shadow(color: .black.opacity(0.14), radius: 4, y: 2) // ui-lint-allow:[raw-color] リング部品の下に描画する半透明の影色
                 Image(systemName: currentLabel?.symbol ?? "circle.hexagongrid")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(currentLabel?.color ?? .secondary)
