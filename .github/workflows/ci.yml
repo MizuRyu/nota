@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run NotaCore tests
+        working-directory: NotaCore
+        run: swift test
+      - name: Build nota-mcp
+        working-directory: NotaCore
+        run: swift build -c release --product nota-mcp
+
+  macos-app-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: App
+        run: xcodegen generate
+      - name: Run Nota-macOS tests
+        working-directory: App
+        run: >-
+          xcodebuild -project Nota.xcodeproj
+          -scheme Nota-macOS
+          -destination 'platform=macOS'
+          -derivedDataPath build
+          test
+          CODE_SIGN_IDENTITY="-"
+          CODE_SIGNING_ALLOWED=NO
