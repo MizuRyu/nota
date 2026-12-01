@@ -81,7 +81,7 @@ MCP サーバーの仕様詳細は [docs/design/mcp.md](docs/design/mcp.md) を�
 
 ### Agent Skill
 
-AI エージェントから `nota-mcp` を適切に使い分けるための Agent Skill を [skills/nota/SKILL.md](skills/nota/SKILL.md) に同梱しています。お使いのエージェントの skills ディレクトリ（例: `~/.claude/skills/nota`）へ配置またはシンボリックリンクして利用できます。
+AI エージェントから `nota-mcp` を適切に使い分けるための Agent Skill を [.agents/skills/nota/SKILL.md](.agents/skills/nota/SKILL.md) に同梱しています。お使いのエージェントの skills ディレクトリ（例: `~/.claude/skills/nota`）へ配置またはシンボリックリンクして利用できます。
 
 ## ドキュメント
 
