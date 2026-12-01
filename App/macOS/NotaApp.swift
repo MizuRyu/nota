@@ -253,6 +253,8 @@ private struct LibraryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
+        .toolbarBackground(.visible, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button("サイドバー", systemImage: "sidebar.left") {
@@ -284,6 +286,7 @@ private struct SidebarResizeHandle: View {
 
     var body: some View {
         ZStack {
+            Color(nsColor: .textBackgroundColor)
             Rectangle()
                 .fill(hovering ? Color.notaAmber.opacity(0.6) : Color.primary.opacity(0.12))
                 .frame(width: hovering ? 2 : 1)
