@@ -74,6 +74,10 @@ cd ../App && xcodegen generate && xcodebuild -project Nota.xcodeproj -scheme Not
 
 MCP サーバーの仕様詳細は [docs/design/mcp.md](docs/design/mcp.md) を参照してください。
 
+### Agent Skill
+
+AI エージェントから `nota-mcp` を適切に使い分けるための Agent Skill を [skills/nota/SKILL.md](skills/nota/SKILL.md) に同梱しています。お使いのエージェントの skills ディレクトリ（例: `~/.claude/skills/nota`）へ配置またはシンボリックリンクして利用できます。
+
 ## ドキュメント
 
 - [機能一覧](docs/feature.md)
