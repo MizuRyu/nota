@@ -21,7 +21,7 @@
 | `revision: RevisionID` | `revision TEXT NOT NULL` | `revision` | `revision`。更新入力では `base_revision` |
 | `isPinned: Bool` | `is_pinned INTEGER NOT NULL`、0 または 1 | `pinned: true`。false はキー省略 | `is_pinned`、真偽値 |
 | `folder: String?` | `folder TEXT` | `folder` | `folder` |
-| `agentFlag: String?` | `agent_flag TEXT` | `agent_flag` | `agent_flag`、例 `memo-night` |
+| `agentFlag: String?` | `agent_flag TEXT` | `agent_flag` | `agent_flag`、例 `label1` |
 
 未設定は SQL の NULL、front matter のキー省略、MCP の `null` に対応する。文字列は YAML で安全に引用する。フォルダは分類名であり、ファイルパスには使用しない。`revision` を追加するエクスポートは `meta.schema_version` を 2 から 3 に更新する。サーバーは対応する版と必須列を検査する。旧索引を空のキューと解釈せず、アプリの更新と再エクスポートを案内する。
 

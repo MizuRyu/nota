@@ -1,5 +1,7 @@
 decisions.tsv
 .build/
+.swiftpm/
+.DS_Store
 App/*.xcodeproj/
 App/build/
 App/Signing.xcconfig

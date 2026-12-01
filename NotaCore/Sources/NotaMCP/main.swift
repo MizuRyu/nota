@@ -415,7 +415,7 @@ private let toolDefinitions: [[String: Any]] = [
             "type": "object",
             "additionalProperties": false,
             "properties": [
-                "agent_flag": ["type": "string", "description": "特定のラベル識別子（例: memo-night）で絞り込む。省略時はラベル付きの全件。"],
+                "agent_flag": ["type": "string", "description": "特定のラベル識別子（例: label1）で絞り込む。省略時はラベル付きの全件。"],
                 "limit": ["type": "integer", "minimum": 1, "maximum": 100],
                 "offset": ["type": "integer", "minimum": 0],
             ],

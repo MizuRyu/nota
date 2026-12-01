@@ -6,15 +6,15 @@
 
 **エージェントライクな Apple の純正メモ風アプリ**
 
-Nota は、Apple 純正「メモ」の軽快さと視覚的なシンプルさを保ちながら、Markdown ライブプレビュー、Notion 風の `;` クイックコマンド、Raycast 風のショートカットカスタマイズ、AI エージェント連携向けのオートメーションラベルと自動エクスポートを備えた macOS・iOS ネイティブメモアプリです。
+Nota は、Apple 純正「メモ」の軽快さと視覚的なシンプルさを保ちながら、Markdown ライブプレビュー、Notion 風の `;` クイックコマンド、Raycast 風のショートカットカスタマイズ、Actions Ring 風のラジアルラベル操作、AI エージェント連携向けの MCP サーバーと自動エクスポートを備えた macOS・iOS ネイティブメモアプリです。
 
 ## 特徴
 
-- **Apple 純正メモ風のミニマルな体験**: 3 ペイン・タイムスタンプ一体型キャンバス・日付グループ分け・ピン留め・フォルダ分類・空メモの自動破棄を備えます。
-- **Obsidian・Notion 風 Markdown ライブプレビュー**: カーソルがある行だけ生の Markdown 記号を表示し、それ以外の行は見出し・黒丸リスト・チェックボックス・左バー付き引用・コードブロックとして描画します。
-- **快適なリスト編集 UX**: Enter による箇条書き・チェックリスト・番号付きリスト・引用の自動継続と空行解除、Tab / Shift+Tab によるインデント増減（2 / 4 スペース切替）、チェックボックスのクリック・タップ切替に対応します。
-- **`;` クイックコマンドとカスタムショートカット**: 行頭や空白のあとで `;` を打つ、または `⌘K` でコマンドパレットを開き、見出し・完了タスク・コードブロック・ラベル切替を即座に実行できます。コマンド一覧とキーボードショートカットは設定画面から自由にカスタマイズできます。
-- **AI エージェント連携を前提とした設計**: 3 スロットの汎用オートメーションラベル（`label1` / `label2` / `label3`、名前・識別子・アイコン・色を編集可能）と、保存ごとの自動 Markdown＋SQLite FTS5 エクスポート（`~/.local/share/nota/export`）を備えます。
+- **Apple 純正メモ風のミニマルな体験**: タイムスタンプ一体型キャンバス・日付グループ分け・ピン留め・フォルダ分類・ドラッグで幅を調整できるサイドバー・空メモの自動破棄を備えます。
+- **Obsidian・Notion 風 Markdown ライブプレビュー**: カーソルがある行だけ生の Markdown 記号を表示し、それ以外の行は見出し・黒丸リスト・チェックボックス・左バー付き引用・コードブロックとして描画します。行間・文字間隔も設定から調整できます。
+- **快適なリスト・画像編集 UX**: Enter による箇条書き・チェックリスト・番号付きリスト・引用の自動継続と空行解除、Tab / Shift+Tab によるインデント増減（2 / 4 スペース切替）、チェックボックスのクリック・タップ切替、複数画像の一括添付に対応します。
+- **`;` クイックコマンドと Actions Ring 風ラジアル操作**: 行頭や空白のあとで `;` を打つ、または `⌘K` でコマンドパレットを開き、見出し・完了タスク・コードブロック・ラベル切替を即座に実行できます。右下のフローティングリングからワンタップ・ドラッグでラベルやピン留めを切り替えられ、感度設定は iCloud で同期します。
+- **AI エージェント連携を前提とした設計**: 3 スロットの汎用オートメーションラベル（`label1` / `label2` / `label3`、名前・識別子・アイコン・色を編集可能）、メモ参照コピー（`nota://notes/<id>`）、保存ごとの自動 Markdown＋SQLite FTS5 エクスポート（`~/.local/share/nota/export`）、および読み取り専用 stdio MCP サーバー `nota-mcp` を備えます。
 - **端末内ファースト＋iCloud 同期**: 本文・添付・メタデータは端末内の SQLite（WAL）へ即時保存し、署名付きビルドでは `CKSyncEngine` と `NSUbiquitousKeyValueStore` で Mac と iPhone 間を同期します。衝突時は上書きせず複製を残します。
 - **Apple メモからの移行**: macOS の設定画面から、純正「メモ」アプリのロックされていないメモと添付画像を複製して取り込めます。
 
@@ -23,13 +23,15 @@ Nota は、Apple 純正「メモ」の軽快さと視覚的なシンプルさを
 - macOS 14.0 以降（Apple Silicon / Intel）
 - iOS 17.0 以降（iPhone）
 - Xcode 16 以降 / Swift 6.0
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen)（`App/Nota.xcodeproj` 生成用）
 
 ## ビルドと実行
 
-### 1. macOS アプリのビルド（ローカル保存のみ）
+### 1. Xcode プロジェクトの生成と macOS アプリのビルド（ローカル保存のみ）
 
 ```sh
 cd App
+xcodegen generate
 xcodebuild -project Nota.xcodeproj -scheme Nota-macOS -configuration Release -destination 'platform=macOS' -derivedDataPath build build CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=NO
 open build/Build/Products/Release/Nota.app
 ```
@@ -38,18 +40,27 @@ open build/Build/Products/Release/Nota.app
 
 1. `App/Signing.xcconfig.example` を `App/Signing.xcconfig` へコピーします。
 2. `DEVELOPMENT_TEAM` をご自身の Apple Developer Team ID に書き換えます。
-3. Xcode で `App/Nota.xcodeproj` を開き、`Nota-macOS` と `Nota-iOS`（接続した iPhone 実機）をそれぞれビルド・実行します。
+3. `cd App && xcodegen generate` を実行し、Xcode で `App/Nota.xcodeproj` を開いて `Nota-macOS` と `Nota-iOS`（接続した iPhone 実機）をそれぞれビルド・実行します。
 
 `App/Signing.xcconfig` があるビルドでは `NOTA_CLOUDKIT` と `Nota.entitlements` が有効になり、iCloud Private Database を介した双方向同期が開始されます。
 
-### 3. テストの実行
+### 3. MCP サーバー `nota-mcp` のビルドと配置
+
+```sh
+cd NotaCore
+swift build -c release --product nota-mcp
+mkdir -p ~/.local/bin
+cp .build/release/nota-mcp ~/.local/bin/nota-mcp
+```
+
+### 4. テストの実行
 
 ```sh
 # コアライブラリ（NotaCore）の単体テスト
 cd NotaCore && swift test
 
 # macOS アプリ層の単体テスト
-cd ../App && xcodebuild -project Nota.xcodeproj -scheme Nota-macOS -destination 'platform=macOS' -derivedDataPath build test CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=NO
+cd ../App && xcodegen generate && xcodebuild -project Nota.xcodeproj -scheme Nota-macOS -destination 'platform=macOS' -derivedDataPath build test CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=NO
 ```
 
 ## MCP 連携
@@ -68,3 +79,7 @@ MCP サーバーの仕様詳細は [docs/design/mcp.md](docs/design/mcp.md) を�
 - [機能一覧](docs/feature.md)
 - [アーキテクチャガイド](docs/architecture.md)
 - [設計仕様（コア・アプリ・同期・エクスポート・MCP）](docs/design/core.md)
+
+## ライセンス
+
+[MIT License](LICENSE)
