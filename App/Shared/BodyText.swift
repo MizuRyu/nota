@@ -27,8 +27,15 @@ final class ImageAttachment: NSTextAttachment {
     // why: 実体が未受信の画像も、編集して保存したときに参照が消えないように 1 文字として残す
     init(id: AttachmentID, content: (data: Data, typeIdentifier: String)?) {
         attachmentID = id
-        picture = content.flatMap { Self.makeDisplayImage(from: $0.data) }
+        let display = content.flatMap { Self.makeDisplayImage(from: $0.data) }
+        picture = display
         super.init(data: content?.data, ofType: content?.typeIdentifier)
+        #if os(macOS)
+        // why: TextKit 1 の NSTextView は attachmentCell 経由で描画するため、contents を保持したまま表示用セルを明示する
+        if let display {
+            attachmentCell = NotaImageAttachmentCell(image: display)
+        }
+        #endif
     }
 
     /// 描画時の毎フレーム縮小コストを避けるため、表示用画像だけを最大 1080px（Retina 3x で 360pt 相当）に事前デコードする。
@@ -56,6 +63,16 @@ final class ImageAttachment: NSTextAttachment {
     // 貼り付けは別の端末や別のストアから届く場合があり、ID の添付が手元にあるとは限らない。
     // 複製は ID を持たない添付として受け取り、内容から取り込み直す。ID は内容のハッシュなので同じ画像は同じ ID になる
     override var classForCoder: AnyClass { NSTextAttachment.self }
+
+    #if os(macOS)
+    override func encode(with coder: NSCoder) {
+        // why: attachmentCell が付いたままだと NSKeyedArchiver が元の contents ではなくセルを優先して保存するため一時退避する
+        let savedCell = attachmentCell
+        attachmentCell = nil
+        super.encode(with: coder)
+        attachmentCell = savedCell
+    }
+    #endif
 
     override func image(for bounds: CGRect, attributes: [NSAttributedString.Key: Any], location: any NSTextLocation,
                         textContainer: NSTextContainer?) -> PlatformImage? {
@@ -101,6 +118,49 @@ final class ImageAttachment: NSTextAttachment {
         return CGRect(x: 0, y: 0, width: width, height: height)
     }
 }
+
+#if os(macOS)
+private final class NotaImageAttachmentCell: NSTextAttachmentCell {
+    private let displayImage: NSImage
+
+    init(image: NSImage) {
+        self.displayImage = image
+        super.init(imageCell: image)
+    }
+
+    required init(coder: NSCoder) {
+        self.displayImage = NSImage()
+        super.init(coder: coder)
+    }
+
+    override var classForCoder: AnyClass { NSTextAttachmentCell.self }
+
+    override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
+                            glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
+        let size = displayImage.size
+        guard size.width > 0, size.height > 0 else { return NSRect(x: 0, y: 0, width: 48, height: 48) }
+        let padding = 2 * textContainer.lineFragmentPadding
+        let containerWidth = textContainer.size.width - padding
+        let lineWidth = lineFrag.width - padding
+        let availableWidth: CGFloat
+        if containerWidth > 40, containerWidth < 10_000 {
+            availableWidth = min(containerWidth, lineWidth > 40 ? lineWidth : containerWidth)
+        } else if lineWidth > 40 {
+            availableWidth = lineWidth
+        } else {
+            availableWidth = 320
+        }
+        let maxWidth = min(availableWidth, 420)
+        let maxHeight: CGFloat = 360
+        let scale = min(1.0, min(maxWidth / size.width, maxHeight / size.height))
+        return NSRect(x: 0, y: 0, width: max(1, floor(size.width * scale)), height: max(1, floor(size.height * scale)))
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        displayImage.draw(in: cellFrame, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+    }
+}
+#endif
 
 enum BodyText {
     /// 入力から検出したリンクの印。印のあるリンクは、編集のたびに文字から求め直す。印の無いリンクは表示文字列を持つ

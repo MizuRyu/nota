@@ -145,7 +145,7 @@ private struct NativeNoteText: UIViewRepresentable {
         textView.addSubview(header)
         NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo: textView.contentLayoutGuide.topAnchor, constant: 16),
                                      header.centerXAnchor.constraint(equalTo: textView.frameLayoutGuide.centerXAnchor)])
-        textView.textContainerInset = UIEdgeInsets(top: 36 + header.font.lineHeight, left: 16, bottom: 12, right: 16)
+        textView.textContainerInset = UIEdgeInsets(top: 36 + header.font.lineHeight, left: 16, bottom: 88, right: 16)
         textView.lastStartStyle = startStyle
         textView.lastTabIndentSpaces = tabIndentSpaces
         textView.lastLineSpacing = lineSpacing
@@ -170,35 +170,49 @@ private struct NativeNoteText: UIViewRepresentable {
     }
 }
 
-private final class BodyTextView: UITextView {
+private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
     let dateLabel = UILabel()
     var lastStartStyle: NoteStartStyle = .title
     var lastTabIndentSpaces = 2
     var lastLineSpacing: EditorLineSpacing = .standard
     var lastLetterSpacing: EditorLetterSpacing = .normal
+    private var checkboxTap: UITapGestureRecognizer?
 
     func installCheckboxTap() {
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleCheckboxTap(_:)))
         tap.cancelsTouchesInView = false
+        tap.delegate = self
         addGestureRecognizer(tap)
+        checkboxTap = tap
     }
 
-    @objc private func handleCheckboxTap(_ recognizer: UITapGestureRecognizer) {
-        guard textStorage.length > 0 else { return }
-        let point = recognizer.location(in: self)
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === checkboxTap {
+            return checkboxCharacterIndex(at: gestureRecognizer.location(in: self)) != nil
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    private func checkboxCharacterIndex(at point: CGPoint) -> Int? {
+        guard textStorage.length > 0 else { return nil }
         let containerPoint = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
         var fraction: CGFloat = 0
         let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
         let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
         var effectiveRange = NSRange(location: 0, length: 0)
         guard charIndex < textStorage.length,
-              textStorage.attribute(BodyText.checkboxMarker, at: charIndex, effectiveRange: &effectiveRange) != nil else { return }
+              textStorage.attribute(BodyText.checkboxMarker, at: charIndex, effectiveRange: &effectiveRange) != nil else { return nil }
         let glyphRange = layoutManager.glyphRange(forCharacterRange: effectiveRange, actualCharacterRange: nil)
         var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
         rect.origin.x += textContainerInset.left
         rect.origin.y += textContainerInset.top
         let hitRect = CGRect(x: rect.minX - 6, y: rect.midY - 14, width: 28, height: 28)
-        guard hitRect.contains(point), let controller = delegate as? EditorController else { return }
+        return hitRect.contains(point) ? charIndex : nil
+    }
+
+    @objc private func handleCheckboxTap(_ recognizer: UITapGestureRecognizer) {
+        guard let charIndex = checkboxCharacterIndex(at: recognizer.location(in: self)),
+              let controller = delegate as? EditorController else { return }
         _ = controller.handleCheckboxClick(at: charIndex, in: self)
     }
 

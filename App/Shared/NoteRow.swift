@@ -26,9 +26,17 @@ struct NoteRow: View {
                 Text(note.body.title.isEmpty ? "新規メモ" : note.body.title)
                     .foregroundStyle(isActiveYellowSelection ? .white : .primary)
                 if let label = settings.label(for: note.agentFlag) {
-                    Label(label.name, systemImage: label.symbol).font(.caption2).padding(.horizontal, 4)
-                        .foregroundStyle(isActiveYellowSelection ? .white : label.color)
-                        .background((isActiveYellowSelection ? Color.white.opacity(0.2) : label.color.opacity(0.15)), in: Capsule())
+                    HStack(spacing: 3) {
+                        Image(systemName: label.symbol)
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(label.name)
+                            .font(.caption2.weight(.medium))
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .foregroundStyle(isActiveYellowSelection ? .white : label.color)
+                    .background((isActiveYellowSelection ? Color.white.opacity(0.2) : label.color.opacity(0.16)), in: Capsule())
+                    .fixedSize()
                 }
             }
             .font(.headline)

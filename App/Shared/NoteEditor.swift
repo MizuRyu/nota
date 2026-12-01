@@ -51,7 +51,11 @@ struct NoteEditor: View {
                     }
                 }
             }
+            #if os(macOS)
+            .background(Color(nsColor: .textBackgroundColor))
+            #else
             .background(.background)
+            #endif
             .toolbar {
                 if let session {
                     AutomationLabelMenu(library: library, id: session.note, flag: session.agentFlag, iconOnly: true)

@@ -78,6 +78,7 @@ final class EditorController: NSObject {
         textView.needsDisplay = true
         #else
         textView.setNeedsDisplay()
+        textView.scrollRangeToVisible(textView.selectedRange)
         #endif
     }
 
@@ -134,6 +135,7 @@ final class EditorController: NSObject {
         textView.needsDisplay = true
         #else
         textView.setNeedsDisplay()
+        textView.scrollRangeToVisible(textView.selectedRange)
         #endif
         importPastedImages(in: textView)
         library.edit(BodyText.body(from: storage), in: session)
@@ -386,6 +388,13 @@ final class EditorController: NSObject {
                     return nil
                 }
                 storage.addAttribute(.attachment, value: ImageAttachment(id: attachment.id, content: content), range: range)
+                #if os(macOS)
+                textView.layoutManager?.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                textView.needsDisplay = true
+                #else
+                textView.layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                textView.setNeedsDisplay()
+                #endif
                 return BodyText.body(from: storage)
             }
         }
