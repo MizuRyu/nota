@@ -93,6 +93,10 @@ struct NoteSections: View {
                                 .foregroundStyle(.secondary)
                                 #endif
                         }
+                        #if os(macOS)
+                        .padding(.trailing, 10)
+                        #endif
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .textCase(nil)

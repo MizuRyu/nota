@@ -288,31 +288,101 @@ private struct SidebarResizeHandle: View {
         ZStack {
             Color(nsColor: .textBackgroundColor)
             Rectangle()
-                .fill(hovering ? Color.notaAmber.opacity(0.6) : Color.primary.opacity(0.12))
-                .frame(width: hovering ? 2 : 1)
+                .fill(hovering || dragStartWidth != nil ? Color.notaAmber.opacity(0.75) : Color.primary.opacity(0.14))
+                .frame(width: hovering || dragStartWidth != nil ? 2 : 1)
+            ResizeDragNSView(
+                isHovering: $hovering,
+                onDragStart: { dragStartWidth = width },
+                onDragDelta: { deltaX in
+                    let base = dragStartWidth ?? width
+                    width = min(max(base + deltaX, minWidth), maxWidth)
+                },
+                onDragEnd: { dragStartWidth = nil }
+            )
         }
-        .frame(width: 12)
-        .contentShape(Rectangle())
-        .onHover { inside in
-            hovering = inside
-            if inside {
-                NSCursor.resizeLeftRight.push()
-            } else {
-                NSCursor.pop()
+        // 左右の AppKit NSView（List / NSTextView）と重ならない独立幅にしてイベント横取りを防ぐ
+        .frame(width: 8)
+    }
+}
+
+/// AppKit の NSTrackingArea・cursorRect・mouseDragged で確実にホバー検知とドラッグリサイズを行う。
+/// SwiftUI の負パディングや onHover + NSCursor.push/pop は兄弟 NSView にイベントを奪われやすいため使わない。
+private struct ResizeDragNSView: NSViewRepresentable {
+    @Binding var isHovering: Bool
+    let onDragStart: () -> Void
+    let onDragDelta: (Double) -> Void
+    let onDragEnd: () -> Void
+
+    func makeNSView(context: Context) -> HandleNSView {
+        let view = HandleNSView()
+        syncCallbacks(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: HandleNSView, context: Context) {
+        syncCallbacks(nsView)
+    }
+
+    private func syncCallbacks(_ view: HandleNSView) {
+        view.onHoverChange = { inside in
+            DispatchQueue.main.async { isHovering = inside }
+        }
+        view.onDragStart = onDragStart
+        view.onDragDelta = onDragDelta
+        view.onDragEnd = onDragEnd
+    }
+
+    final class HandleNSView: NSView {
+        var onHoverChange: ((Bool) -> Void)?
+        var onDragStart: (() -> Void)?
+        var onDragDelta: ((Double) -> Void)?
+        var onDragEnd: (() -> Void)?
+        private var trackingArea: NSTrackingArea?
+        private var dragStartScreenX: CGFloat?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea { removeTrackingArea(trackingArea) }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            onHoverChange?(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            if dragStartScreenX == nil {
+                onHoverChange?(false)
             }
         }
-        .gesture(
-            DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { value in
-                    if dragStartWidth == nil { dragStartWidth = width }
-                    let base = dragStartWidth ?? width
-                    width = min(max(base + value.translation.width, minWidth), maxWidth)
-                }
-                .onEnded { _ in
-                    dragStartWidth = nil
-                }
-        )
-        .padding(.horizontal, -5)
-        .zIndex(10)
+
+        override func mouseDown(with event: NSEvent) {
+            dragStartScreenX = NSEvent.mouseLocation.x
+            onDragStart?()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let startX = dragStartScreenX else { return }
+            let delta = Double(NSEvent.mouseLocation.x - startX)
+            onDragDelta?(delta)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            dragStartScreenX = nil
+            onDragEnd?()
+            let local = convert(event.locationInWindow, from: nil)
+            onHoverChange?(bounds.contains(local))
+        }
     }
 }
