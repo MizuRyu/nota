@@ -17,7 +17,7 @@ jobs:
         run: bun test scripts/ui-lint.test.ts
 
   core-test:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Run NotaCore tests
@@ -28,7 +28,7 @@ jobs:
         run: swift build -c release --product nota-mcp
 
   macos-app-test:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
@@ -42,7 +42,7 @@ jobs:
         run: |
           os_build=$(sw_vers -buildVersion)
           xcode_build=$(xcodebuild -version | awk '/Build version/ {print $3}')
-          # testBaselinePNGsDecodeAtExpectedSize always runs, including on macos-15.
+          # testBaselinePNGsDecodeAtExpectedSize always runs, including on macos-latest.
           # Remove the filters and require pixel comparison when the Actions runner matches
           # both baseline builds. Verify on the runner with sw_vers -buildVersion and xcodebuild -version.
           filters=()
