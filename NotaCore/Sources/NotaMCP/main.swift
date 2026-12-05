@@ -15,6 +15,76 @@ private struct MCPErrorPayload: Error {
     }
 }
 
+/// 索引の形式。読み取りに必要な `note` の列
+private let schemaVersion = "3"
+private let requiredColumns: Set<String> = [
+    "id", "path", "title", "body", "created", "modified", "conflict_of", "is_pinned", "folder", "agent_flag", "revision",
+]
+private let summaryColumns = "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, revision"
+
+private enum Binding {
+    case text(String)
+    case integer(Int)
+}
+
+private func denied(_ message: String) -> MCPErrorPayload {
+    MCPErrorPayload(code: "PERMISSION_DENIED", message: message, retryable: false)
+}
+
+private let exportMissing = MCPErrorPayload(
+    code: "EXPORT_UNAVAILABLE", message: "Nota のエクスポート（~/.local/share/nota/export）が見つかりません。アプリで書き出しを実行してください。",
+    retryable: false)
+
+private func unsupported(_ detail: String) -> MCPErrorPayload {
+    MCPErrorPayload(code: "UNSUPPORTED_EXPORT", message: "\(detail)Nota アプリを最新版に更新し、書き出しをやり直してください。", retryable: false)
+}
+
+/// `directory` の中の `name` を、リンクをたどらずに開く。存在しなければ nil を返す。
+/// 種別と所有者は開いた記述子で確認し、確認の後に別の項目へ置換されても、確認した項目だけを読む
+private func openOwned(_ name: String, in directory: Int32, isDirectory: Bool) throws -> Int32? {
+    // why: 通常ファイルの確認の前に FIFO を開くと、書き込む側が現れるまで open が戻らない
+    let flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC | (isDirectory ? O_DIRECTORY : O_NONBLOCK)
+    let descriptor = openat(directory, name, flags)
+    guard descriptor >= 0 else {
+        switch errno {
+        case ENOENT: return nil
+        case ELOOP, ENOTDIR, EACCES, EPERM: throw denied("\(name) がリンクか想定外の種別のため、読み取りを拒否しました。")
+        default: throw MCPErrorPayload(code: "EXPORT_UNAVAILABLE", message: "\(name) を開けません（errno=\(errno)）。", retryable: true)
+        }
+    }
+    var status = stat()
+    guard fstat(descriptor, &status) == 0, status.st_mode & S_IFMT == (isDirectory ? S_IFDIR : S_IFREG),
+          status.st_uid == getuid() else {
+        close(descriptor)
+        throw denied("\(name) の種別または所有者が想定と異なるため、読み取りを拒否しました。")
+    }
+    return descriptor
+}
+
+private func readAll(_ descriptor: Int32) -> Data? {
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    while true {
+        let count = read(descriptor, &buffer, buffer.count)
+        if count < 0, errno == EINTR { continue }
+        guard count >= 0 else { return nil }
+        if count == 0 { return data }
+        data.append(contentsOf: buffer[..<count])
+    }
+}
+
+/// front matter の `id` と `revision`。書き出しは値を引用符なしの 1 行で出力する
+private func frontMatter(of markdown: String) -> (id: String?, revision: String?) {
+    guard markdown.hasPrefix("---\n") else { return (nil, nil) }
+    var id: String?, revision: String?
+    for line in markdown.dropFirst(4).split(separator: "\n", maxSplits: 16, omittingEmptySubsequences: false) {
+        if line == "---" { break }
+        if line.hasPrefix("id: ") { id = String(line.dropFirst(4)) }
+        if line.hasPrefix("revision: ") { revision = String(line.dropFirst(10)) }
+    }
+    return (id, revision)
+}
+
 private final class ExportReader {
     let root: URL
 
@@ -26,77 +96,118 @@ private final class ExportReader {
         }
     }
 
-    private func openDB() throws -> OpaquePointer {
-        let marker = root.appending(path: ".nota-export").path
-        let dbPath = root.appending(path: "index.sqlite").path
-        guard FileManager.default.fileExists(atPath: marker),
-              FileManager.default.fileExists(atPath: dbPath) else {
-            throw MCPErrorPayload(code: "EXPORT_UNAVAILABLE", message: "Nota のエクスポート（~/.local/share/nota/export）が見つかりません。アプリで書き出しを実行してください。", retryable: false)
-        }
+    /// 索引を 1 つの読み取りのトランザクションで読む。body はメタ情報と同じ時点の行を読み、
+    /// 出力先のディレクトリの記述子からメモのファイルを開く
+    private func withIndex<T>(_ body: (_ db: OpaquePointer, _ exportedAt: String, _ rootDescriptor: Int32) throws -> T) throws -> T {
+        guard let rootDescriptor = try openOwned(root.path, in: AT_FDCWD, isDirectory: true) else { throw exportMissing }
+        defer { close(rootDescriptor) }
+        guard let marker = try openOwned(".nota-export", in: rootDescriptor, isDirectory: false) else { throw exportMissing }
+        close(marker)
+        guard let index = try openOwned("index.sqlite", in: rootDescriptor, isDirectory: false) else { throw exportMissing }
+        // why: プロセスがファイルの記述子を 1 つ閉じると、同じファイルの fcntl のロックがすべて外れる。SQLite の接続を閉じた後に閉じる
+        defer { close(index) }
+        // why: /dev/fd/N では SQLite が同ディレクトリの index.sqlite-journal（異常終了時のホットジャーナル）を検出できない。
+        // 検証済み rootDescriptor 基準でジャーナルの有無を前後照合することで、TOCTOU ゼロの記述子読取と未コミット検出を両立する
+        try ensureNoJournal(in: rootDescriptor)
         var db: OpaquePointer?
-        let rc = sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil)
+        let rc = sqlite3_open_v2("/dev/fd/\(index)", &db, SQLITE_OPEN_READONLY, nil)
+        defer { sqlite3_close_v2(db) }
         guard rc == SQLITE_OK, let db else {
-            sqlite3_close_v2(db)
             throw MCPErrorPayload(code: "EXPORT_UNAVAILABLE", message: "index.sqlite を開けません（code=\(rc)）", retryable: true)
         }
         sqlite3_busy_timeout(db, 3000)
-        return db
+        guard sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK else { throw failure(db) }
+        do {
+            // validate 内の最初の SELECT で SQLite が SHARED ロックを取得するため、ロック保持中にジャーナル不在を確認する
+            let exportedAt = try validate(db)
+            try ensureNoJournal(in: rootDescriptor)
+            let result = try body(db, exportedAt, rootDescriptor)
+            try ensureNoJournal(in: rootDescriptor)
+            guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else { throw failure(db) }
+            return result
+        } catch {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+            throw error
+        }
     }
 
-    private func readMeta(_ db: OpaquePointer) throws -> (schemaVersion: Int, exportedAt: String) {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT key, value FROM meta", -1, &stmt, nil) == SQLITE_OK else {
-            throw MCPErrorPayload(code: "UNSUPPORTED_EXPORT", message: "meta テーブルを読み取れません。", retryable: false)
+    private func ensureNoJournal(in rootDescriptor: Int32) throws {
+        var journal = stat()
+        if fstatat(rootDescriptor, "index.sqlite-journal", &journal, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT {
+            throw MCPErrorPayload(code: "EXPORT_INCONSISTENT",
+                                  message: "索引のジャーナルが残っているため読み取れません。再エクスポート後に再試行してください。",
+                                  retryable: true)
         }
+    }
+
+    /// v3 の索引であることを確認し、書き出しの時刻を返す
+    private func validate(_ db: OpaquePointer) throws -> String {
+        var meta: [String: String] = [:]
+        do {
+            try query(db, "SELECT key, value FROM meta", []) { stmt in
+                if let key = text(stmt, 0), let value = text(stmt, 1) { meta[key] = value }
+            }
+        } catch let error as MCPErrorPayload where error.code == "STORE_ERROR" {
+            throw unsupported("索引に meta テーブルがありません。")
+        }
+        guard meta["schema_version"] == schemaVersion else {
+            throw unsupported("非対応の索引の形式（schema_version=\(meta["schema_version"] ?? "なし")）です。")
+        }
+        var columns: Set<String> = []
+        try query(db, "PRAGMA table_info(note)", []) { stmt in
+            if let name = text(stmt, 1) { columns.insert(name) }
+        }
+        let missing = requiredColumns.subtracting(columns)
+        guard missing.isEmpty else { throw unsupported("索引の note に必須の列（\(missing.sorted().joined(separator: ", "))）がありません。") }
+        return meta["exported_at"] ?? ""
+    }
+
+    /// 文を実行し、行ごとに row を呼ぶ
+    private func query(_ db: OpaquePointer, _ sql: String, _ bindings: [Binding], row: (OpaquePointer) -> Void) throws {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { throw failure(db) }
         defer { sqlite3_finalize(stmt) }
-        var map: [String: String] = [:]
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            if let k = sqlite3_column_text(stmt, 0), let v = sqlite3_column_text(stmt, 1) {
-                map[String(cString: k)] = String(cString: v)
+        // SQLITE_TRANSIENT。Swift の文字列は呼び出しの後に解放されるので、SQLite に複製させる
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (offset, binding) in bindings.enumerated() {
+            let index = Int32(offset + 1)
+            switch binding {
+            case .text(let value): sqlite3_bind_text(stmt, index, value, Int32(value.utf8.count), transient)
+            case .integer(let value): sqlite3_bind_int64(stmt, index, Int64(value))
             }
         }
-        let version = Int(map["schema_version"] ?? "") ?? 0
-        guard version == 2 || version == 3 else {
-            throw MCPErrorPayload(code: "UNSUPPORTED_EXPORT", message: "非対応の schema_version=\(version) です。", retryable: false)
+        var code = sqlite3_step(stmt)
+        while code == SQLITE_ROW {
+            row(stmt)
+            code = sqlite3_step(stmt)
         }
-        return (version, map["exported_at"] ?? "")
+        guard code == SQLITE_DONE else { throw failure(db) }
     }
 
-    private func hasRevisionColumn(_ db: OpaquePointer) -> Bool {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "PRAGMA table_info(note)", -1, &stmt, nil) == SQLITE_OK else { return false }
-        defer { sqlite3_finalize(stmt) }
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            if let name = sqlite3_column_text(stmt, 1), String(cString: name) == "revision" {
-                return true
-            }
+    private func failure(_ db: OpaquePointer) -> MCPErrorPayload {
+        let code = sqlite3_errcode(db)
+        if code == SQLITE_BUSY || code == SQLITE_LOCKED {
+            return MCPErrorPayload(code: "BUSY", message: "書き出し中のため索引を読み取れません。", retryable: true)
         }
-        return false
+        if code == SQLITE_READONLY || code == SQLITE_CORRUPT || code == SQLITE_NOTADB {
+            return MCPErrorPayload(code: "EXPORT_INCONSISTENT", message: "索引が不整合または復旧待ちの状態です。再エクスポート後に再試行してください。", retryable: true)
+        }
+        return MCPErrorPayload(code: "STORE_ERROR", message: "索引の読み取りに失敗しました（\(String(cString: sqlite3_errmsg(db)))）。", retryable: false)
     }
 
-    private func summary(from stmt: OpaquePointer, hasRevision: Bool) -> [String: Any] {
-        func text(_ col: Int32) -> String? {
-            sqlite3_column_text(stmt, col).map { String(cString: $0) }
-        }
-        let id = text(0) ?? ""
-        let title = text(1) ?? ""
-        let created = text(2) ?? ""
-        let modified = text(3) ?? ""
-        let conflictOf: Any = text(4) ?? NSNull()
-        let isPinned = sqlite3_column_int(stmt, 5) != 0
-        let folder: Any = text(6) ?? NSNull()
-        let agentFlag: Any = text(7) ?? NSNull()
-        let revision: Any = hasRevision ? (text(8) ?? NSNull()) : NSNull()
+    /// `summaryColumns` の順の列から、メモの概要を作る
+    private func summary(from stmt: OpaquePointer) -> [String: Any] {
+        let id = text(stmt, 0) ?? ""
         return [
             "id": id,
-            "revision": revision,
-            "title": title,
-            "created": created,
-            "modified": modified,
-            "conflict_of": conflictOf,
-            "is_pinned": isPinned,
-            "folder": folder,
-            "agent_flag": agentFlag,
+            "revision": text(stmt, 8) ?? "",
+            "title": text(stmt, 1) ?? "",
+            "created": text(stmt, 2) ?? "",
+            "modified": text(stmt, 3) ?? "",
+            "conflict_of": text(stmt, 4) ?? NSNull(),
+            "is_pinned": sqlite3_column_int64(stmt, 5) != 0,
+            "folder": text(stmt, 6) ?? NSNull(),
+            "agent_flag": text(stmt, 7) ?? NSNull(),
             "uri": "nota://notes/\(id)",
         ]
     }
@@ -117,23 +228,34 @@ private final class ExportReader {
         return num
     }
 
-    func listNotes(args: [String: Any]) throws -> [String: Any] {
+    /// 1 件多く取得して、次のページの有無を判定する
+    private func page(_ sql: String, _ bindings: [Binding], args: [String: Any],
+                      item: @escaping (OpaquePointer) -> [String: Any]?) throws -> [String: Any] {
         let limit = try clampLimit(args["limit"])
         let offset = try clampOffset(args["offset"])
-        let db = try openDB()
-        defer { sqlite3_close_v2(db) }
-        let meta = try readMeta(db)
-        let hasRev = hasRevisionColumn(db)
+        return try withIndex { db, exportedAt, _ in
+            var items: [[String: Any]] = []
+            try query(db, sql + " LIMIT ? OFFSET ?", bindings + [.integer(limit + 1), .integer(offset)]) { stmt in
+                if let value = item(stmt) { items.append(value) }
+            }
+            let hasMore = items.count > limit
+            if hasMore { items.removeLast() }
+            // 行が返るのは offset が行数より小さい場合だけなので、加算は桁あふれしない
+            let nextOffset: Any = hasMore ? offset + limit : NSNull()
+            return ["items": items, "next_offset": nextOffset, "exported_at": exportedAt]
+        }
+    }
 
+    func listNotes(args: [String: Any]) throws -> [String: Any] {
         var clauses: [String] = []
-        var bindings: [String] = []
+        var bindings: [Binding] = []
 
         if args.keys.contains("folder") {
             if args["folder"] is NSNull {
                 clauses.append("folder IS NULL")
             } else if let f = args["folder"] as? String {
                 clauses.append("folder = ?")
-                bindings.append(f)
+                bindings.append(.text(f))
             } else {
                 throw MCPErrorPayload(code: "INVALID_ARGUMENT", message: "folder は文字列または null で指定してください。", retryable: false)
             }
@@ -149,40 +271,14 @@ private final class ExportReader {
                 clauses.append("agent_flag IS NULL")
             } else if let flag = args["agent_flag"] as? String {
                 clauses.append("agent_flag = ?")
-                bindings.append(flag)
+                bindings.append(.text(flag))
             } else {
                 throw MCPErrorPayload(code: "INVALID_ARGUMENT", message: "agent_flag は文字列または null で指定してください。", retryable: false)
             }
         }
-
-        let cols = hasRev
-            ? "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, revision"
-            : "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag"
         let whereSQL = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
-        let sql = "SELECT \(cols) FROM note \(whereSQL) ORDER BY modified DESC, id ASC LIMIT ? OFFSET ?"
-
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw MCPErrorPayload(code: "STORE_ERROR", message: "クエリの準備に失敗しました。", retryable: false)
-        }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        var idx: Int32 = 1
-        for value in bindings {
-            sqlite3_bind_text(stmt, idx, value, Int32(value.utf8.count), transient)
-            idx += 1
-        }
-        sqlite3_bind_int(stmt, idx, Int32(limit + 1))
-        sqlite3_bind_int(stmt, idx + 1, Int32(offset))
-
-        var items: [[String: Any]] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            items.append(summary(from: stmt, hasRevision: hasRev))
-        }
-        let hasMore = items.count > limit
-        if hasMore { items.removeLast() }
-        let nextOffset: Any = hasMore ? (offset + limit) : NSNull()
-        return ["items": items, "next_offset": nextOffset, "exported_at": meta.exportedAt]
+        return try page("SELECT \(summaryColumns) FROM note \(whereSQL) ORDER BY modified DESC, id ASC", bindings,
+                        args: args, item: summary)
     }
 
     func searchNotes(args: [String: Any]) throws -> [String: Any] {
@@ -190,62 +286,28 @@ private final class ExportReader {
               !rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw MCPErrorPayload(code: "INVALID_ARGUMENT", message: "query に空でない文字列を指定してください。", retryable: false)
         }
-        let limit = try clampLimit(args["limit"])
-        let offset = try clampOffset(args["offset"])
-        let db = try openDB()
-        defer { sqlite3_close_v2(db) }
-        let meta = try readMeta(db)
-        let hasRev = hasRevisionColumn(db)
-        let cols = hasRev
-            ? "n.id, n.title, n.created, n.modified, n.conflict_of, n.is_pinned, n.folder, n.agent_flag, n.revision"
-            : "n.id, n.title, n.created, n.modified, n.conflict_of, n.is_pinned, n.folder, n.agent_flag"
-
-        let useFTS = rawQuery.unicodeScalars.count >= 3
-        let sql: String
-        let param: String
-        if useFTS {
-            sql = """
-                SELECT \(cols) FROM note n
+        let columns = summaryColumns.split(separator: ", ").map { "n.\($0)" }.joined(separator: ", ")
+        if rawQuery.unicodeScalars.count >= 3 {
+            let escaped = rawQuery.replacingOccurrences(of: "\"", with: "\"\"")
+            return try page("""
+                SELECT \(columns) FROM note n
                 JOIN note_fts f ON n.id = f.id
                 WHERE note_fts MATCH ?
-                ORDER BY n.modified DESC, n.id ASC LIMIT ? OFFSET ?
-                """
-            let escaped = rawQuery.replacingOccurrences(of: "\"", with: "\"\"")
-            param = "\"\(escaped)\""
-        } else {
-            sql = """
-                SELECT \(cols) FROM note n
-                WHERE instr(n.body, ?) > 0 OR instr(n.title, ?) > 0
-                ORDER BY n.modified DESC, n.id ASC LIMIT ? OFFSET ?
-                """
-            param = rawQuery
+                ORDER BY n.modified DESC, n.id ASC
+                """, [.text("\"\(escaped)\"")], args: args, item: summary)
         }
+        return try page("""
+            SELECT \(columns) FROM note n
+            WHERE instr(n.body, ?) > 0 OR instr(n.title, ?) > 0
+            ORDER BY n.modified DESC, n.id ASC
+            """, [.text(rawQuery), .text(rawQuery)], args: args, item: summary)
+    }
 
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw MCPErrorPayload(code: "STORE_ERROR", message: "検索クエリの準備に失敗しました。", retryable: false)
-        }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        if useFTS {
-            sqlite3_bind_text(stmt, 1, param, Int32(param.utf8.count), transient)
-            sqlite3_bind_int(stmt, 2, Int32(limit + 1))
-            sqlite3_bind_int(stmt, 3, Int32(offset))
-        } else {
-            sqlite3_bind_text(stmt, 1, param, Int32(param.utf8.count), transient)
-            sqlite3_bind_text(stmt, 2, param, Int32(param.utf8.count), transient)
-            sqlite3_bind_int(stmt, 3, Int32(limit + 1))
-            sqlite3_bind_int(stmt, 4, Int32(offset))
-        }
-
-        var items: [[String: Any]] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            items.append(summary(from: stmt, hasRevision: hasRev))
-        }
-        let hasMore = items.count > limit
-        if hasMore { items.removeLast() }
-        let nextOffset: Any = hasMore ? (offset + limit) : NSNull()
-        return ["items": items, "next_offset": nextOffset, "exported_at": meta.exportedAt]
+    private enum Lookup {
+        case found([String: Any])
+        case missing
+        /// 索引の行と Markdown のファイルの版が一致しない。書き出しの途中で、ファイルが索引より先に更新された状態
+        case inconsistent
     }
 
     func readNote(id rawID: String) throws -> [String: Any] {
@@ -253,106 +315,107 @@ private final class ExportReader {
             throw MCPErrorPayload(code: "INVALID_ARGUMENT", message: "id は小文字の UUID で指定してください。", retryable: false)
         }
         let id = noteID.description
-        let db = try openDB()
-        defer { sqlite3_close_v2(db) }
-        let meta = try readMeta(db)
-        let hasRev = hasRevisionColumn(db)
-        let cols = hasRev
-            ? "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, revision, path"
-            : "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, path"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT \(cols) FROM note WHERE id = ?", -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw MCPErrorPayload(code: "STORE_ERROR", message: "メモ取得クエリの準備に失敗しました。", retryable: false)
+        // why: 書き出しは Markdown のファイルを索引より先に更新するので、一致しなければ索引の更新の後にもう 1 度だけ読む
+        for _ in 0..<2 {
+            switch try lookup(id) {
+            case .found(let result): return result
+            case .missing: throw MCPErrorPayload(code: "NOT_FOUND", message: "指定されたメモが見つかりません。", retryable: false)
+            case .inconsistent: continue
+            }
         }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        sqlite3_bind_text(stmt, 1, id, Int32(id.utf8.count), transient)
-        guard sqlite3_step(stmt) == SQLITE_ROW else {
-            throw MCPErrorPayload(code: "NOT_FOUND", message: "指定されたメモが見つかりません。", retryable: false)
+        throw MCPErrorPayload(code: "EXPORT_INCONSISTENT", message: "索引と Markdown ファイルの版が一致しません。書き出しの完了後に再試行してください。", retryable: true)
+    }
+
+    private func lookup(_ id: String) throws -> Lookup {
+        try withIndex { db, exportedAt, rootDescriptor in
+            var row: (summary: [String: Any], path: String?)?
+            try query(db, "SELECT \(summaryColumns), path FROM note WHERE id = ?", [.text(id)]) { stmt in
+                row = (summary(from: stmt), text(stmt, 9))
+            }
+            guard let row else { return .missing }
+            guard row.path == "notes/\(id).md" else { throw denied("不正なパス参照を拒否しました。") }
+            guard let notes = try openOwned("notes", in: rootDescriptor, isDirectory: true) else { return .inconsistent }
+            defer { close(notes) }
+            guard let file = try openOwned("\(id).md", in: notes, isDirectory: false) else { return .inconsistent }
+            defer { close(file) }
+            guard let data = readAll(file), let markdown = String(data: data, encoding: .utf8) else { return .inconsistent }
+            let header = frontMatter(of: markdown)
+            guard header.id == id, header.revision == row.summary["revision"] as? String else { return .inconsistent }
+            return .found(["note": row.summary, "markdown": markdown, "exported_at": exportedAt])
         }
-        let pathCol: Int32 = hasRev ? 9 : 8
-        let relPath = sqlite3_column_text(stmt, pathCol).map { String(cString: $0) } ?? ""
-        let expectedPath = "notes/\(id).md"
-        guard relPath == expectedPath else {
-            throw MCPErrorPayload(code: "PERMISSION_DENIED", message: "不正なパス参照を拒否しました。", retryable: false)
-        }
-        let noteSummary = summary(from: stmt, hasRevision: hasRev)
-        let mdURL = root.appending(path: expectedPath)
-        guard let data = try? Data(contentsOf: mdURL), let markdown = String(data: data, encoding: .utf8) else {
-            throw MCPErrorPayload(code: "EXPORT_INCONSISTENT", message: "Markdown ファイルの読み取りに失敗しました。", retryable: true)
-        }
-        return ["note": noteSummary, "markdown": markdown, "exported_at": meta.exportedAt]
     }
 
     func listFolders(args: [String: Any]) throws -> [String: Any] {
-        let limit = try clampLimit(args["limit"])
-        let offset = try clampOffset(args["offset"])
-        let db = try openDB()
-        defer { sqlite3_close_v2(db) }
-        let meta = try readMeta(db)
-        let sql = "SELECT folder, COUNT(*) FROM note WHERE folder IS NOT NULL GROUP BY folder ORDER BY folder ASC LIMIT ? OFFSET ?"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw MCPErrorPayload(code: "STORE_ERROR", message: "フォルダ集計クエリの準備に失敗しました。", retryable: false)
+        try page("SELECT folder, COUNT(*) FROM note WHERE folder IS NOT NULL GROUP BY folder ORDER BY folder ASC", [],
+                 args: args) { stmt in
+            text(stmt, 0).map { ["folder": $0, "count": Int(sqlite3_column_int64(stmt, 1))] }
         }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_int(stmt, 1, Int32(limit + 1))
-        sqlite3_bind_int(stmt, 2, Int32(offset))
-        var items: [[String: Any]] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            if let f = sqlite3_column_text(stmt, 0) {
-                items.append(["folder": String(cString: f), "count": Int(sqlite3_column_int(stmt, 1))])
-            }
-        }
-        let hasMore = items.count > limit
-        if hasMore { items.removeLast() }
-        let nextOffset: Any = hasMore ? (offset + limit) : NSNull()
-        return ["items": items, "next_offset": nextOffset, "exported_at": meta.exportedAt]
     }
 
     func listAgentQueue(args: [String: Any]) throws -> [String: Any] {
-        let limit = try clampLimit(args["limit"])
-        let offset = try clampOffset(args["offset"])
-        let db = try openDB()
-        defer { sqlite3_close_v2(db) }
-        let meta = try readMeta(db)
-        let hasRev = hasRevisionColumn(db)
-        let cols = hasRev
-            ? "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, revision"
-            : "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag"
-
         let specificFlag = args["agent_flag"] as? String
         if args.keys.contains("agent_flag"), specificFlag == nil {
             throw MCPErrorPayload(code: "INVALID_ARGUMENT", message: "agent_flag は文字列で指定してください。", retryable: false)
         }
         let whereSQL = specificFlag != nil ? "WHERE agent_flag = ?" : "WHERE agent_flag IS NOT NULL"
-        let sql = "SELECT \(cols) FROM note \(whereSQL) ORDER BY modified DESC, id ASC LIMIT ? OFFSET ?"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw MCPErrorPayload(code: "STORE_ERROR", message: "キュー取得クエリの準備に失敗しました。", retryable: false)
-        }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        var idx: Int32 = 1
-        if let specificFlag {
-            sqlite3_bind_text(stmt, idx, specificFlag, Int32(specificFlag.utf8.count), transient)
-            idx += 1
-        }
-        sqlite3_bind_int(stmt, idx, Int32(limit + 1))
-        sqlite3_bind_int(stmt, idx + 1, Int32(offset))
-
-        var items: [[String: Any]] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            items.append(summary(from: stmt, hasRevision: hasRev))
-        }
-        let hasMore = items.count > limit
-        if hasMore { items.removeLast() }
-        let nextOffset: Any = hasMore ? (offset + limit) : NSNull()
-        return ["items": items, "next_offset": nextOffset, "exported_at": meta.exportedAt]
+        return try page("SELECT \(summaryColumns) FROM note \(whereSQL) ORDER BY modified DESC, id ASC",
+                        specificFlag.map { [.text($0)] } ?? [], args: args, item: summary)
     }
 }
 
+private func text(_ stmt: OpaquePointer, _ column: Int32) -> String? {
+    sqlite3_column_text(stmt, column).map { String(cString: $0) }
+}
+
 // MARK: - MCP JSON-RPC 2.0 サーバー（stdio）
+
+private let uuidSchema: [String: Any] = ["type": "string", "format": "uuid", "description": "小文字の UUID"]
+private let nullableStringSchema: [String: Any] = ["type": ["string", "null"]]
+
+private let noteSummarySchema: [String: Any] = [
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id", "revision", "title", "created", "modified", "conflict_of", "is_pinned", "folder", "agent_flag", "uri"],
+    "properties": [
+        "id": uuidSchema,
+        "revision": uuidSchema,
+        "title": ["type": "string"],
+        "created": ["type": "string", "format": "date-time"],
+        "modified": ["type": "string", "format": "date-time"],
+        "conflict_of": ["type": ["string", "null"], "format": "uuid"],
+        "is_pinned": ["type": "boolean"],
+        "folder": nullableStringSchema,
+        "agent_flag": nullableStringSchema,
+        "uri": ["type": "string"],
+    ] as [String: Any],
+]
+
+private func pageSchema(of item: [String: Any]) -> [String: Any] {
+    [
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items", "next_offset", "exported_at"],
+        "properties": [
+            "items": ["type": "array", "items": item] as [String: Any],
+            "next_offset": ["type": ["integer", "null"], "minimum": 0] as [String: Any],
+            "exported_at": ["type": "string"],
+        ] as [String: Any],
+    ]
+}
+
+private let folderSchema: [String: Any] = [
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["folder", "count"],
+    "properties": ["folder": ["type": "string"], "count": ["type": "integer", "minimum": 1]] as [String: Any],
+]
+
+private let readNoteOutputSchema: [String: Any] = [
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["note", "markdown", "exported_at"],
+    "properties": ["note": noteSummarySchema, "markdown": ["type": "string"], "exported_at": ["type": "string"]] as [String: Any],
+]
 
 private let toolDefinitions: [[String: Any]] = [
     [
@@ -369,6 +432,7 @@ private let toolDefinitions: [[String: Any]] = [
                 "offset": ["type": "integer", "minimum": 0],
             ],
         ],
+        "outputSchema": pageSchema(of: noteSummarySchema),
     ],
     [
         "name": "nota_search_notes",
@@ -383,6 +447,7 @@ private let toolDefinitions: [[String: Any]] = [
                 "offset": ["type": "integer", "minimum": 0],
             ],
         ],
+        "outputSchema": pageSchema(of: noteSummarySchema),
     ],
     [
         "name": "nota_read_note",
@@ -395,6 +460,7 @@ private let toolDefinitions: [[String: Any]] = [
                 "id": ["type": "string", "description": "小文字の UUID"],
             ],
         ],
+        "outputSchema": readNoteOutputSchema,
     ],
     [
         "name": "nota_list_folders",
@@ -407,6 +473,7 @@ private let toolDefinitions: [[String: Any]] = [
                 "offset": ["type": "integer", "minimum": 0],
             ],
         ],
+        "outputSchema": pageSchema(of: folderSchema),
     ],
     [
         "name": "nota_list_agent_queue",
@@ -420,8 +487,174 @@ private let toolDefinitions: [[String: Any]] = [
                 "offset": ["type": "integer", "minimum": 0],
             ],
         ],
+        "outputSchema": pageSchema(of: noteSummarySchema),
     ],
 ]
+
+private let labelSchema: [String: Any] = ["type": ["string", "null"], "minLength": 1]
+
+private let writeOutputSchema: [String: Any] = [
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["request_id", "status", "id", "revision", "conflict_of"],
+    "properties": [
+        "request_id": uuidSchema,
+        "status": ["type": "string", "enum": ["saved", "unchanged", "forked", "redirected"]],
+        "id": uuidSchema,
+        "revision": uuidSchema,
+        "conflict_of": ["type": ["string", "null"], "format": "uuid"],
+    ],
+]
+
+@MainActor
+private func writeTool(_ name: String, _ description: String, required: [String], properties: [String: Any]) -> [String: Any] {
+    [
+        "name": name,
+        "description": description,
+        "inputSchema": [
+            "type": "object",
+            "additionalProperties": false,
+            "required": required,
+            "properties": properties,
+        ] as [String: Any],
+        "outputSchema": writeOutputSchema,
+    ]
+}
+
+private let requestIDSchema: [String: Any] = [
+    "type": "string", "format": "uuid",
+    "description": "論理操作ごとに発行する小文字の UUID。再試行では同じ値を使う",
+]
+
+private let writeToolDefinitions: [[String: Any]] = [
+    writeTool("nota_create_note", "Nota に新しいメモを作成する。text は Markdown として解析せずに本文として保存する。",
+              required: ["request_id", "text"],
+              properties: ["request_id": requestIDSchema, "text": ["type": "string"], "is_pinned": ["type": "boolean"],
+                           "folder": labelSchema, "agent_flag": labelSchema]),
+    writeTool("nota_update_note", "メモの本文全体を text で置換する。base_revision が古い場合は原本を残して衝突の複製に保存する。",
+              required: ["request_id", "id", "base_revision", "text"],
+              properties: ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema, "text": ["type": "string"]]),
+    writeTool("nota_append_note", "base_revision が現在の版と一致する場合だけ、メモの末尾に text を追加する。改行は補わない。",
+              required: ["request_id", "id", "base_revision", "text"],
+              properties: ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema,
+                           "text": ["type": "string", "minLength": 1]]),
+    [
+        "name": "nota_set_metadata",
+        "description": "base_revision が現在の版と一致する場合だけ、ピン留め・フォルダ・agent_flag を一括更新する。null は解除。",
+        "inputSchema": [
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["request_id", "id", "base_revision"],
+            "minProperties": 4,
+            "properties": ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema,
+                           "is_pinned": ["type": "boolean"], "folder": labelSchema, "agent_flag": labelSchema] as [String: Any],
+        ] as [String: Any],
+        "outputSchema": writeOutputSchema,
+    ],
+]
+
+private let writeToolNames = Set(writeToolDefinitions.compactMap { $0["name"] as? String })
+
+// MARK: - アプリへの書き込み要求（Unix ドメインソケット）
+
+/// 起動中の Nota アプリに、接続ごとに 1 件の書き込み要求を送る
+private enum AppSocket {
+    static let maxFrameBytes = 8 << 20
+
+    static var path: String {
+        if let env = ProcessInfo.processInfo.environment["NOTA_MCP_SOCKET"], !env.isEmpty {
+            return (env as NSString).expandingTildeInPath
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/share/nota/run/mcp.sock").path
+    }
+
+    static func call(tool: String, arguments: [String: Any]) throws -> [String: Any] {
+        let path = path
+        var status = stat()
+        guard lstat(path, &status) == 0 else {
+            if errno == ENOENT { throw unavailable }
+            throw denied("ソケットを確認できません。")
+        }
+        guard status.st_mode & S_IFMT == S_IFSOCK, status.st_uid == getuid(), status.st_mode & 0o777 == 0o600 else {
+            throw denied("ソケットの種別・所有者・権限が想定と異なります。")
+        }
+        let payload = try JSONSerialization.data(withJSONObject: ["version": 1, "tool": tool, "arguments": arguments])
+        guard payload.count <= maxFrameBytes else {
+            throw MCPErrorPayload(code: "BODY_TOO_LARGE", message: "要求が 8 MiB を超えています。", retryable: false)
+        }
+
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw unavailable }
+        defer { close(descriptor) }
+        var on: Int32 = 1
+        setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var timeout = timeval(tv_sec: 30, tv_usec: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var address = sockaddr_un()
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { throw denied("ソケットのパスが長すぎます。") }
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else { throw unavailable }
+        var uid = uid_t(), gid = gid_t()
+        guard getpeereid(descriptor, &uid, &gid) == 0, uid == geteuid() else {
+            throw denied("接続相手のユーザーが一致しません。")
+        }
+
+        // why: 送信を始めた後は、アプリが受理したかどうかを判別できない
+        var frame = withUnsafeBytes(of: UInt32(payload.count).bigEndian) { Data($0) }
+        frame.append(payload)
+        guard writeAll(descriptor, frame), let header = readExactly(descriptor, count: 4) else { throw outcomeUnknown }
+        let length = header.reduce(0) { $0 << 8 | Int($1) }
+        guard length <= maxFrameBytes, let body = readExactly(descriptor, count: length),
+              let response = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        else { throw outcomeUnknown }
+        if let result = response["result"] as? [String: Any] { return result }
+        guard let error = response["error"] as? [String: Any], let code = error["code"] as? String else { throw outcomeUnknown }
+        throw MCPErrorPayload(code: code, message: error["message"] as? String ?? code,
+                              retryable: error["retryable"] as? Bool ?? false)
+    }
+
+    private static let unavailable = MCPErrorPayload(
+        code: "APP_UNAVAILABLE", message: "Nota アプリが起動していません。アプリを起動してから同じ入力と request_id で再試行してください。",
+        retryable: true)
+    private static let outcomeUnknown = MCPErrorPayload(
+        code: "OUTCOME_UNKNOWN", message: "アプリからの応答を受け取れませんでした。同じ入力と request_id で再試行してください。",
+        retryable: true)
+
+    private static func denied(_ message: String) -> MCPErrorPayload {
+        MCPErrorPayload(code: "PERMISSION_DENIED", message: message, retryable: false)
+    }
+
+    private static func writeAll(_ descriptor: Int32, _ data: Data) -> Bool {
+        var offset = 0
+        while offset < data.count {
+            let sent = data.withUnsafeBytes { write(descriptor, $0.baseAddress! + offset, data.count - offset) }
+            if sent < 0, errno == EINTR { continue }
+            guard sent > 0 else { return false }
+            offset += sent
+        }
+        return true
+    }
+
+    private static func readExactly(_ descriptor: Int32, count: Int) -> Data? {
+        var data = Data(count: count)
+        var offset = 0
+        while offset < count {
+            let received = data.withUnsafeMutableBytes { read(descriptor, $0.baseAddress! + offset, count - offset) }
+            if received < 0, errno == EINTR { continue }
+            guard received > 0 else { return nil }
+            offset += received
+        }
+        return data
+    }
+}
 
 private func jsonString(_ object: Any) -> String {
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
@@ -439,7 +672,7 @@ private func writeLine(_ object: [String: Any]) {
 }
 
 @MainActor
-private func handleRequest(_ request: [String: Any], reader: ExportReader) {
+private func handleRequest(_ request: [String: Any], reader: ExportReader, allowWrite: Bool) {
     let id = request["id"]
     guard let method = request["method"] as? String else {
         if let id {
@@ -476,7 +709,7 @@ private func handleRequest(_ request: [String: Any], reader: ExportReader) {
         writeLine(["jsonrpc": "2.0", "id": reqID, "result": [:] as [String: Any]])
 
     case "tools/list":
-        writeLine(["jsonrpc": "2.0", "id": reqID, "result": ["tools": toolDefinitions]])
+        writeLine(["jsonrpc": "2.0", "id": reqID, "result": ["tools": toolDefinitions + (allowWrite ? writeToolDefinitions : [])]])
 
     case "tools/call":
         guard let name = params["name"] as? String else {
@@ -500,6 +733,11 @@ private func handleRequest(_ request: [String: Any], reader: ExportReader) {
                 output = try reader.listFolders(args: args)
             case "nota_list_agent_queue":
                 output = try reader.listAgentQueue(args: args)
+            case let tool where writeToolNames.contains(tool):
+                guard allowWrite else {
+                    throw MCPErrorPayload(code: "PERMISSION_DENIED", message: "nota-mcp を --allow-write 付きで起動したクライアントだけが書き込めます。", retryable: false)
+                }
+                output = try AppSocket.call(tool: tool, arguments: args)
             default:
                 writeLine(["jsonrpc": "2.0", "id": reqID, "error": ["code": -32601, "message": "Unknown tool: \(name)"]])
                 return
@@ -590,6 +828,7 @@ private func handleRequest(_ request: [String: Any], reader: ExportReader) {
 }
 
 private let reader = ExportReader()
+private let allowWrite = CommandLine.arguments.dropFirst().contains("--allow-write")
 while let line = readLine(strippingNewline: true) {
     let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty { continue }
@@ -598,5 +837,5 @@ while let line = readLine(strippingNewline: true) {
         writeLine(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "Parse error"]])
         continue
     }
-    handleRequest(obj, reader: reader)
+    handleRequest(obj, reader: reader, allowWrite: allowWrite)
 }

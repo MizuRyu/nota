@@ -57,23 +57,7 @@ public actor NoteStore {
 
     public func save(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, at date: Date = .now) throws -> Saved {
         guard body.json().count <= Body.maxEncodedBytes else { throw StoreError.bodyTooLarge }
-        return try database.transaction {
-            let existing = try note(id)
-            // 自動保存が送信待ちを増加させないように、同じ本文の保存は何も変更しない
-            if let existing, existing.deletedAt == nil, existing.body == body { return .unchanged(existing.revision) }
-            guard let existing, existing.revision != revision else {
-                return .saved(try replace(existing, id: id, with: body, at: date))
-            }
-            // why: 同期の keepBoth は、端末の版を同じ版のままの複製に移し、元の ID をサーバーの版にする。
-            // その版を読み込んだ編集画面への通知より先に届いた保存を、同じ衝突の 2 件目の複製にしない
-            if let revision, let copy = try note(conflictCopyID(of: id, localRevision: revision)),
-               copy.conflict?.originalID == id, copy.conflict?.localRevision == revision, copy.revision == revision {
-                if copy.deletedAt == nil, copy.body == body { return .redirected(copy.id, copy.revision) }
-                return .redirected(copy.id, try replace(copy, id: copy.id, with: body, at: date))
-            }
-            // 読み込んだ後に保存された別の版を、その版を見ていない本文で置換しない
-            return .forked(try fork(body, of: existing, basedOn: revision, at: date))
-        }
+        return try database.transaction { try applySave(body, for: id, basedOn: revision, at: date) }
     }
 
     /// 外側の nil は変更なし、.some(nil) は値を消去する。編集画面が版を照合できるよう更新前の版も返す。
@@ -82,16 +66,7 @@ public actor NoteStore {
                                agentFlag: String?? = nil, at date: Date = .now) throws -> (previous: RevisionID, note: Note)? {
         try database.transaction {
             guard let previous = try note(id), previous.deletedAt == nil else { return nil }
-            var updated = previous
-            if let isPinned { updated.isPinned = isPinned }
-            if let folder { updated.folder = folder }
-            if let agentFlag { updated.agentFlag = agentFlag }
-            if updated != previous {
-                updated.modifiedAt = date
-                updated.revision = RevisionID()
-                try write(updated)
-                try markPending(updated)
-            }
+            let updated = try applyMetadata(to: previous, isPinned: isPinned, folder: folder, agentFlag: agentFlag, at: date)
             return (previous.revision, updated)
         }
     }
@@ -202,8 +177,41 @@ public actor NoteStore {
         ])
     }
 
+    /// 呼び出し元のトランザクションの内側で、save の判定に従って保存する
+    func applySave(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, at date: Date) throws -> Saved {
+        let existing = try note(id)
+        // 自動保存が送信待ちを増加させないように、同じ本文の保存は何も変更しない
+        if let existing, existing.deletedAt == nil, existing.body == body { return .unchanged(existing.revision) }
+        guard let existing, existing.revision != revision else {
+            return .saved(try replace(existing, id: id, with: body, at: date))
+        }
+        // why: 同期の keepBoth は、端末の版を同じ版のままの複製に移し、元の ID をサーバーの版にする。
+        // その版を読み込んだ編集画面への通知より先に届いた保存を、同じ衝突の 2 件目の複製にしない
+        if let revision, let copy = try note(conflictCopyID(of: id, localRevision: revision)),
+           copy.conflict?.originalID == id, copy.conflict?.localRevision == revision, copy.revision == revision {
+            if copy.deletedAt == nil, copy.body == body { return .redirected(copy.id, copy.revision) }
+            return .redirected(copy.id, try replace(copy, id: copy.id, with: body, at: date))
+        }
+        // 読み込んだ後に保存された別の版を、その版を見ていない本文で置換しない
+        return .forked(try fork(body, of: existing, basedOn: revision, at: date))
+    }
+
+    /// 呼び出し元のトランザクションの内側で、メタデータを更新した Note を返す。値が変わらなければ版を進めない
+    func applyMetadata(to previous: Note, isPinned: Bool?, folder: String??, agentFlag: String??, at date: Date) throws -> Note {
+        var updated = previous
+        if let isPinned { updated.isPinned = isPinned }
+        if let folder { updated.folder = folder }
+        if let agentFlag { updated.agentFlag = agentFlag }
+        guard updated != previous else { return previous }
+        updated.modifiedAt = date
+        updated.revision = RevisionID()
+        try write(updated)
+        try markPending(updated)
+        return updated
+    }
+
     /// 行の本文を置換して送信待ちにし、新しい版を返す。行が無ければ作成する
-    private func replace(_ existing: Note?, id: NoteID, with body: Body, at date: Date) throws -> RevisionID {
+    func replace(_ existing: Note?, id: NoteID, with body: Body, at date: Date) throws -> RevisionID {
         let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
                         modifiedAt: date, conflict: existing?.conflict, isPinned: existing?.isPinned ?? false,
                         folder: existing?.folder, agentFlag: existing?.agentFlag)

@@ -3,7 +3,7 @@ import NotaModel
 
 /// `attachmentPath` は、実体がある添付に Markdown のファイルからの相対パスを返し、実体が無い添付に nil を返す
 public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) -> String {
-    var document = "---\nid: \(note.id)\ncreated: \(iso8601(note.createdAt))\nmodified: \(iso8601(note.modifiedAt))\n"
+    var document = "---\nid: \(note.id)\nrevision: \(note.revision)\ncreated: \(iso8601(note.createdAt))\nmodified: \(iso8601(note.modifiedAt))\n"
     if let original = note.conflict?.originalID { document += "conflict_of: \(original)\n" }
     if note.isPinned { document += "pinned: true\n" }
     if let folder = note.folder { document += "folder: \(yamlString(folder))\n" }

@@ -34,6 +34,16 @@ let migrations = [
     ALTER TABLE note ADD COLUMN folder TEXT;
     ALTER TABLE note ADD COLUMN agent_flag TEXT;
     """,
+    """
+    CREATE TABLE agent_request (              -- MCP の書き込みの確定結果。端末内だけに保持し、同期しない
+      request_id  TEXT PRIMARY KEY,
+      digest      BLOB NOT NULL,              -- ツール名と正規化した引数の SHA-256
+      status      TEXT NOT NULL,
+      note_id     TEXT NOT NULL,
+      revision    TEXT NOT NULL,
+      conflict_of TEXT
+    ) STRICT;
+    """,
 ]
 
 /// コードより新しい版のファイルには何も書き込まずに拒否する

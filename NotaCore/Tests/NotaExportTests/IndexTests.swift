@@ -12,14 +12,18 @@ struct IndexTests {
         _ = try await store.save(text("検索対象"), for: id, basedOn: nil)
         let folder = "仕事: #1\n別部署"
         try await store.updateMetadata(for: id, isPinned: true, folder: folder, agentFlag: "memo-night")
-        let sql = "SELECT is_pinned, folder, agent_flag FROM note JOIN note_fts USING (id) WHERE note_fts MATCH '検索対象'"
+        let sql = "SELECT is_pinned, folder, agent_flag, revision FROM note JOIN note_fts USING (id) WHERE note_fts MATCH '検索対象'"
         _ = try await workspace.export(from: store)
-        #expect(try workspace.query(sql) == [["1", folder, "memo-night"]])
+        let saved = try #require(try await store.note(id))
+        #expect(try workspace.query(sql) == [["1", folder, "memo-night", saved.revision.description]])
+        #expect(try workspace.query("SELECT value FROM meta WHERE key = 'schema_version'") == [["3"]])
         let path = "notes/\(id).md"
+        #expect(try workspace.contents(of: path).contains("revision: \(saved.revision)\n"))
         #expect(try workspace.contents(of: path).contains("pinned: true\nfolder: \"仕事: #1\\n別部署\"\nagent_flag: \"memo-night\"\n"))
         try await store.updateMetadata(for: id, isPinned: false, folder: .some(nil), agentFlag: .some(nil))
         _ = try await workspace.export(from: store)
-        #expect(try workspace.query(sql) == [["0", nil, nil]])
+        let clearedNote = try #require(try await store.note(id))
+        #expect(try workspace.query(sql) == [["0", nil, nil, clearedNote.revision.description]])
         let cleared = try workspace.contents(of: path)
         for key in ["pinned:", "folder:", "agent_flag:"] { #expect(!cleared.contains(key)) }
     }

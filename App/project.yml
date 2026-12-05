@@ -97,6 +97,7 @@ targets:
       - macOS/LibraryView.swift
       - macOS/NoteText.swift
       - macOS/AppleNotesImporter.swift
+      - macOS/MCPServer.swift
     dependencies:
       - package: NotaCore
         products: [NotaModel, NotaStore, NotaCloud, NotaFixtures]

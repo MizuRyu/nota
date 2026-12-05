@@ -38,6 +38,9 @@ extension NoteStore {
         }
         try fileManager.createDirectory(at: notesDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: attachmentsDirectory, withIntermediateDirectories: true)
+        // why: メモの本文を他のユーザーが読めないようにする。以前の版が作成した出力先も、毎回所有者専用に直す
+        for directory in [root, notesDirectory, attachmentsDirectory] { try ownerOnly(directory, 0o700) }
+        try ownerOnly(root.appending(path: marker), 0o600)
 
         let notes = try notes()
         var written = 0
@@ -53,6 +56,7 @@ extension NoteStore {
             if try writeIfChanged(Data(document.utf8), to: notesDirectory.appending(path: "\(note.id).md")) { written += 1 }
         }
         try writeIndex(of: notes, to: root)
+        try ownerOnly(root.appending(path: "index.sqlite"), 0o600)
 
         // 索引の更新の後に削除する。索引が指すファイルが、索引の更新まで存在するようにするため
         let noteNames = Set(notes.map { "\($0.id).md" })
@@ -83,7 +87,13 @@ private func exportedFiles(in directory: URL) throws -> [URL] {
 /// 内容が同じファイルには書き込まない。読み取る側が更新時刻で変更を判定するため。
 /// 書き込みは一時ファイルと rename で行い、読み取る側が書きかけのファイルを読まないようにする
 private func writeIfChanged(_ data: Data, to file: URL) throws -> Bool {
-    guard (try? Data(contentsOf: file)) != data else { return false }
-    try data.write(to: file, options: .atomic)
-    return true
+    let changed = (try? Data(contentsOf: file)) != data
+    if changed { try data.write(to: file, options: .atomic) }
+    try ownerOnly(file, 0o600)
+    return changed
+}
+
+/// 権限の変更は更新時刻を変えないので、内容が同じファイルにも実行する
+private func ownerOnly(_ item: URL, _ permissions: Int) throws {
+    try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: item.path)
 }

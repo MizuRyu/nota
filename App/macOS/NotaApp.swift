@@ -1,12 +1,13 @@
 import AppKit
 import NotaModel
+import os
 import SwiftUI
 
 @main
 struct NotaApp: App {
     @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var settings = AppSettings()
+    private var settings: AppSettings { delegate.settings }
 
     var body: some Scene {
         Window("Nota", id: "main") {
@@ -86,6 +87,10 @@ private struct ImportCommand: View {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static let log = Logger(subsystem: "nota", category: "mcp")
+    // why: IPC の要求が、画面と同じ「MCP 書き込みを許可」の現在値を実行の直前に照合するため、設定を委譲先が所有する
+    let settings = AppSettings()
+    private var mcpServer: MCPServer?
     let launch = Result { () throws -> (library: Library, exporter: Exporter, importer: AppleNotesImporter) in
         let library = try Library.open()
         library.seedViewerSampleIfNeeded()
@@ -96,11 +101,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return (library, exporter, importer)
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let library = try? launch.get().library else { return }
+        let settings = settings
+        do {
+            mcpServer = try MCPServer(path: MCPServer.path) { request in
+                await MCPRequest.respond(to: request, library: library) { settings.mcpAllowWrite }
+            }
+        } catch {
+            Self.log.error("MCP のソケットを開始できない: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     func applicationWillResignActive(_ notification: Notification) {
         (try? launch.get())?.library.deactivate()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        mcpServer?.stop()
         guard let session = try? launch.get() else { return .terminateNow }
         session.library.deactivate()
         Task {

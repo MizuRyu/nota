@@ -1,0 +1,233 @@
+import Foundation
+import NotaModel
+@testable import NotaStore
+import Testing
+
+struct AgentWriteTests {
+    let workspace = Workspace()
+
+    private func create(_ string: String, in store: NoteStore, isPinned: Bool = false, folder: String? = nil,
+                        agentFlag: String? = nil) async throws -> AgentWriteResult {
+        try await store.perform(.create(text: string, isPinned: isPinned, folder: folder, agentFlag: agentFlag),
+                                requestID: UUID(), at: date)
+    }
+
+    @Test func createSavesBodyAndMetadataAsPending() async throws {
+        let store = try workspace.open()
+        let created = try await create("買う物", in: store, isPinned: true, folder: "仕事", agentFlag: "label1")
+        let note = try await savedNote(created.id, in: store)
+        #expect(created.status == .saved && created.revision == note.revision && created.conflictOf == nil)
+        #expect(note.body == text("買う物") && note.isPinned && note.folder == "仕事" && note.agentFlag == "label1")
+        #expect(try await store.pendingItems() == [.note(created.id)])
+    }
+
+    @Test func labelsRejectBlankControlAndOversizedValues() async throws {
+        let store = try workspace.open()
+        for invalid in ["", "  \n", "a\u{07}b", String(repeating: "あ", count: 86)] {
+            await #expect(throws: AgentWriteError.self) { try await create("x", in: store, folder: invalid) }
+            await #expect(throws: AgentWriteError.self) { try await create("x", in: store, agentFlag: invalid) }
+        }
+        _ = try await create("x", in: store, folder: String(repeating: "あ", count: 85))
+        #expect(try await store.notes().count == 1)
+    }
+
+    @Test func updateFollowsSaveAndKeepsBothBodiesOnConflict() async throws {
+        let store = try workspace.open()
+        let created = try await create("元", in: store, folder: "仕事")
+        let unchanged = try await store.perform(.update(id: created.id, baseRevision: created.revision, text: "元"), requestID: UUID())
+        #expect(unchanged.status == .unchanged && unchanged.revision == created.revision)
+
+        let saved = try await store.perform(.update(id: created.id, baseRevision: created.revision, text: "エージェント"),
+                                            requestID: UUID())
+        #expect(saved.status == .saved && saved.id == created.id && saved.revision != created.revision)
+        #expect(try await savedNote(created.id, in: store).folder == "仕事")
+
+        // 画面が古い版を基準に保存した後に、エージェントも古い版を基準に全文更新する
+        guard case .forked(let uiCopy) = try await store.save(text("画面の入力"), for: created.id, basedOn: created.revision) else {
+            Issue.record("画面の保存が複製にならない")
+            return
+        }
+        let forked = try await store.perform(.update(id: created.id, baseRevision: created.revision, text: "古い版からの更新"),
+                                             requestID: UUID())
+        #expect(forked.status == .forked && forked.id != created.id && forked.conflictOf == created.id)
+        #expect(try await store.note(created.id)?.body == text("エージェント"))
+        #expect(try await store.note(uiCopy)?.body == text("画面の入力"))
+        #expect(try await store.note(forked.id)?.body == text("古い版からの更新"))
+        #expect(try await store.note(forked.id)?.revision == forked.revision)
+    }
+
+    @Test func updateRedirectsToTheCopyMadeBySync() async throws {
+        let store = try workspace.open()
+        let created = try await create("元", in: store)
+        let accepted = try await acceptSend(of: created.id, in: store)
+        guard case .saved(let local) = try await store.save(text("端末の編集"), for: created.id, basedOn: accepted.revision) else {
+            Issue.record("保存されない")
+            return
+        }
+        guard case .keptBoth(let copy) = try await store.applyServer(serverEdit(of: accepted, "他の端末の編集"),
+                                                                     systemFields: systemFields) else {
+            Issue.record("keepBoth にならない")
+            return
+        }
+        let redirected = try await store.perform(.update(id: created.id, baseRevision: local, text: "続き"), requestID: UUID())
+        #expect(redirected.status == .redirected && redirected.id == copy && redirected.conflictOf == created.id)
+        #expect(try await store.note(copy)?.body == text("続き"))
+        #expect(try await store.note(created.id)?.body == text("他の端末の編集"))
+    }
+
+    @Test func missingAndDeletedNotesAreNotFoundAndNotRevived() async throws {
+        let store = try workspace.open()
+        let created = try await create("消す", in: store)
+        try await store.delete(created.id)
+        let deleted = try await savedNote(created.id, in: store)
+        for id in [created.id, NoteID()] {
+            let base = id == created.id ? deleted.revision : RevisionID()
+            for operation: AgentWrite in [.update(id: id, baseRevision: base, text: "復活"),
+                                          .append(id: id, baseRevision: base, text: "復活"),
+                                          .setMetadata(id: id, baseRevision: base, isPinned: true, folder: nil, agentFlag: nil)] {
+                await #expect(throws: AgentWriteError.notFound) { try await store.perform(operation, requestID: UUID()) }
+            }
+        }
+        #expect(try await store.note(created.id) == deleted)
+        #expect(try await store.notes().isEmpty)
+    }
+
+    @Test func appendKeepsImagesAndLinksWithoutAddingANewline() async throws {
+        let store = try workspace.open()
+        let id = NoteID()
+        let image = AttachmentID(contentOf: Data("画像".utf8))
+        let link = Run.link(text: "例", url: URL(string: "https://example.com")!)
+        _ = try await store.save(Body([.text("前"), .image(image), link]), for: id, basedOn: nil)
+        let before = try await savedNote(id, in: store)
+
+        let appended = try await store.perform(.append(id: id, baseRevision: before.revision, text: "後"), requestID: UUID())
+        let after = try await savedNote(id, in: store)
+        #expect(appended.status == .saved && appended.revision == after.revision)
+        #expect(after.body == Body([.text("前"), .image(image), link, .text("後")]))
+
+        await #expect(throws: AgentWriteError.revisionConflict) {
+            try await store.perform(.append(id: id, baseRevision: before.revision, text: "古い版"), requestID: UUID())
+        }
+        await #expect(throws: AgentWriteError.self) {
+            try await store.perform(.append(id: id, baseRevision: after.revision, text: ""), requestID: UUID())
+        }
+        #expect(try await store.note(id) == after)
+    }
+
+    @Test func setMetadataIssuesARevisionOnlyWhenValuesChange() async throws {
+        let store = try workspace.open()
+        let created = try await create("キュー", in: store, folder: "仕事", agentFlag: "label1")
+        let accepted = try await acceptSend(of: created.id, in: store)
+
+        let unchanged = try await store.perform(
+            .setMetadata(id: created.id, baseRevision: accepted.revision, isPinned: false, folder: "仕事", agentFlag: nil),
+            requestID: UUID())
+        #expect(unchanged.status == .unchanged && unchanged.revision == accepted.revision)
+        #expect(try await store.pendingItems().isEmpty)
+
+        let cleared = try await store.perform(
+            .setMetadata(id: created.id, baseRevision: accepted.revision, isPinned: nil, folder: nil, agentFlag: .some(nil)),
+            requestID: UUID(), at: date.addingTimeInterval(60))
+        let note = try await savedNote(created.id, in: store)
+        #expect(cleared.status == .saved && cleared.revision == note.revision && note.revision != accepted.revision)
+        #expect(note.agentFlag == nil && note.folder == "仕事" && note.modifiedAt != accepted.modifiedAt && note.body == accepted.body)
+        #expect(try await store.pendingItems() == [.note(created.id)])
+
+        // 処理した版より後に別の版が保存されていれば、フラグの解除を拒否する
+        await #expect(throws: AgentWriteError.revisionConflict) {
+            try await store.perform(.setMetadata(id: created.id, baseRevision: accepted.revision, isPinned: nil, folder: nil,
+                                                 agentFlag: .some(nil)), requestID: UUID())
+        }
+        await #expect(throws: AgentWriteError.self) {
+            try await store.perform(.setMetadata(id: created.id, baseRevision: note.revision, isPinned: nil, folder: nil,
+                                                 agentFlag: nil), requestID: UUID())
+        }
+        #expect(try await store.note(created.id) == note)
+    }
+
+    @Test func bodyLimitIsCheckedOnTheCombinedBody() async throws {
+        let store = try workspace.open()
+        let overhead = Body([.text("a")]).json().count - 1
+        let limit = String(repeating: "a", count: Body.maxEncodedBytes - overhead)
+        let created = try await create(limit, in: store)
+        await #expect(throws: StoreError.self) { try await create(limit + "a", in: store) }
+        await #expect(throws: StoreError.self) {
+            try await store.perform(.append(id: created.id, baseRevision: created.revision, text: "a"), requestID: UUID())
+        }
+        await #expect(throws: StoreError.self) {
+            try await store.perform(.update(id: created.id, baseRevision: created.revision, text: limit + "a"), requestID: UUID())
+        }
+        #expect(try await store.note(created.id)?.revision == created.revision)
+        #expect(try await store.notes().count == 1)
+    }
+
+    @Test func resendReturnsTheRecordedResultAfterEditsAndRestart() async throws {
+        let requestID = UUID()
+        let operation = AgentWrite.create(text: "一度だけ", isPinned: false, folder: nil, agentFlag: nil)
+        let first: AgentWriteResult
+        let appendID = UUID()
+        do {
+            let store = try workspace.open()
+            first = try await store.perform(operation, requestID: requestID)
+            let append = AgentWrite.append(id: first.id, baseRevision: first.revision, text: "追記")
+            let appended = try await store.perform(append, requestID: appendID)
+            _ = try await store.save(text("その後の編集"), for: first.id, basedOn: appended.revision)
+        }
+        let store = try workspace.open()
+        #expect(try await store.perform(operation, requestID: requestID) == first)
+        // 省略した既定値と明示した既定値は同じ操作
+        #expect(try await store.perform(.create(text: "一度だけ", isPinned: false, folder: nil, agentFlag: nil),
+                                        requestID: requestID) == first)
+        let replayed = try await store.perform(.append(id: first.id, baseRevision: first.revision, text: "追記"), requestID: appendID)
+        #expect(replayed.status == .saved)
+        #expect(try await store.notes().map(\.body) == [text("その後の編集")])
+
+        await #expect(throws: AgentWriteError.requestIDReused) {
+            try await store.perform(.create(text: "別の内容", isPinned: false, folder: nil, agentFlag: nil), requestID: requestID)
+        }
+        await #expect(throws: AgentWriteError.requestIDReused) {
+            try await store.perform(.append(id: first.id, baseRevision: first.revision, text: "追記"), requestID: requestID)
+        }
+        #expect(try await store.notes().count == 1)
+    }
+
+    @Test func rejectedRequestsAreNotRecorded() async throws {
+        let store = try workspace.open()
+        let created = try await create("元", in: store)
+        let requestID = UUID()
+        let operation = AgentWrite.append(id: created.id, baseRevision: RevisionID(), text: "追記")
+        await #expect(throws: AgentWriteError.revisionConflict) { try await store.perform(operation, requestID: requestID) }
+        await #expect(throws: AgentWriteError.revisionConflict) { try await store.perform(operation, requestID: requestID) }
+    }
+
+    @Test func migratesAVersion2Store() async throws {
+        let id = NoteID()
+        try FileManager.default.createDirectory(at: workspace.directory, withIntermediateDirectories: true)
+        do {
+            let db = try Database(path: workspace.database.path)
+            try db.execute(migrations[0] + migrations[1] + " PRAGMA user_version = 2;")
+            try db.run("INSERT INTO note (id, body, search_text, revision, created_at, modified_at) VALUES (?, ?, '', ?, 0, 0)",
+                       [.text(id.description), .text(String(decoding: Body.empty.json(), as: UTF8.self)),
+                        .text(RevisionID().description)])
+        }
+        let store = try workspace.open()
+        let note = try await savedNote(id, in: store)
+        let result = try await store.perform(.append(id: id, baseRevision: note.revision, text: "移行後"), requestID: UUID())
+        #expect(try await store.note(id)?.revision == result.revision)
+    }
+
+    @Test func metadataOnlyChangeIsNotLostWhenTheServerHasTheSameBody() async throws {
+        let store = try workspace.open()
+        let created = try await create("同じ本文", in: store, agentFlag: "label1")
+        let accepted = try await acceptSend(of: created.id, in: store)
+        _ = try await store.perform(.setMetadata(id: created.id, baseRevision: accepted.revision, isPinned: nil, folder: nil,
+                                                 agentFlag: .some(nil)), requestID: UUID())
+        let server = Note(id: accepted.id, body: accepted.body, revision: RevisionID(), createdAt: accepted.createdAt,
+                          modifiedAt: accepted.modifiedAt, agentFlag: "label2")
+        guard case .keptBoth(let copy) = try await store.applyServer(server, systemFields: systemFields) else {
+            Issue.record("メタデータの変更が失われる")
+            return
+        }
+        #expect(try await store.note(copy)?.agentFlag == nil)
+    }
+}

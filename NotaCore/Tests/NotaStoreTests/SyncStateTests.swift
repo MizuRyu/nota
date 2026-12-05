@@ -190,15 +190,15 @@ struct SyncStateTests {
         _ = try workspace.open()
         do {
             let database = try Database(path: workspace.database.path)
-            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 2)
+            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 3)
             let tables = try database.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-            #expect(tables.compactMap(\.first?.text) == ["attachment", "meta", "note", "sent_revision", "sync_record"])
-            try database.execute("PRAGMA user_version = 3")
+            #expect(tables.compactMap(\.first?.text) == ["agent_request", "attachment", "meta", "note", "sent_revision", "sync_record"])
+            try database.execute("PRAGMA user_version = 4")
         }
         let before = try Data(contentsOf: workspace.database)
 
         let error = #expect(throws: StoreError.self) { try workspace.open() }
-        guard case .newerSchema(found: 3)? = error else {
+        guard case .newerSchema(found: 4)? = error else {
             Issue.record("newerSchema にならない: \(String(describing: error))")
             return
         }

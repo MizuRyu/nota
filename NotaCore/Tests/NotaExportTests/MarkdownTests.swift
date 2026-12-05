@@ -46,6 +46,7 @@ struct MarkdownTests {
         #expect(document == """
             ---
             id: 0b8f6c1e-5a2d-4c3b-9e7f-1a2b3c4d5e6f
+            revision: \(note.revision)
             created: 2026-11-28T02:04:04.123Z
             modified: 2026-11-28T02:10:00.000Z
             ---

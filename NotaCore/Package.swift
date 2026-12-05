@@ -23,6 +23,6 @@ let package = Package(
         .testTarget(name: "NotaModelTests", dependencies: ["NotaModel", "NotaFixtures"]),
         .testTarget(name: "NotaStoreTests", dependencies: ["NotaStore", "NotaFixtures", "NotaCrashProbe"]),
         .testTarget(name: "NotaCloudTests", dependencies: ["NotaCloud", "NotaFixtures"]),
-        .testTarget(name: "NotaExportTests", dependencies: ["NotaExport", "NotaStore", "NotaFixtures"]),
+        .testTarget(name: "NotaExportTests", dependencies: ["NotaExport", "NotaStore", "NotaFixtures", "NotaMCP"]),
     ]
 )

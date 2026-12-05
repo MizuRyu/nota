@@ -276,6 +276,34 @@ final class Library {
     func syncDidApply() async {
         await reload()
         didWrite()
+        await reloadOutdatedSessions()
+    }
+
+    /// MCP の書き込みを書き込みの列で確定する。permitted は実行の直前に照合し、偽なら何も書き込まない。
+    /// 未保存の下書きは置換せず、下書きの次の保存が版を比較して複製にする
+    func agentWrite(_ operation: AgentWrite, requestID: UUID,
+                    permitted: @escaping @MainActor () -> Bool) async throws -> AgentWriteResult {
+        let result = try await enqueue { [self] store in
+            guard permitted() else { throw AgentWritePermissionDenied() }
+            let result = try await store.perform(operation, requestID: requestID)
+            // why: 本文が同じなので、画面のメタデータの変更と同じく下書きを残して保存の基準だけを進め、複製にしない。
+            // 再送は記録済みの古い版を返すので、現在の版と一致する場合だけ進める。別の更新の版に進めると、下書きがその本文を置換する。
+            // 確定済みの操作を失敗として応答しないよう、読み取りの失敗では進めないだけにする
+            if case .setMetadata(let id, let base, _, _, _) = operation, result.status == .saved,
+               let session = sessions[id], session.revision == base,
+               let note = try? await store.note(id), note.revision == result.revision {
+                didLoad(note, in: session)
+            }
+            return result
+        }.value
+        // why: 応答の前に、一覧の再取得、同期の送信待ちの登録、書き出しの予約を済ませる
+        await written()
+        await reloadOutdatedSessions()
+        return result
+    }
+
+    /// 表示中で下書きの無いセッションのうち、保存の層の版と異なるものを読み直す
+    private func reloadOutdatedSessions() async {
         for session in Array(sessions.values) {
             // note は保存中の書き込みの完了を待つ。保存中の入力は、保存が版を比較して複製にする
             guard let current = await note(session.note), current.revision != session.revision,
@@ -381,11 +409,11 @@ final class Library {
 
     // why: 自動保存、画面を離れるときの保存、削除が同じメモに続けて届くので、開始の順に 1 件ずつ書き込む
     @discardableResult
-    private func enqueue(_ operation: @escaping @MainActor (NoteStore) async throws -> Void) -> Task<Void, any Error> {
+    private func enqueue<T>(_ operation: @escaping @MainActor (NoteStore) async throws -> T) -> Task<T, any Error> {
         let previous = writing
-        let task = Task {
+        let task = Task { () async throws -> T in
             await previous?.value
-            try await operation(store)
+            return try await operation(store)
         }
         writing = Task {
             _ = await task.result
@@ -406,6 +434,8 @@ final class Library {
         folders = names
     }
 }
+
+struct AgentWritePermissionDenied: Error {}
 
 private extension Body {
     var isDiscardable: Bool { attachmentIDs.isEmpty && title.isEmpty }

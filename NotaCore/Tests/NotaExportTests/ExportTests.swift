@@ -156,4 +156,23 @@ struct ExportTests {
         #expect(try workspace.query(conflictOf, copy.description) == [[original.description]])
         #expect(try workspace.query(conflictOf, original.description) == [[nil]])
     }
+
+    @Test func ownerOnlyPermissions() async throws {
+        let store = try workspace.open()
+        _ = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
+        let id = NoteID()
+        _ = try await store.save(SampleNote.body, for: id, basedOn: nil)
+        _ = try await workspace.export(from: store)
+        // 以前の版が作成した権限も、内容が同じ再実行で所有者専用に直す
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: workspace.file("notes/\(id).md").path)
+        _ = try await workspace.export(from: store)
+
+        func permissions(_ path: String) throws -> Int? {
+            try FileManager.default.attributesOfItem(atPath: workspace.file(path).path)[.posixPermissions] as? Int
+        }
+        for directory in ["", "notes", "attachments"] { #expect(try permissions(directory) == 0o700) }
+        for file in [".nota-export", "index.sqlite", "notes/\(id).md", "attachments/\(image).png"] {
+            #expect(try permissions(file) == 0o600)
+        }
+    }
 }
