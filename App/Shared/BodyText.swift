@@ -208,6 +208,165 @@ enum BodyText {
         #endif
     }
 
+    private static func blockCodeFont() -> BodyFont {
+        let size = BodyFont.preferredFont(forTextStyle: .body).pointSize
+        return BodyFont.monospacedSystemFont(ofSize: max(11, size * 0.94), weight: .regular)
+    }
+
+    private static func inlineCodeFont() -> BodyFont {
+        let size = BodyFont.preferredFont(forTextStyle: .body).pointSize
+        return BodyFont.monospacedSystemFont(ofSize: max(10.5, size * 0.88), weight: .regular)
+    }
+
+    private static func headingPointSize(for line: String,
+                                         lineIndex: Int,
+                                         startStyle: NoteStartStyle,
+                                         isQuote: Bool,
+                                         isList: Bool) -> CGFloat? {
+        let explicitHeading: CGFloat? = line.hasPrefix("# ") ? 22
+            : line.hasPrefix("## ") ? 20
+            : line.hasPrefix("### ") ? 18 : nil
+        // 暗黙タイトルは startStyle == .title かつ 1 行目（lineIndex == 0）が通常の本文のときのみ適用する。
+        // 1 行目を空行にして 2 行目から書き始めた場合はタイトルにならない。
+        let implicitTitle = startStyle == .title && lineIndex == 0 && !isQuote && !isList && explicitHeading == nil
+        return explicitHeading ?? (implicitTitle ? 22 : nil)
+    }
+
+    private static func headingParagraphStyle(lineIndex: Int, lineSpacing: EditorLineSpacing) -> NSMutableParagraphStyle {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing.points
+        paragraph.paragraphSpacingBefore = lineIndex == 0 ? 0 : 8
+        paragraph.paragraphSpacing = 3
+        return paragraph
+    }
+
+    private static func codeBlockParagraphStyle(lineSpacing: EditorLineSpacing,
+                                                isOpening: Bool,
+                                                isClosing: Bool) -> NSMutableParagraphStyle {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = max(2, lineSpacing.points * 0.6)
+        paragraph.firstLineHeadIndent = 14
+        paragraph.headIndent = 14
+        paragraph.tailIndent = -14
+        if isOpening { paragraph.paragraphSpacingBefore = 8 }
+        if isClosing { paragraph.paragraphSpacing = 8 }
+        return paragraph
+    }
+
+    /// カーソル位置の行スタイルに合った入力属性を返す。IME 変換前の未確定文字列にも同じ書式を適用するために使う。
+    /// リンクや添付の属性は含めない。
+    static func typingAttributes(in string: NSString,
+                                 selection: NSRange?,
+                                 startStyle: NoteStartStyle = .title,
+                                 indentSpaces: Int = 2,
+                                 lineSpacing: EditorLineSpacing = .standard,
+                                 letterSpacing: EditorLetterSpacing = .normal) -> [NSAttributedString.Key: Any] {
+        var attributes = baseAttributes
+        let baseParagraph = NSMutableParagraphStyle()
+        baseParagraph.lineSpacing = lineSpacing.points
+        attributes[.paragraphStyle] = baseParagraph
+        if letterSpacing.kern > 0 {
+            attributes[.kern] = letterSpacing.kern
+        }
+        guard let selection else { return attributes }
+        let cursor = min(max(0, selection.location), string.length)
+
+        if string.length == 0 {
+            if let heading = headingPointSize(for: "", lineIndex: 0, startStyle: startStyle, isQuote: false, isList: false) {
+                attributes[.font] = BodyFont.boldSystemFont(ofSize: heading)
+                attributes[.paragraphStyle] = headingParagraphStyle(lineIndex: 0, lineSpacing: lineSpacing)
+            }
+            return attributes
+        }
+
+        var lineIndex = 0
+        var opening: NSRange?
+        var start = 0
+        while start < string.length {
+            var end = 0, contentsEnd = 0
+            string.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
+            let range = NSRange(location: start, length: contentsEnd - start)
+            let currentLineIndex = lineIndex
+            lineIndex += 1
+            let isTargetLine = cursor < end || (end == string.length && contentsEnd == end && cursor == end)
+            let fence = range.length >= 3 && string.compare("```", options: .literal, range: NSRange(location: range.location, length: 3)) == .orderedSame
+
+            if opening != nil || fence {
+                let isOpening = opening == nil
+                let isClosing = opening != nil && fence
+                if isTargetLine {
+                    attributes[.font] = blockCodeFont()
+                    attributes[.paragraphStyle] = codeBlockParagraphStyle(
+                        lineSpacing: lineSpacing,
+                        isOpening: isOpening,
+                        isClosing: isClosing
+                    )
+                    return attributes
+                }
+                if isClosing {
+                    opening = nil
+                } else if fence {
+                    opening = range
+                }
+                start = end
+                continue
+            }
+
+            if isTargetLine {
+                let line = string.substring(with: range)
+                let parsedList = parseListLine(line, indentSpaces: indentSpaces)
+                let quote = line.hasPrefix("> ")
+                if let heading = headingPointSize(for: line,
+                                                  lineIndex: currentLineIndex,
+                                                  startStyle: startStyle,
+                                                  isQuote: quote,
+                                                  isList: parsedList != nil) {
+                    attributes[.font] = BodyFont.boldSystemFont(ofSize: heading)
+                    attributes[.paragraphStyle] = headingParagraphStyle(lineIndex: currentLineIndex, lineSpacing: lineSpacing)
+                }
+                if quote {
+                    let paragraph = NSMutableParagraphStyle()
+                    paragraph.lineSpacing = lineSpacing.points
+                    paragraph.firstLineHeadIndent = 0
+                    paragraph.headIndent = 0
+                    attributes[.paragraphStyle] = paragraph
+                    attributes[.foregroundColor] = quoteColor
+                } else if let list = parsedList {
+                    let paragraph = NSMutableParagraphStyle()
+                    paragraph.lineSpacing = lineSpacing.points
+                    paragraph.firstLineHeadIndent = 0
+                    paragraph.headIndent = 18 + CGFloat(list.depth) * 14
+                    attributes[.paragraphStyle] = paragraph
+                    if case .checkbox(let checked) = list.kind, checked, cursor >= range.location + list.prefixUTF16 {
+                        attributes[.foregroundColor] = quoteColor
+                        attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                    }
+                }
+                let localCursor = cursor - range.location
+                for match in inlineCode.matches(in: line, range: NSRange(location: 0, length: range.length)) {
+                    if localCursor > match.range.location && localCursor < NSMaxRange(match.range) {
+                        attributes[.font] = inlineCodeFont()
+                        attributes[.baselineOffset] = 0.5
+                        break
+                    }
+                }
+                return attributes
+            }
+            start = end
+        }
+
+        // 末尾改行の直後にカーソルがある場合は、閉じていないコードブロック内のみ等幅にする
+        if opening != nil {
+            attributes[.font] = blockCodeFont()
+            attributes[.paragraphStyle] = codeBlockParagraphStyle(
+                lineSpacing: lineSpacing,
+                isOpening: false,
+                isClosing: false
+            )
+        }
+        return attributes
+    }
+
     static func attributedString(for body: Body,
                                  startStyle: NoteStartStyle = .title,
                                  indentSpaces: Int = 2,
@@ -342,9 +501,8 @@ enum BodyText {
         }
         let source = text.string
         let string = source as NSString
-        let size = BodyFont.preferredFont(forTextStyle: .body).pointSize
-        let blockCodeFont = BodyFont.monospacedSystemFont(ofSize: max(11, size * 0.94), weight: .regular)
-        let inlineCodeFont = BodyFont.monospacedSystemFont(ofSize: max(10.5, size * 0.88), weight: .regular)
+        let blockCodeFont = Self.blockCodeFont()
+        let inlineCodeFont = Self.inlineCodeFont()
         let activeLines = selectedLines(in: string, selection: selection)
         func isActive(_ range: NSRange) -> Bool {
             activeLines.map { NSIntersectionRange($0, range).length > 0 } ?? false
@@ -368,13 +526,11 @@ enum BodyText {
             let line = string.substring(with: range)
             let fence = line.hasPrefix("```")
             if opening != nil || fence {
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.lineSpacing = max(2, lineSpacing.points * 0.6)
-                paragraph.firstLineHeadIndent = 14
-                paragraph.headIndent = 14
-                paragraph.tailIndent = -14
-                if opening == nil { paragraph.paragraphSpacingBefore = 8 }
-                if opening != nil && fence { paragraph.paragraphSpacing = 8 }
+                let paragraph = codeBlockParagraphStyle(
+                    lineSpacing: lineSpacing,
+                    isOpening: opening == nil,
+                    isClosing: opening != nil && fence
+                )
                 text.addAttribute(.paragraphStyle, value: paragraph, range: paragraphRange)
                 text.addAttributes([.font: blockCodeFont, codeBlockLine: true], range: paragraphRange)
                 if let begin = opening, fence {
@@ -389,20 +545,16 @@ enum BodyText {
             let visible = isActive(paragraphRange)
             let parsedList = parseListLine(line, indentSpaces: indentSpaces)
             let quote = line.hasPrefix("> ")
-            let explicitHeading: CGFloat? = line.hasPrefix("# ") ? 22
-                : line.hasPrefix("## ") ? 20
-                : line.hasPrefix("### ") ? 18 : nil
-            // 暗黙タイトルは startStyle == .title かつ 1 行目（lineIndex == 0）が通常の本文のときのみ適用する。
-            // 1 行目を空行にして 2 行目から書き始めた場合はタイトルにならない。
-            let implicitTitle = startStyle == .title && currentLineIndex == 0 && !quote && parsedList == nil && explicitHeading == nil
-            let heading = explicitHeading ?? (implicitTitle ? 22 : nil)
+            let heading = headingPointSize(for: line,
+                                           lineIndex: currentLineIndex,
+                                           startStyle: startStyle,
+                                           isQuote: quote,
+                                           isList: parsedList != nil)
             if let heading {
-                text.addAttribute(.font, value: BodyFont.boldSystemFont(ofSize: heading), range: range)
-                let headingParagraph = NSMutableParagraphStyle()
-                headingParagraph.lineSpacing = lineSpacing.points
-                headingParagraph.paragraphSpacingBefore = currentLineIndex == 0 ? 0 : 8
-                headingParagraph.paragraphSpacing = 3
-                text.addAttribute(.paragraphStyle, value: headingParagraph, range: range)
+                text.addAttribute(.font, value: BodyFont.boldSystemFont(ofSize: heading), range: paragraphRange)
+                text.addAttribute(.paragraphStyle,
+                                  value: headingParagraphStyle(lineIndex: currentLineIndex, lineSpacing: lineSpacing),
+                                  range: paragraphRange)
             }
             if quote {
                 // 引用ブロックは左端を通常本文と揃え、ガタガタする文字背景は使わず左外側に縦アクセントバーを描画する

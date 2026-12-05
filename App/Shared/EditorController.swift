@@ -74,6 +74,7 @@ final class EditorController: NSObject {
         BodyText.decorate(storage, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces,
                           lineSpacing: lineSpacing, letterSpacing: letterSpacing)
         storage.endEditing()
+        updateTypingAttributes(in: textView)
         #if os(macOS)
         textView.needsDisplay = true
         #else
@@ -131,6 +132,7 @@ final class EditorController: NSObject {
         BodyText.normalize(storage, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces,
                            lineSpacing: lineSpacing, letterSpacing: letterSpacing)
         storage.endEditing()
+        updateTypingAttributes(in: textView)
         #if os(macOS)
         textView.needsDisplay = true
         #else
@@ -153,7 +155,8 @@ final class EditorController: NSObject {
         if lines != activeLines {
             activeLines = lines
             storage.beginEditing()
-            BodyText.decorate(storage, selection: selection, startStyle: startStyle)
+            BodyText.decorate(storage, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces,
+                              lineSpacing: lineSpacing, letterSpacing: letterSpacing)
             storage.endEditing()
             #if os(macOS)
             textView.needsDisplay = true
@@ -161,7 +164,7 @@ final class EditorController: NSObject {
             textView.setNeedsDisplay()
             #endif
         }
-        textView.typingAttributes = BodyText.baseAttributes
+        updateTypingAttributes(in: textView)
         updateQuickCommandState(in: textView)
     }
 
@@ -338,6 +341,18 @@ final class EditorController: NSObject {
         #endif
     }
 
+    private func updateTypingAttributes(in textView: PlatformTextView) {
+        let storage = storage(of: textView)
+        textView.typingAttributes = BodyText.typingAttributes(
+            in: storage.string as NSString,
+            selection: currentSelection(in: textView),
+            startStyle: startStyle,
+            indentSpaces: indentSpaces,
+            lineSpacing: lineSpacing,
+            letterSpacing: letterSpacing
+        )
+    }
+
     private func currentSelection(in textView: PlatformTextView) -> NSRange {
         #if os(macOS)
         textView.selectedRange()
@@ -368,7 +383,7 @@ final class EditorController: NSObject {
             inserted.append(NSAttributedString(string: "\n", attributes: BodyText.baseAttributes))
             storage.insert(inserted, at: position)
             textView.selectedRange = NSRange(location: position + inserted.length, length: 0)
-            textView.typingAttributes = BodyText.baseAttributes
+            self.updateTypingAttributes(in: textView)
             return BodyText.body(from: storage)
         }
     }

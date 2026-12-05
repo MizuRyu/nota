@@ -1,6 +1,7 @@
 import AppKit
 import NotaFixtures
 import NotaModel
+import NotaStore
 import Testing
 
 @MainActor
@@ -251,5 +252,103 @@ struct BodyTextTests {
                                                  characterIndex: 0)
         #expect(bounds.width > 0 && bounds.width <= 300)
         #expect(bounds.height > 0 && bounds.height <= 360)
+    }
+
+    @Test func typingAttributesMatchLineStyleAndKeepMarkedTextBoldOnTitle() throws {
+        // 空のメモの 1 行目は .title なら 22pt 太字、.body なら通常本文
+        let emptyTitle = BodyText.typingAttributes(in: "" as NSString, selection: NSRange(location: 0, length: 0), startStyle: .title)
+        let emptyTitleFont = try #require(emptyTitle[.font] as? NSFont)
+        #expect(emptyTitleFont.pointSize == 22 && emptyTitleFont.fontDescriptor.symbolicTraits.contains(.bold))
+        let emptyBody = BodyText.typingAttributes(in: "" as NSString, selection: NSRange(location: 0, length: 0), startStyle: .body)
+        let emptyBodyFont = try #require(emptyBody[.font] as? NSFont)
+        #expect(!emptyBodyFont.fontDescriptor.symbolicTraits.contains(.bold))
+
+        // タイトル行の末尾は太字、改行後の 2 行目は通常本文
+        let twoLines = "題名\n本文" as NSString
+        let onTitle = BodyText.typingAttributes(in: twoLines, selection: NSRange(location: 2, length: 0), startStyle: .title)
+        let onTitleFont = try #require(onTitle[.font] as? NSFont)
+        #expect(onTitleFont.pointSize == 22 && onTitleFont.fontDescriptor.symbolicTraits.contains(.bold))
+        #expect(onTitle[.link] == nil && onTitle[BodyText.detectedLink] == nil)
+
+        let onBody = BodyText.typingAttributes(in: twoLines, selection: NSRange(location: 3, length: 0), startStyle: .title)
+        let onBodyFont = try #require(onBody[.font] as? NSFont)
+        #expect(!onBodyFont.fontDescriptor.symbolicTraits.contains(.bold))
+
+        let trailingNewline = "題名\n" as NSString
+        let afterNewline = BodyText.typingAttributes(in: trailingNewline, selection: NSRange(location: 3, length: 0), startStyle: .title)
+        let afterNewlineFont = try #require(afterNewline[.font] as? NSFont)
+        #expect(!afterNewlineFont.fontDescriptor.symbolicTraits.contains(.bold))
+
+        // 明示的見出し・引用・リスト・閉じていないコードブロック
+        let headings = "# 一\n## 二\n### 三\n> 引用\n- 項目\n```swift\n" as NSString
+        for (token, expectedSize) in [("# 一", 22), ("## 二", 20), ("### 三", 18)] {
+            let loc = headings.range(of: token).location + (token as NSString).length
+            let attrs = BodyText.typingAttributes(in: headings, selection: NSRange(location: loc, length: 0), startStyle: .body)
+            let font = try #require(attrs[.font] as? NSFont)
+            #expect(font.pointSize == CGFloat(expectedSize) && font.fontDescriptor.symbolicTraits.contains(.bold))
+        }
+        let quoteLoc = headings.range(of: "> 引用").location + 2
+        let quoteAttrs = BodyText.typingAttributes(in: headings, selection: NSRange(location: quoteLoc, length: 0), startStyle: .title)
+        #expect(quoteAttrs[.foregroundColor] as? NSColor == .secondaryLabelColor)
+
+        let codeAttrs = BodyText.typingAttributes(in: headings, selection: NSRange(location: headings.length, length: 0), startStyle: .title)
+        let codeFont = try #require(codeAttrs[.font] as? NSFont)
+        #expect(codeFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
+
+        // 1 行目がリストまたは引用なら暗黙タイトルにならない
+        let listFirst = BodyText.typingAttributes(in: "- 項目" as NSString, selection: NSRange(location: 4, length: 0), startStyle: .title)
+        let listFirstFont = try #require(listFirst[.font] as? NSFont)
+        #expect(!listFirstFont.fontDescriptor.symbolicTraits.contains(.bold))
+
+        // 見出し内のインラインコードとチェック済み項目の本文は周囲の装飾と一致する
+        let inlineInHeading = "# 見出し `code` 続き" as NSString
+        let insideCode = inlineInHeading.range(of: "code").location + 2
+        let inlineAttrs = BodyText.typingAttributes(in: inlineInHeading, selection: NSRange(location: insideCode, length: 0), startStyle: .title)
+        let inlineFont = try #require(inlineAttrs[.font] as? NSFont)
+        #expect(inlineFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
+        #expect(!inlineFont.fontDescriptor.symbolicTraits.contains(.bold))
+
+        let checkedLine = "題名\n- [x] 完了" as NSString
+        let checkedBody = checkedLine.range(of: "完了").location + 1
+        let checkedAttrs = BodyText.typingAttributes(in: checkedLine, selection: NSRange(location: checkedBody, length: 0), startStyle: .title)
+        #expect(checkedAttrs[.foregroundColor] as? NSColor == .secondaryLabelColor)
+        #expect(checkedAttrs[.strikethroughStyle] as? Int == NSUnderlineStyle.single.rawValue)
+    }
+
+    @Test func editorControllerKeepsMarkedTextBoldOnTitleAndPlainOnBody() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "BodyTextTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory)
+        let library = Library(store: store)
+        try await library.newNote()
+        let id = try #require(library.selection)
+        let session = library.openSession(for: id)
+        let controller = EditorController(library: library, session: session)
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        textView.isRichText = true
+        textView.delegate = controller
+        await controller.load(into: textView)
+        let storage = try #require(textView.textStorage)
+
+        // 1. 新規メモ（空）の 1 行目で IME 変換前文字列を入れると 22pt 太字になる
+        textView.setMarkedText("ああ", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(textView.hasMarkedText())
+        let emptyMarkedFont = try #require(storage.attribute(.font, at: textView.markedRange().location, effectiveRange: nil) as? NSFont)
+        #expect(emptyMarkedFont.pointSize == 22 && emptyMarkedFont.fontDescriptor.symbolicTraits.contains(.bold))
+
+        // 2. タイトルと本文を確定したあと、2 行目末尾で IME 入力すると通常本文になる
+        textView.insertText("題名\n本文", replacementRange: NSRange(location: NSNotFound, length: 0))
+        textView.setMarkedText("いい", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(textView.hasMarkedText())
+        let bodyMarkedFont = try #require(storage.attribute(.font, at: textView.markedRange().location, effectiveRange: nil) as? NSFont)
+        #expect(!bodyMarkedFont.fontDescriptor.symbolicTraits.contains(.bold))
+
+        // 3. 確定後に 1 行目のタイトル末尾へカーソルを戻して IME 入力すると 22pt 太字になる
+        textView.insertText("いい", replacementRange: NSRange(location: NSNotFound, length: 0))
+        textView.setSelectedRange(NSRange(location: 2, length: 0))
+        textView.setMarkedText("うう", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(textView.hasMarkedText())
+        let titleMarkedFont = try #require(storage.attribute(.font, at: textView.markedRange().location, effectiveRange: nil) as? NSFont)
+        #expect(titleMarkedFont.pointSize == 22 && titleMarkedFont.fontDescriptor.symbolicTraits.contains(.bold))
     }
 }
