@@ -102,7 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard let library = try? launch.get().library else { return }
+        guard let session = try? launch.get() else { return }
+        let library = session.library
+        // 起動時に最新のエクスポート形式（v3 索引・権限）へ同期する。内容が変わらないファイルは更新されない
+        session.exporter.schedule()
         let settings = settings
         do {
             mcpServer = try MCPServer(path: MCPServer.path) { request in
