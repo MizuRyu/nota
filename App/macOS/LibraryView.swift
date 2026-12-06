@@ -29,29 +29,37 @@ struct LibraryView: View {
 
     var body: some View {
         let sections = groupNotes(library.notes, folder: library.folderFilter)
+        let noteCount = sections.reduce(0) { $0 + $1.notes.count }
         HStack(spacing: 0) {
             if showsSidebar {
-                List {
-                    NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
+                VStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                        TextField("検索", text: $library.query).textFieldStyle(.plain)
+                            .focused($searching)
+                            .onChange(of: searchRequest) { searching = true }
+                            .onAppear { if searchRequest != 0 { searching = true } }
+                    }
+                    .padding(6)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+                    #if NOTA_UI_TESTS
+                    .background(LayoutProbe(.searchBar))
+                    #endif
+
+                    Divider()
+
+                    List {
+                        NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
+                    }
+                    .listStyle(.sidebar)
+                    .onDeleteCommand {
+                        if let id = library.selection { library.delete(id) }
+                    }
                 }
-                .listStyle(.sidebar)
-                .onDeleteCommand {
-                    if let id = library.selection { library.delete(id) }
-                }
-                .safeAreaInset(edge: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(library.folderFilter.title).font(.title2.bold())
-                        Text("\(sections.reduce(0) { $0 + $1.notes.count })件のメモ").font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                            TextField("検索", text: $library.query).textFieldStyle(.plain)
-                                .focused($searching)
-                                .onChange(of: searchRequest) { searching = true }
-                                .onAppear { if searchRequest != 0 { searching = true } }
-                        }
-                        .padding(6).background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                    }.padding(12)
-                }
+                .background(Color(nsColor: .windowBackgroundColor))
                 .accountMismatchNotice(library)
                 .frame(width: min(max(sidebarWidth, 180), 520))
 
@@ -75,6 +83,8 @@ struct LibraryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .navigationTitle(library.folderFilter.title)
+        .navigationSubtitle("\(noteCount)件のメモ")
         .toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
         .toolbar {

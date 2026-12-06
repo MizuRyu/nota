@@ -9,7 +9,7 @@ import zlib
 
 // SwiftUI combines accessibility elements. Background probes measure each part independently.
 struct LayoutProbe: NSViewRepresentable {
-    enum Part: Equatable { case title, chevron, button, noteTitle, noteLabel(String) }
+    enum Part: Equatable { case title, chevron, button, noteTitle, noteLabel(String), searchBar }
     let part: Part
     init(_ part: Part) { self.part = part }
 
@@ -130,9 +130,12 @@ final class UIVerificationTests: XCTestCase {
                 let button = try host.marker(.button).windowRect
                 let title = try host.marker(.title).windowRect
                 let chevron = try host.marker(.chevron).windowRect
-                for rect in [button, title, chevron] {
+                let searchBar = try host.marker(.searchBar).windowRect
+                for rect in [button, title, chevron, searchBar] {
                     XCTAssertFalse(rect.isEmpty)
                 }
+                // 検索バーとリストのスクロール領域が物理的に分離され、スクロール時に文字被りしないことを検証する
+                XCTAssertLessThanOrEqual(sidebar.maxY, searchBar.minY + 1)
                 let row = try XCTUnwrap(host.descendants(NSTableRowView.self).first { $0.windowRect.contains(CGPoint(x: button.midX, y: button.midY)) })
                 XCTAssertTrue(row.windowRect.contains(button))
                 XCTAssertTrue(sidebar.contains(button))
