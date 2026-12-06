@@ -55,11 +55,12 @@ struct LibraryView: View {
                         NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
                     }
                     .listStyle(.sidebar)
+                    .scrollContentBackground(.hidden)
                     .onDeleteCommand {
                         if let id = library.selection { library.delete(id) }
                     }
                 }
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(Color(nsColor: .textBackgroundColor))
                 .accountMismatchNotice(library)
                 .frame(width: min(max(sidebarWidth, 180), 520))
 
@@ -79,6 +80,7 @@ struct LibraryView: View {
                     Text("メモを選択してください")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(nsColor: .textBackgroundColor))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
