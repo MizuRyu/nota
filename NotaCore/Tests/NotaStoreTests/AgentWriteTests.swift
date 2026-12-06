@@ -130,7 +130,7 @@ struct AgentWriteTests {
             requestID: UUID(), at: date.addingTimeInterval(60))
         let note = try await savedNote(created.id, in: store)
         #expect(cleared.status == .saved && cleared.revision == note.revision && note.revision != accepted.revision)
-        #expect(note.agentFlag == nil && note.folder == "仕事" && note.modifiedAt != accepted.modifiedAt && note.body == accepted.body)
+        #expect(note.agentFlag == nil && note.folder == "仕事" && note.modifiedAt == accepted.modifiedAt && note.body == accepted.body)
         #expect(try await store.pendingItems() == [.note(created.id)])
 
         // 処理した版より後に別の版が保存されていれば、フラグの解除を拒否する

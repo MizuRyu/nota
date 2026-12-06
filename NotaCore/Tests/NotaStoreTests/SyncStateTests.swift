@@ -176,7 +176,7 @@ struct SyncStateTests {
         #expect(!migrated.isPinned && migrated.folder == nil && migrated.agentFlag == nil)
         try await store.updateMetadata(for: id, isPinned: true, folder: "仕事", agentFlag: "memo-night", at: date)
         let sent = try await acceptSend(of: id, in: store)
-        #expect(sent.revision != revision && sent.modifiedAt != migrated.modifiedAt)
+        #expect(sent.revision != revision && sent.modifiedAt == migrated.modifiedAt)
         _ = try await store.save(text("編集"), for: id, basedOn: sent.revision)
         let edited = try await savedNote(id, in: workspace.open())
         #expect(edited.isPinned && edited.folder == "仕事" && edited.agentFlag == "memo-night")

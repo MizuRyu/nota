@@ -196,14 +196,14 @@ public actor NoteStore {
         return .forked(try fork(body, of: existing, basedOn: revision, at: date))
     }
 
-    /// 呼び出し元のトランザクションの内側で、メタデータを更新した Note を返す。値が変わらなければ版を進めない
+    /// 呼び出し元のトランザクションの内側で、メタデータを更新した Note を返す。値が変わらなければ版を進めない。
+    /// modifiedAt は本文の最終編集時刻として維持し、ピン留め・フォルダ・ラベル変更で一覧の並び順を変えない
     func applyMetadata(to previous: Note, isPinned: Bool?, folder: String??, agentFlag: String??, at date: Date) throws -> Note {
         var updated = previous
         if let isPinned { updated.isPinned = isPinned }
         if let folder { updated.folder = folder }
         if let agentFlag { updated.agentFlag = agentFlag }
         guard updated != previous else { return previous }
-        updated.modifiedAt = date
         updated.revision = RevisionID()
         try write(updated)
         try markPending(updated)
