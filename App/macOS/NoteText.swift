@@ -57,6 +57,10 @@ struct NoteText: NSViewRepresentable {
             guard let textView, let coordinator else { return }
             textView.updateQuickCommandPopover(state: state, settings: settings, controller: coordinator)
         }
+        coordinator.onImageClick = { [weak textView] data in
+            guard let image = NSImage(data: data) else { return }
+            ImagePreviewPanel.shared.show(image: image, relativeTo: textView?.window)
+        }
         Task { await coordinator.load(into: textView) }
         return scrollView
     }
@@ -81,7 +85,7 @@ struct NoteText: NSViewRepresentable {
     }
 }
 
-private final class BodyTextView: NSTextView, NSPopoverDelegate {
+final class BodyTextView: NSTextView, NSPopoverDelegate {
     let dateLabel = NSTextField(labelWithString: "")
     var lastStartStyle: NoteStartStyle = .title
     var lastTabIndentSpaces = 2
@@ -165,8 +169,32 @@ private final class BodyTextView: NSTextView, NSPopoverDelegate {
                     return
                 }
             }
+            if event.clickCount == 1,
+               event.modifierFlags.intersection([.control, .command, .shift, .option]).isEmpty,
+               let imageIndex = imageCharacterIndex(at: point),
+               let controller = delegate as? EditorController,
+               controller.handleImageClick(at: imageIndex, in: self) {
+                return
+            }
         }
         super.mouseDown(with: event)
+    }
+
+    func imageCharacterIndex(at point: NSPoint) -> Int? {
+        guard let storage = textStorage, let layoutManager, let textContainer, storage.length > 0 else { return nil }
+        let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        var fraction: CGFloat = 0
+        let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
+        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        guard charIndex < storage.length,
+              storage.attribute(.attachment, at: charIndex, effectiveRange: nil) is ImageAttachment else {
+            return nil
+        }
+        var rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: textContainer)
+        rect.origin.x += textContainerOrigin.x
+        rect.origin.y += textContainerOrigin.y
+        return rect.contains(point) ? charIndex : nil
     }
 
     override func drawBackground(in rect: NSRect) {
@@ -397,6 +425,86 @@ private struct QuickCommandPaletteView: View {
         }
         .frame(width: 210)
         .frame(maxHeight: 220)
+    }
+}
+
+@MainActor
+private final class ImagePreviewPanel: NSPanel {
+    static let shared = ImagePreviewPanel()
+
+    private let imageView = NSImageView()
+
+    private init() {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        isReleasedWhenClosed = false
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        backgroundColor = .windowBackgroundColor
+        minSize = NSSize(width: 240, height: 180)
+
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(imageView)
+        NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            imageView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+            imageView.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+            imageView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+        ])
+        contentView = container
+    }
+
+    func show(image: NSImage, relativeTo parentWindow: NSWindow?) {
+        imageView.image = image
+        let visibleFrame = (parentWindow?.screen ?? NSScreen.main)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let scaleFactor = (parentWindow?.screen ?? NSScreen.main)?.backingScaleFactor ?? 1.0
+        let rawSize: NSSize
+        if let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+            rawSize = NSSize(width: CGFloat(rep.pixelsWide) / scaleFactor, height: CGFloat(rep.pixelsHigh) / scaleFactor)
+        } else {
+            rawSize = image.size
+        }
+        let maxWidth = max(minSize.width, floor(visibleFrame.width * 0.85))
+        let maxHeight = max(minSize.height, floor(visibleFrame.height * 0.85))
+        let targetSize: NSSize
+        if rawSize.width > 0, rawSize.height > 0 {
+            let padding: CGFloat = 24
+            let desiredWidth = rawSize.width + padding
+            let desiredHeight = rawSize.height + padding
+            let fitScale = min(1.0, min(maxWidth / desiredWidth, maxHeight / desiredHeight))
+            targetSize = NSSize(
+                width: max(minSize.width, floor(desiredWidth * fitScale)),
+                height: max(minSize.height, floor(desiredHeight * fitScale))
+            )
+        } else {
+            targetSize = NSSize(width: 640, height: 480)
+        }
+        let origin = NSPoint(
+            x: visibleFrame.midX - targetSize.width / 2,
+            y: visibleFrame.midY - targetSize.height / 2
+        )
+        setFrame(NSRect(origin: origin, size: targetSize), display: true)
+        makeKeyAndOrderFront(nil)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        close()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == " " {
+            close()
+            return
+        }
+        super.keyDown(with: event)
     }
 }
 

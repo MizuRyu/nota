@@ -14,6 +14,7 @@ struct NoteText: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var importingFile = false
     @State private var quickCommandState: QuickCommandMenuState?
+    @State private var previewImage: UIImage?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,11 +59,38 @@ struct NoteText: View {
                 created.onQuickCommandChange = { state in
                     quickCommandState = state
                 }
+                created.onImageClick = { data in
+                    previewImage = UIImage(data: data)
+                }
                 controller = created
             }
         }
         .onChange(of: quickCommandRequest) { _, _ in
             controller?.openQuickCommandPalette()
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { previewImage != nil },
+            set: { if !$0 { previewImage = nil } }
+        )) {
+            if let previewImage {
+                ZStack(alignment: .topTrailing) {
+                    Color(.systemBackground).ignoresSafeArea()
+                    Image(uiImage: previewImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding()
+                    Button {
+                        self.previewImage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title)
+                            .foregroundStyle(.secondary)
+                            .padding()
+                    }
+                    .accessibilityLabel("閉じる")
+                }
+            }
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -188,7 +216,8 @@ private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === checkboxTap {
-            return checkboxCharacterIndex(at: gestureRecognizer.location(in: self)) != nil
+            let location = gestureRecognizer.location(in: self)
+            return checkboxCharacterIndex(at: location) != nil || imageCharacterIndex(at: location) != nil
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
@@ -210,10 +239,33 @@ private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
         return hitRect.contains(point) ? charIndex : nil
     }
 
+    private func imageCharacterIndex(at point: CGPoint) -> Int? {
+        guard textStorage.length > 0 else { return nil }
+        let containerPoint = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        var fraction: CGFloat = 0
+        let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: textContainer, fractionOfDistanceThroughGlyph: &fraction)
+        guard glyphIndex < layoutManager.numberOfGlyphs else { return nil }
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        guard charIndex < textStorage.length,
+              textStorage.attribute(.attachment, at: charIndex, effectiveRange: nil) is ImageAttachment else {
+            return nil
+        }
+        var rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: textContainer)
+        rect.origin.x += textContainerInset.left
+        rect.origin.y += textContainerInset.top
+        return rect.contains(point) ? charIndex : nil
+    }
+
     @objc private func handleCheckboxTap(_ recognizer: UITapGestureRecognizer) {
-        guard let charIndex = checkboxCharacterIndex(at: recognizer.location(in: self)),
-              let controller = delegate as? EditorController else { return }
-        _ = controller.handleCheckboxClick(at: charIndex, in: self)
+        let location = recognizer.location(in: self)
+        guard let controller = delegate as? EditorController else { return }
+        if let charIndex = checkboxCharacterIndex(at: location) {
+            _ = controller.handleCheckboxClick(at: charIndex, in: self)
+            return
+        }
+        if let charIndex = imageCharacterIndex(at: location) {
+            _ = controller.handleImageClick(at: charIndex, in: self)
+        }
     }
 
     override func draw(_ rect: CGRect) {

@@ -56,6 +56,7 @@ struct NoteSections: View {
                 if section.id != "pinned" || expanded {
                     ForEach(section.notes) { note in
                         row(note)
+                            .draggable(NoteReference.copyText(for: note))
                             .contextMenu {
                                 copyReference(note)
                                 Divider()

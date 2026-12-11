@@ -23,6 +23,7 @@ final class EditorController: NSObject {
     let session: EditSession
     let settings: AppSettings?
     var onQuickCommandChange: ((QuickCommandMenuState?) -> Void)?
+    var onImageClick: ((Data) -> Void)?
     private(set) var quickCommandState: QuickCommandMenuState? {
         didSet {
             if oldValue != quickCommandState {
@@ -199,6 +200,19 @@ final class EditorController: NSObject {
         let storage = storage(of: textView)
         guard let edit = BodyText.toggleCheckbox(at: characterIndex, in: storage.string as NSString) else { return false }
         applyEdit(edit, to: textView)
+        return true
+    }
+
+    func handleImageClick(at characterIndex: Int, in textView: PlatformTextView) -> Bool {
+        guard !isComposing(textView) else { return false }
+        let storage = storage(of: textView)
+        guard characterIndex >= 0, characterIndex < storage.length,
+              let attachment = storage.attribute(.attachment, at: characterIndex, effectiveRange: nil) as? ImageAttachment else {
+            return false
+        }
+        let data = attachment.contents ?? library.attachmentFile(attachment.attachmentID).flatMap { try? Data(contentsOf: $0) }
+        guard let data, !data.isEmpty else { return false }
+        onImageClick?(data)
         return true
     }
 

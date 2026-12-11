@@ -310,4 +310,42 @@ final class UIVerificationTests: XCTestCase {
             XCTFail("\(name): \(changed)/\(count) pixels changed (limit 0.05%); chevron: \(chevronChanges) pixels changed (limit 0)")
         }
     }
+
+    func testNoteRowDragExportsReferenceText() async throws {
+        try await withScreen(.standard) { root, _ in
+            let tableView = try XCTUnwrap(root.descendants(NSTableView.self).first, "Missing sidebar NSTableView")
+            let pasteboard = NSPasteboard(name: .init("nota-drag-test-\(UUID().uuidString)"))
+            defer { pasteboard.releaseGlobally() }
+
+            var exportedStrings: [String] = []
+            var debugInfo: [String] = ["class=\(type(of: tableView)) rows=\(tableView.numberOfRows)"]
+            if let outlineView = tableView as? NSOutlineView, let outlineDS = outlineView.dataSource {
+                for row in 0..<outlineView.numberOfRows {
+                    guard let item = outlineView.item(atRow: row),
+                          let writer = outlineDS.outlineView?(outlineView, pasteboardWriterForItem: item) else { continue }
+                    pasteboard.clearContents()
+                    let ok = pasteboard.writeObjects([writer])
+                    let types = pasteboard.types?.map(\.rawValue) ?? []
+                    let text = pasteboard.string(forType: .string)
+                    debugInfo.append("row \(row): ok=\(ok) types=\(types) text=\(String(describing: text))")
+                    if let text { exportedStrings.append(text) }
+                }
+            } else if let dataSource = tableView.dataSource {
+                for row in 0..<tableView.numberOfRows {
+                    guard let writer = dataSource.tableView?(tableView, pasteboardWriterForRow: row) else { continue }
+                    pasteboard.clearContents()
+                    let ok = pasteboard.writeObjects([writer])
+                    let types = pasteboard.types?.map(\.rawValue) ?? []
+                    let text = pasteboard.string(forType: .string)
+                    debugInfo.append("row \(row): ok=\(ok) types=\(types) text=\(String(describing: text))")
+                    if let text { exportedStrings.append(text) }
+                }
+            }
+            XCTAssertFalse(exportedStrings.isEmpty, "No draggable note row exported plain text: \(debugInfo.joined(separator: " | "))")
+            XCTAssertTrue(
+                exportedStrings.contains { $0.hasPrefix("Nota のメモ「") && $0.contains("uri: nota://notes/") },
+                "Unexpected exported drag texts: \(exportedStrings)"
+            )
+        }
+    }
 }

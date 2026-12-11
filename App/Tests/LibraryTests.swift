@@ -387,6 +387,68 @@ struct LibraryTests {
         #expect(try await store.note(loaded.id)?.body == Body([.image(AttachmentID(contentOf: SampleNote.image))]))
     }
 
+    @Test func clickingAnImageOpensPreviewWithOriginalDataAndRightMarginDoesNot() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory)
+        let attachment = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
+        let id = NoteID()
+        _ = try await store.save(Body([.text("タイトル\n"), .image(attachment.id)]), for: id, basedOn: nil)
+        let library = Library(store: store)
+
+        let session = library.openSession(for: id)
+        let editor = EditorController(library: library, session: session)
+        let scrollView = BodyTextView.scrollableTextView()
+        let textView = try #require(scrollView.documentView as? BodyTextView)
+        textView.frame = NSRect(x: 0, y: 0, width: 480, height: 480)
+        textView.textContainer?.containerSize = NSSize(width: 448, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainerInset = NSSize(width: 16, height: 16)
+        await editor.load(into: textView)
+        let layoutManager = try #require(textView.layoutManager)
+        let textContainer = try #require(textView.textContainer)
+        layoutManager.ensureLayout(for: textContainer)
+
+        var previewed: [Data] = []
+        editor.onImageClick = { previewed.append($0) }
+
+        let storage = try #require(textView.textStorage)
+        var imageCharIndex: Int?
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            if value is ImageAttachment {
+                imageCharIndex = range.location
+                stop.pointee = true
+            }
+        }
+        let targetIndex = try #require(imageCharIndex)
+        let glyphIndex = layoutManager.glyphIndexForCharacter(at: targetIndex)
+        var imageRect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 1), in: textContainer)
+        imageRect.origin.x += textView.textContainerOrigin.x
+        imageRect.origin.y += textView.textContainerOrigin.y
+
+        let centerPoint = NSPoint(x: imageRect.midX, y: imageRect.midY)
+        let hitIndex = try #require(textView.imageCharacterIndex(at: centerPoint))
+        #expect(hitIndex == targetIndex)
+        #expect(editor.handleImageClick(at: hitIndex, in: textView) == true)
+        #expect(previewed == [SampleNote.image])
+
+        // 画像の右側余白クリックでは拡大表示を開かない（カーソル配置や削除を妨げない）
+        let rightMarginPoint = NSPoint(x: imageRect.maxX + 24, y: imageRect.midY)
+        #expect(textView.imageCharacterIndex(at: rightMarginPoint) == nil)
+        // 本文テキスト文字に対しては false を返す
+        #expect(editor.handleImageClick(at: 0, in: textView) == false)
+        #expect(previewed.count == 1)
+        library.close(session)
+    }
+
+    @Test func noteReferenceCopyTextMatchesExpectedURIFormat() {
+        let id = NoteID()
+        let titled = Note(id: id, body: Body([.text("テスト見出し\n本文")]), revision: RevisionID(),
+                          createdAt: .now, modifiedAt: .now)
+        #expect(NoteReference.copyText(for: titled) == "Nota のメモ「テスト見出し」(id: \(id), uri: nota://notes/\(id))")
+
+        let empty = Note(id: id, body: Body([]), revision: RevisionID(), createdAt: .now, modifiedAt: .now)
+        #expect(NoteReference.copyText(for: empty) == "Nota のメモ「新規メモ」(id: \(id), uri: nota://notes/\(id))")
+    }
+
     /// 保存の層の実行を止める。戻り値を呼ぶと再開し、停止の終了を待つ
     private func hold(_ store: NoteStore) async -> () async -> Void {
         let (started, signal) = AsyncStream<Void>.makeStream()
