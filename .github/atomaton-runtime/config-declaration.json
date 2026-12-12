@@ -1,0 +1,192 @@
+{
+  "version": "v0.40.2",
+  "schema": {
+    "children": {
+      "base_branch": null,
+      "environment": {
+        "children": {
+          "setup_commands": null,
+          "max_reloads": null
+        }
+      },
+      "checks": {
+        "children": {
+          "jobs": null,
+          "your_workflow": null
+        }
+      },
+      "deploy": {
+        "children": {
+          "on_merge": null,
+          "on_tag": null,
+          "on_demand": null,
+          "your_workflow": null
+        }
+      },
+      "merge": {
+        "children": {
+          "policy": null,
+          "governed_paths": null,
+          "gates": null
+        }
+      },
+      "update": {
+        "children": {
+          "on_new_release": null,
+          "detection_scope": null
+        }
+      },
+      "chain": {
+        "children": {
+          "after_runs_without_change": null,
+          "labels": {
+            "children": {
+              "in_progress": null,
+              "waiting_for_person": null,
+              "sub_issue": null,
+              "launched": null
+            },
+            "anyName": null
+          }
+        }
+      },
+      "patrol": {
+        "children": {
+          "mode": null
+        }
+      },
+      "agents": {
+        "children": {
+          "on_config_finding": null,
+          "on_update_conflict": null,
+          "on_agent_issue": null
+        }
+      },
+      "tools": {
+        "children": {
+          "secrets": null,
+          "watch": {
+            "anyName": null
+          },
+          "servers": {
+            "anyName": {
+              "anyName": null
+            }
+          },
+          "packages": {
+            "children": {
+              "npm": null,
+              "bun": null,
+              "pip": null
+            }
+          }
+        }
+      }
+    }
+  },
+  "values": [
+    {
+      "path": "update.on_new_release",
+      "values": [
+        "issue",
+        "pr",
+        "pr-agent"
+      ],
+      "noun": "mode"
+    },
+    {
+      "path": "update.detection_scope",
+      "values": [
+        "all",
+        "marked"
+      ],
+      "noun": "scope"
+    },
+    {
+      "path": "merge.policy",
+      "values": [
+        "auto",
+        "manual"
+      ],
+      "noun": "policy"
+    },
+    {
+      "path": "patrol.mode",
+      "values": [
+        "on",
+        "off"
+      ],
+      "noun": "mode"
+    }
+  ],
+  "requiredAgents": [
+    {
+      "key": "on_config_finding"
+    },
+    {
+      "key": "on_agent_issue",
+      "also": "off"
+    }
+  ],
+  "alternatives": [
+    {
+      "section": "checks",
+      "lists": [
+        "jobs"
+      ]
+    },
+    {
+      "section": "deploy",
+      "lists": [
+        "on_merge",
+        "on_tag",
+        "on_demand"
+      ]
+    }
+  ],
+  "entryKeys": {
+    "checks": [
+      "name",
+      "runs_on",
+      "commands",
+      "secrets"
+    ],
+    "deploy": {
+      "on_merge": [
+        "name",
+        "runs_on",
+        "commands",
+        "secrets",
+        "branches"
+      ],
+      "on_tag": [
+        "name",
+        "runs_on",
+        "commands",
+        "secrets",
+        "tags",
+        "branches"
+      ],
+      "on_demand": [
+        "name",
+        "runs_on",
+        "commands",
+        "secrets"
+      ]
+    },
+    "gates": {
+      "gate": [
+        "reason",
+        "when"
+      ],
+      "when": [
+        "files_added",
+        "files_removed",
+        "files_modified",
+        "files_changed",
+        "labels",
+        "title_matches"
+      ]
+    }
+  }
+}

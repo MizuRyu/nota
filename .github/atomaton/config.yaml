@@ -1,0 +1,244 @@
+# Everything this project declares, in one file.
+#
+# Every setting is explained in docs/, one entry per key. The comments here name
+# what a key is; the entry says why, and where the key goes is indexed here:
+#
+#   https://github.com/yuma-seno/atomaton/blob/main/docs/config/reference.md
+#
+# Grouped by who consumes the value. Nothing here says where a file lives --
+# .github/atomaton/README.md has that, and why.
+#
+# Everything but `tools` is yours. `tools` is the machinery's own.
+
+
+# Where work branches from and merges back to. Empty = the default branch.
+base_branch: ""
+
+
+# Run before checks, before deployments, and before an agent starts.
+environment:
+  setup_commands: []
+  # Rebuilds of the environment one piece of work may ask for. The refusal goes
+  # to the agent, which carries on -- unlike the counters under `chain`.
+  max_reloads: 3
+
+
+# How a change is verified. Either let Atomaton run your checks, or name
+# `your_workflow` instead. Both is a configuration error.
+#
+# Every check's commands are read from the DEFAULT BRANCH, so a pull request cannot
+# add a check, rename one, or widen what one reaches, and an entry may name its own
+# secrets.
+checks:
+  # Each entry is its own job: it picks its own runner, they run in parallel, and a
+  # failure names itself. `commands` run in order, stopping at the first failure.
+  #
+  # `secrets` is optional, and it decides which tree the commands run in.
+  #
+  # Naming none runs them in the pull request's tree, with no secret slots in the job
+  # at all — where most checks belong, because `bun test` should read the change.
+  jobs:
+    - name: ui-lint
+      commands:
+        - bun scripts/ui-lint.ts
+        - bun test scripts/ui-lint.test.ts
+    - name: macos-test
+      runs_on: macos-26
+      commands:
+        - bash scripts/ci-macos.sh
+    - name: secrets
+      commands:
+        - bun run "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/scripts/scan-secrets.ts"
+    # - name: test-macos
+    #   runs_on: macos-latest
+    #   commands: ["bun test"]
+    # Naming some runs them in the DEFAULT BRANCH's tree and hands the job those
+    # secrets and no others, so a relative path below is the file that is already
+    # merged. The pull request arrives as a path to read at $ATOMATON_PR_TREE — data,
+    # never something to execute. Add the secret to the repository first.
+    # - name: cloud-names
+    #   secrets: [AWS_ROLE_ARN]
+    #   commands:
+    #     - ./scripts/check-env-names.sh "$ATOMATON_PR_TREE"
+
+  # your_workflow: ci.yml
+
+
+# How a merged change ships. One list per event that ships it, or name
+# `your_workflow` instead. Both is a configuration error.
+#
+# Every entry is a name, the commands that ship it, and — like a check — its own
+# runner and its own secrets. They run one at a time, in declared order, and the
+# first failure stops the rest.
+deploy:
+  # Ships when a change lands on a branch. `branches` is how you say which; leave it
+  # out and it means the default branch.
+  on_merge: []
+  # on_merge:
+  #   - name: staging
+  #     branches: [develop]
+  #     secrets: [STAGING_TOKEN]
+  #     commands: ["./deploy.sh staging"]
+
+  # Ships when a matching tag is pushed. A literal tag, or a prefix and a `*`.
+  #
+  # `branches` here says which branch the tag has to point INTO — a tag names a
+  # commit, not a branch, and a commit that is not on your release branch is one
+  # nobody reviewed. Leave it out and it means the default branch, as above.
+  on_tag: []
+  # on_tag:
+  #   - name: production
+  #     tags: ["v*"]
+  #     branches: [main]
+  #     secrets: [PROD_TOKEN]
+  #     commands: ["./deploy.sh production"]
+
+  # Never ships by itself. Run one of these by name from the Actions tab, or with
+  # `gh workflow run atomaton-deploy.yml -f target=rollback`.
+  on_demand: []
+  # on_demand:
+  #   - name: rollback
+  #     commands: ["./rollback.sh"]
+
+  # your_workflow: cd.yml
+
+
+# When a person, not an agent, performs the merge. Any one of these firing is
+# enough.
+merge:
+  policy: auto                # auto = an agent may merge; manual = an agent never merges
+  governed_paths:             # changes here are a person's to merge
+    - ".github/**"
+  gates: []                   # conditional escalations, each with its reason
+
+
+# What the machinery does when it notices a newer release of the template.
+#
+#   issue    the notice and nothing else: taking the release is your decision, with
+#            `!upgrade` or the Actions button. Also what an unset key means.
+#   pr       the release is taken without a notice: the update starts as soon as the
+#            release is noticed -- it applies it, opens its pull request, and merges it
+#            itself when nothing collided. A collision stops at that pull request for you.
+#   pr-agent the same, and an agent is started on the pull request that stopped. It
+#            needs `agents.on_update_conflict` to name that agent, which this template
+#            ships below.
+#
+# `pr` and `pr-agent` need the ATOMATON_UPDATE_TOKEN secret, which the update itself
+# needs anyway. Without it nothing is started and the machinery writes the notice
+# after all, headed by a warning that says why: neither that nor a refused dispatch
+# is a reason for the scheduled run to fail.
+#
+# `on_new_release` above decides what happens once a release is noticed; this decides
+# which ones are, and both keys sit under `update`.
+#
+# The template ships `marked`, stated outright rather than left to the machinery's
+# own reading of an absent key. The mark is what the setting is for, and the
+# absent-key reading is older than the key is: a repository set up before this line
+# reached the template notices every release while its config lacks the key. When an
+# update merge brings the line in, the scope becomes `marked` and the repository
+# starts noticing only the releases whose notes carry the mark
+# `<!-- atomaton:adopt -->` -- to keep noticing every release, set this to `all`.
+update:
+  on_new_release: pr-agent
+  detection_scope:
+    # One of `marked` or `all`.
+    #
+    #   marked  only the releases whose own notes carry the mark
+    #           `<!-- atomaton:adopt -->` -- the release's own claim that it should
+    #           be taken promptly. The token `atomaton:adopt` is how prose names
+    #           it, and a body that only mentions the token is not marked: generated
+    #           notes that quote a pull request title or a commit subject carrying it
+    #           write no claim about adopting. How far a version number moves says
+    #           what the change is compatible with, never whether it matters: a
+    #           patch can close a vulnerability, and a minor can be a feature nobody
+    #           is waiting for.
+    #   all     every release newer than yours. Also what an unset key means, and
+    #           what every project noticed before this key existed.
+    #
+    # `marked` reads the release list before it does anything else, so a list that
+    # cannot be read stops the run with an error rather than reading as "nothing is
+    # marked" -- a watch that silently stopped for as long as the API was blipping
+    # would say nothing about having done so.
+    marked
+
+
+# When a chain of runs stops and asks a person.
+chain:
+  after_runs_without_change: 2      # runs that pushed, opened and merged nothing
+  # State one run leaves for the next. Change only on a name collision.
+  labels:
+    in_progress: atomaton/in-progress
+    waiting_for_person: atomaton/waiting-for-person
+    sub_issue: atomaton/sub-issue
+    launched: atomaton/launched
+
+
+# The pass that runs every half hour and looks for a turn nobody is taking up: an
+# agent was asked for and started nothing, or a run ended and the next one never
+# began. It re-dispatches the agent the thread asks for, a few times, and then tells
+# a person instead. It never touches a node a person is holding, nor one whose run
+# is queued or running.
+#
+#   on   the pass runs. Also what an unset key means.
+#   off  it reads the threads and starts nothing.
+patrol:
+  # `on` (default) or `off`.
+  mode: on
+
+
+# The agents a workflow starts when no issue or pull request can name one.
+#
+# Almost every run is started by something that already knows who it wants: a
+# person types `/<agent>`, an agent writes a handoff, a pull request carries the
+# agent that opened it, a parent issue carries the agent that was working on it.
+# Those are read from the thread at run time, and naming one here would be a
+# second answer to a question the thread already answers.
+#
+# What is left is the runs with no thread to read -- a workflow reacting to a
+# condition rather than to a request. A key a workflow always starts from is
+# REQUIRED: a default would be this file naming an agent, and a project that
+# renamed its engineer would get a run for an agent that does not exist. A
+# missing key fails the pull request's own check.
+agents:
+  # Started on the issue opened for an `ATOMA_CONFIG_FINDING` line -- atoma's
+  # report that the tools file it was handed has a defect it carried on past.
+  on_config_finding: engineer
+
+  # Started on a root issue an agent files while it works. `create_root_issue` is where
+  # a defect in the machinery and a decision a person has to make both go, and the
+  # issue it makes is created with the run's own token -- so no event starts anything
+  # on it, and the tool dispatches this run itself.
+  #
+  # `off` files the issue and starts nobody. It is the one key in this section with an
+  # off switch, because a report nobody asked to be acted on is a project's call
+  # whether to act on; the rest name a run that always happens.
+  on_agent_issue: atomaton
+
+  # Started on an update pull request that stopped on a conflict. Required when
+  # `update.on_new_release` is `pr-agent` -- the shipped value above is that mode,
+  # so the name ships beside it: the two are checked as a pair.
+  on_update_conflict: engineer
+
+
+# What an agent can reach, and under what watch.
+#
+# The machinery's own configuration. This project owns the runtime it uses, so it
+# is declared here rather than in a second file; the generator writes the part the
+# core reads. Most projects never edit past this line.
+tools:
+  # Repository secrets the servers may reach. Separate from the ones a check or a
+  # deployment names on its own entry: only these enter an agent's own environment.
+  secrets: []
+
+  # Your own tool servers, and overrides of the ones Atomaton ships.
+  #
+  # A name Atomaton does not ship is added. A name it does ship is overridden field by
+  # field, so raising one timeout does not mean copying an argv. The shipped set is
+  # listed in .github/atomaton/README.md and in docs/tools/reference.md; it is not here
+  # because deleting one breaks a run, and an agent only starts the servers its own
+  # `mcp_servers` names.
+  servers: {}
+
+  # Your own hooks, run after Atomaton's on every call to every server.
+  # Added to what Atomaton watches, never replacing it.
+  watch: {}

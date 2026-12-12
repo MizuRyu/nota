@@ -1,0 +1,290 @@
+#!/usr/bin/env bun
+// @bun
+
+// src/entrypoints/machinery/launch-atoma.ts
+import { parseArgs } from "util";
+
+// src/domain/machinery/machinery-layout.ts
+var USER_ROOT = ".github/atomaton";
+var RUNTIME_ROOT = ".github/atomaton-runtime";
+var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
+var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
+var SKILLS_DIR = `${USER_ROOT}/skills`;
+var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
+var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DELEGATES_DIR = `${USER_ROOT}/delegates`;
+var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
+var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
+var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
+var RULESETS_DIR = `${USER_ROOT}/rulesets`;
+var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
+var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
+var TOOL_USER = "atomaton-tools";
+
+// src/adapters/runner/machinery.ts
+function machineryRoot() {
+  return process.env[MACHINERY_ROOT_VAR]?.trim() || undefined;
+}
+
+// src/entrypoints/machinery/lib/agent-env.ts
+function buildAgentEnv(source, paths) {
+  const entries = [
+    ["HOME", source.HOME ?? ""],
+    ["PATH", source.PATH ?? ""],
+    ["AGENT", source.AGENT ?? ""],
+    [MACHINERY_ROOT_VAR, source[MACHINERY_ROOT_VAR] ?? ""],
+    ["ATOMATON_UNTRUSTED_USER", source.ATOMATON_UNTRUSTED_USER ?? ""],
+    ["GITHUB_REPOSITORY", source.GITHUB_REPOSITORY ?? ""],
+    ["BRANCH", source.BRANCH ?? ""],
+    ["NUMBER", source.NUMBER ?? ""],
+    ["NOTIFY", source.NOTIFY ?? ""],
+    ["TYPE", source.TYPE ?? ""],
+    ["ATOMATON_RELOAD_COUNT", source.ATOMATON_RELOAD_COUNT ?? ""],
+    ["ATOMATON_DISPATCHED_BY", source.ATOMATON_DISPATCHED_BY ?? ""],
+    ["ATOMATON_ASK_ID", source.ATOMATON_ASK_ID ?? ""],
+    ["GITHUB_RUN_ID", source.GITHUB_RUN_ID ?? ""],
+    ["ATOMATON_OPS_LOG", source.ATOMATON_OPS_LOG ?? ""],
+    ["ATOMATON_RUN_DIR", paths.runDir],
+    ["ATOMATON_RUN_URL", `${source.GITHUB_SERVER_URL ?? ""}/${source.GITHUB_REPOSITORY ?? ""}/actions/runs/${source.GITHUB_RUN_ID ?? ""}`],
+    ["XDG_CACHE_HOME", paths.toolCache],
+    ["XDG_CONFIG_HOME", `${paths.toolCache}/config`],
+    ["XDG_DATA_HOME", `${paths.toolCache}/data`],
+    ["BUN_INSTALL_CACHE_DIR", `${paths.toolCache}/bun`],
+    ["npm_config_cache", `${paths.toolCache}/npm`],
+    ["PIP_CACHE_DIR", `${paths.toolCache}/pip`],
+    ["CARGO_HOME", `${paths.toolCache}/cargo`]
+  ];
+  for (const name of ["OPENAI_BASE_URL", "ATOMA_PROVIDER"]) {
+    const value = source[`${name}_IN`];
+    if (value !== undefined && value !== "")
+      entries.push([name, value]);
+  }
+  return entries.map(([name, value]) => `${name}=${value}`);
+}
+function agentBudget(deadlineAt, now, minBudgetSecs) {
+  const left = Math.floor(deadlineAt - now);
+  if (left < minBudgetSecs)
+    return { budget: minBudgetSecs, floored: true };
+  return { budget: left, floored: false };
+}
+
+// src/entrypoints/machinery/lib/atoma-launch.ts
+import { spawn, spawnSync } from "child_process";
+import { closeSync, openSync, writeSync } from "fs";
+import { join } from "path";
+var LAUNCH_HEADROOM_SECS = 180;
+var TIMED_OUT = 124;
+var KILL_GRACE_SECS = 10;
+function launchCeilingSecs(budgetSecs) {
+  return budgetSecs + LAUNCH_HEADROOM_SECS;
+}
+async function launchAtoma(opts) {
+  const argv = [
+    "sudo",
+    "-n",
+    "-u",
+    TOOL_USER,
+    "env",
+    ...opts.envEntries,
+    "atoma",
+    "run",
+    "--agent-def",
+    join(opts.machineryRoot, AGENT_DEFINITIONS_DIR, `${opts.agent}.md`),
+    "--in-session",
+    opts.session,
+    "--out-session",
+    opts.session,
+    "--template",
+    join(opts.machineryRoot, PROMPT_TEMPLATE),
+    "--skills-dir",
+    join(opts.machineryRoot, SKILLS_DIR),
+    "--max-runtime-secs",
+    String(opts.budgetSecs),
+    "--stop-file",
+    opts.stopFile,
+    "--loop-retries",
+    "--credentials-file",
+    opts.credentialsFile,
+    "--tools-file",
+    opts.toolsFile
+  ];
+  return runBounded(argv, {
+    ceilingSecs: launchCeilingSecs(opts.budgetSecs),
+    killGraceSecs: KILL_GRACE_SECS,
+    outFile: opts.outFile,
+    logsFile: opts.logsFile,
+    appendLogs: opts.appendLogs,
+    mirror: (chunk) => {
+      process.stderr.write(chunk);
+    },
+    stop: stopProcess
+  });
+}
+async function runBounded(argv, bounds) {
+  const outFd = openSync(bounds.outFile, "w");
+  const logsFd = openSync(bounds.logsFile, bounds.appendLogs ? "a" : "w");
+  try {
+    return await watchChild(argv, bounds, outFd, logsFd);
+  } finally {
+    closeSync(outFd);
+    closeSync(logsFd);
+  }
+}
+function watchChild(argv, bounds, outFd, logsFd) {
+  const child = spawn(argv[0], argv.slice(1), {
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true
+  });
+  const relay = (fd) => (chunk) => {
+    writeSync(fd, chunk);
+    bounds.mirror(chunk);
+  };
+  child.stdout?.on("data", relay(outFd));
+  child.stderr?.on("data", relay(logsFd));
+  return new Promise((resolve) => {
+    const timers = [];
+    let settled = false;
+    let timedOut = false;
+    let spawnError;
+    const note = (line) => {
+      const chunk = Buffer.from(`${line}
+`);
+      writeSync(logsFd, chunk);
+      bounds.mirror(chunk);
+    };
+    const settle = (status) => {
+      if (settled)
+        return;
+      settled = true;
+      for (const timer of timers)
+        clearTimeout(timer);
+      resolve(status);
+    };
+    child.on("error", (error) => {
+      spawnError = error;
+      note(`${argv[0]}: ${error.message}`);
+      settle(execFailureStatus(spawnError));
+    });
+    child.on("close", (code, signal) => {
+      if (timedOut)
+        return settle(TIMED_OUT);
+      if (spawnError)
+        return settle(execFailureStatus(spawnError));
+      if (code === null && signal === "SIGTERM") {
+        return settle(143);
+      }
+      settle(code ?? 1);
+    });
+    timers.push(setTimeout(() => {
+      timedOut = true;
+      note(`atoma-launch: no exit within ${bounds.ceilingSecs}s, the ceiling above its own ` + `budget; stopping it here so the step ends with what it wrote rather than with nothing`);
+      bounds.stop(child, "SIGTERM");
+      timers.push(setTimeout(() => {
+        bounds.stop(child, "SIGKILL");
+        timers.push(setTimeout(() => {
+          note("atoma-launch: still running after SIGKILL; ending the step here and leaving it");
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          child.unref();
+          settle(TIMED_OUT);
+        }, 5000));
+      }, bounds.killGraceSecs * 1000));
+    }, bounds.ceilingSecs * 1000));
+  });
+}
+function execFailureStatus(error) {
+  if (error.code === "ENOENT")
+    return 127;
+  if (error.code === "EACCES")
+    return 126;
+  return 1;
+}
+function stopProcess(child, signal) {
+  if (child.pid === undefined)
+    return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch {}
+  spawnSync("sudo", ["-n", "-u", TOOL_USER, "kill", "-s", signal, "--", `-${child.pid}`], {
+    stdio: "ignore"
+  });
+}
+
+// src/entrypoints/machinery/lib/flags.ts
+function requireFlags(script, names, values, options = {}) {
+  for (const name of names) {
+    const value = values[name];
+    if (options.emptyCountsAsMissing ? value : value !== undefined)
+      continue;
+    console.error(`${script}: --${name} is required`);
+    process.exit(2);
+  }
+}
+
+// src/entrypoints/machinery/lib/script-ref.ts
+import { basename } from "path";
+import { fileURLToPath } from "url";
+function defineScript(importMetaUrl) {
+  return { runtimePath: `${SCRIPTS_DIR}/${basename(fileURLToPath(importMetaUrl))}` };
+}
+
+// src/entrypoints/machinery/launch-atoma.ts
+var ref = defineScript(import.meta.url);
+async function main() {
+  const { values } = parseArgs({
+    args: Bun.argv.slice(2),
+    options: {
+      "run-dir": { type: "string" },
+      "tool-cache": { type: "string" },
+      "tools-file": { type: "string" },
+      "credentials-file": { type: "string" },
+      "stop-file": { type: "string" },
+      "deadline-at": { type: "string" },
+      "min-budget-secs": { type: "string" },
+      out: { type: "string" },
+      logs: { type: "string" }
+    }
+  });
+  requireFlags("launch-atoma", ["run-dir", "tool-cache", "tools-file", "credentials-file", "stop-file", "deadline-at", "min-budget-secs", "out", "logs"], values, { emptyCountsAsMissing: true });
+  const agent = process.env.AGENT ?? "";
+  if (!agent) {
+    console.error("launch-atoma: AGENT is not set; no definition to run");
+    process.exit(2);
+  }
+  const deadlineAt = Number(values["deadline-at"]);
+  if (!Number.isFinite(deadlineAt)) {
+    console.error(`launch-atoma: --deadline-at '${values["deadline-at"]}' is not a number`);
+    process.exit(2);
+  }
+  const minBudgetSecs = Number(values["min-budget-secs"]);
+  const { budget, floored } = agentBudget(deadlineAt, Date.now() / 1000, minBudgetSecs);
+  if (floored) {
+    console.error(`::warning::only ${Math.floor(deadlineAt - Date.now() / 1000)} seconds of the job are left; giving the agent the ${minBudgetSecs}-second floor`);
+  }
+  console.error(`launch-atoma: agent time budget: ${budget} seconds`);
+  const root = machineryRoot() ?? ".";
+  const exitCode = await launchAtoma({
+    agent,
+    machineryRoot: root,
+    toolsFile: values["tools-file"],
+    credentialsFile: values["credentials-file"],
+    stopFile: values["stop-file"],
+    session: `${values["run-dir"]}/session.json`,
+    outFile: values.out,
+    logsFile: values.logs,
+    appendLogs: false,
+    budgetSecs: budget,
+    envEntries: buildAgentEnv(process.env, {
+      toolCache: values["tool-cache"],
+      runDir: values["run-dir"]
+    })
+  });
+  process.exitCode = exitCode;
+}
+if (import.meta.main)
+  await main();
+export {
+  ref
+};

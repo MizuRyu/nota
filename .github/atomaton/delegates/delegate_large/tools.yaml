@@ -1,0 +1,72 @@
+# The tool servers a delegated sub-run starts with.
+#
+# NOT `tools/defaults.yaml`. That file is the servers every agent run starts with,
+# and this is the surface of a run that is not an agent: no `github`, no `web`, no
+# `atomaton`, no `delegate`.
+#
+# ## The one hook it declares, which is the part worth explaining
+#
+# `shell` carries `before_tool: ./hooks/delegate-shell-guard.ts`. The rules are the
+# parent's `shell-guard.ts`, and they are rules about running a command, so they hold
+# wherever a `shell` runs. What changes is what a refusal may name: a routing refusal
+# sends the reader to the tool that does the job, and this sub-run holds neither
+# `github` nor `fetch` — so its guard names the files tools and the caller that
+# delivers the work instead. The wrapper exists because a hook declaration carries a
+# script path and nothing else, so which scope a `shell` gets is decided by which
+# script the file names.
+#
+# It is declared on `shell` alone, and `watch` stays empty. The other two guards stay
+# out, and each for its own reason:
+#
+#   `files-guard`      counts a search streak, which is an agent run's concern: a
+#                      ten-minute sub-run is not the thing that searches without
+#                      opening anything, and the counter is kept beside the caller's
+#                      ops log rather than inside the sub-run.
+#   `workspace-guard`  is a file-wide `after_tool` report on a shared workspace this
+#                      sub-run is not asked to manage.
+#
+# None of that is inherited: this file is the whole surface of a sub-run. It is also
+# why this is a separate file — a sub-run whose servers were selected out of
+# `tools/defaults.yaml` would inherit whatever hooks that file gained, and the first
+# one to gain a rule would reach every delegate.
+#
+# ## How it is read
+#
+# Same schema as `tools/defaults.yaml`. `mcp/delegate.ts` reads this file, resolves its
+# hook paths against the tools directory the machinery ships (the file handed to the
+# sub-run is written into a temp directory, so a path relative to it would point at
+# nothing), adds the core's output cap from the module that owns it, and hands the
+# result to the sub-run. Nothing else reads it, and no agent names these servers.
+watch: {}
+servers:
+  # Every server here is `unprefixed`, for the same reason as every entry in
+  # `tools/defaults.yaml`: a tool is called by its own name — `read`, `bash` — which
+  # is what this server's own tool description promises its caller. Without it a tool
+  # arrives as `files__read`, and a caller told "its own `grep`, `glob` and `read`"
+  # would find no tool by those names.
+  files:
+    unprefixed: true
+    command: bun
+    args:
+      - run
+      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
+      # This sub-run may change the tree — its caller commits what it writes — so it is
+      # started in the mode that offers `edit` and `write`. The read-only folders name
+      # the same program with `readonly`.
+      - --mode
+      - readwrite
+    env: {}
+    hooks: {}
+  shell:
+    unprefixed: true
+    command: bun
+    args:
+      - run
+      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/shell.ts"
+    env: {}
+    # A backstop for the server itself dying, not a limit on the work: the sub-run's
+    # own ten-minute limit is what stops a long command, and it is enforced by the
+    # `atoma` process rather than here.
+    request_timeout_secs: 3600
+    hooks:
+      before_tool: ./hooks/delegate-shell-guard.ts

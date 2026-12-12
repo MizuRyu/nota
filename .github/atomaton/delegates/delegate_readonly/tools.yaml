@@ -1,0 +1,34 @@
+# The tool servers a READ-ONLY delegated sub-run starts with.
+#
+# The same shape as `../delegate/tools.yaml`, with `files_readonly` in place of
+# `files` and `shell`. It exists so that an agent holding `files_readonly` — the
+# reviewer — cannot reach a writing server by delegating to one: a sub-run's servers
+# must be a subset of its caller's. `mcp/delegate.ts` checks that subset when the
+# delegate is called, against the calling agent's own definition, so a folder that
+# grew a server its caller does not hold is refused rather than run.
+#
+# No `shell`, and that is the same rule rather than an omission: a shell is a way to
+# write.
+#
+# `files_readonly` is not a second implementation. It is `mcp/files.ts` — the same
+# program `files` runs — started with `--mode readonly`, which is the whole of what
+# makes it read-only.
+watch: {}
+servers:
+  # `unprefixed` is not decoration here: a tool is called by its own name — `read`, not
+  # `files_readonly__read` — and that is the name the caller's tool description
+  # promises and the name this sub-run's own prompt uses.
+  #
+  # `--mode readonly` is what withholds `edit` and `write`, in the program rather than
+  # in a list beside it: the server advertises four tools and refuses the other two in
+  # the handlers as well.
+  files_readonly:
+    unprefixed: true
+    command: bun
+    args:
+      - run
+      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
+      - --mode
+      - readonly
+    env: {}
+    hooks: {}
