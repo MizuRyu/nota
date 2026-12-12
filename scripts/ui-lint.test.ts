@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lintSwift } from "./ui-lint";
@@ -100,7 +100,7 @@ test("only NSCursor push/pop in the hover callback, including nested closures", 
 });
 
 test("CLI scans its three app roots recursively and reports status independently of cwd", () => {
-  const root = mkdtempSync(join(tmpdir(), "nota-ui-lint-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "nota-ui-lint-")));
   try {
     for (const dir of ["scripts", "App/Shared/Views", "App/macOS", "App/iOS", "App/Tests"]) {
       mkdirSync(join(root, dir), { recursive: true });
