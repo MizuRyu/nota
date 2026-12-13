@@ -59,5 +59,30 @@
         "started": "2026-12-13T15:06:24Z"
       }
     ]
+  },
+  {
+    "path": "sessions/issue-4/atomaton.json",
+    "agent": "atomaton",
+    "messages": 4,
+    "calls": 0,
+    "failed": 0,
+    "refused": 0,
+    "skills": [],
+    "reported": true,
+    "tools": {},
+    "acts": {},
+    "runs": [
+      {
+        "compactions": 0,
+        "ended": "2026-12-13T15:08:50Z",
+        "ended_because": "completed",
+        "iterations": 1,
+        "loop_recoveries": 0,
+        "messages": 4,
+        "seconds": 26,
+        "server_calls": {},
+        "started": "2026-12-13T15:08:24Z"
+      }
+    ]
   }
 ]
