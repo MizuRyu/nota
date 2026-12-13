@@ -299,18 +299,19 @@ var HANDOVER_TAG = makeCompoundTag("handover", String.raw`(wrapped-up) ask=(\d+)
     return;
   return { state, ask: Number(ask), run: Number(run) };
 }, ({ state, ask, run }) => `${state} ask=${ask} run=${run}`, ({ state }) => `atomaton:handover=${state}`);
-var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+) by=(\d+) run=(\d+)`, (match) => {
+var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) run=(\d+))?`, (match) => {
   const supersede = match[1];
+  if (supersede === undefined)
+    return;
   const by = match[2];
   const run = match[3];
-  if (supersede === undefined || by === undefined || run === undefined)
-    return;
-  return { supersede: Number(supersede), by: Number(by), run: Number(run) };
-}, ({ supersede, by, run }) => `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
+  return by === undefined || run === undefined ? { supersede: Number(supersede) } : { supersede: Number(supersede), by: Number(by), run: Number(run) };
+}, ({ supersede, by, run }) => by === undefined || run === undefined ? `${supersede}` : `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
+var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
 var NEXT_TAG = stringTag("next", AGENT_NAME_PATTERN);
 var AGENT_TAG = stringTag("agent", AGENT_NAME_PATTERN);
 var EXPIRY_HEAD_TAG = stringTag("expiry-head", "[0-9a-f]{7,40}");
@@ -694,46 +695,50 @@ function standingReason(standing) {
   return standing === "newer-ask" ? "A newer command on this issue/PR is the one the machinery took up, so this one was never going to be acted on." : "The machinery had already moved past this command by the time it could have been acted on, so it was never run.";
 }
 function takenDownNotice(opts) {
-  const what = opts.deleted ? `Your \`${opts.command}\` command will never be run, so the comment carrying it was removed.` : `Your \`${opts.command}\` command will never be run, and the comment carrying it could not be removed.`;
-  const record = opts.deleted && opts.supersededBy !== undefined ? SUPERSEDE_TAG.write({ supersede: opts.commentId, by: opts.supersededBy.ask, run: opts.supersededBy.run }) : undefined;
+  const removed = opts.disposition === "removed";
+  const claim = opts.supersededBy;
+  const record = claim === undefined ? [] : [
+    claim.ask === undefined || claim.run === undefined ? SUPERSEDE_TAG.write({ supersede: opts.commentId }) : SUPERSEDE_TAG.write({ supersede: opts.commentId, by: claim.ask, run: claim.run })
+  ];
+  const what = opts.disposition === "removed" ? `Your \`${opts.command}\` command will never be run, so the comment carrying it was removed.` : opts.disposition === "failed" ? `Your \`${opts.command}\` command will never be run, and the comment carrying it could not be removed.` : `Your \`${opts.command}\` command will never be run; the comment carrying it stays on the thread.`;
   const lines = [
     LLM_CONTEXT_TAG.write("exclude"),
-    ...opts.deleted ? [QUOTES_TAG.write(opts.commentId)] : [],
-    ...record === undefined ? [] : [record],
+    ...removed ? [QUOTES_TAG.write(opts.commentId)] : [],
+    ...record,
     `${opts.mention}${what}`,
     opts.reason,
     "",
     "Comment again if you still want that run."
   ];
-  if (opts.deleted && opts.original !== "")
+  if (removed && opts.original !== "")
     lines.push("", ...preservedCommentBlock(opts.original));
   return lines.join(`
 `);
 }
-function takeDownPersonCommand(opts) {
+function closeAsk(opts) {
   const log = opts.log ?? ((message) => console.error(message));
   const repo = (opts.repo ?? "").trim();
   const apiPath = `repos/${repo || "{owner}/{repo}"}`;
   const read = ghRead("api", `${apiPath}/issues/comments/${opts.askId}`, "--jq", "{body: .body, login: .user.login, type: .user.type}");
   if (read.code !== 0) {
-    log(`comment #${opts.askId} on #${opts.number} could not be read (${read.stderr || `gh exited ${read.code}`}); nothing removed`);
+    log(`comment #${opts.askId} on #${opts.number} could not be read (${read.stderr || `gh exited ${read.code}`}); nothing closed`);
     return "gone";
   }
   let comment;
   try {
     comment = JSON.parse(read.stdout);
   } catch {
-    log(`comment #${opts.askId} on #${opts.number} did not read back as JSON; nothing removed`);
+    log(`comment #${opts.askId} on #${opts.number} did not read back as JSON; nothing closed`);
     return "gone";
   }
   if (actorOfUserType(comment.type) !== "person") {
-    log(`comment #${opts.askId} on #${opts.number} is the machinery's own; nothing removed`);
+    log(`comment #${opts.askId} on #${opts.number} is the machinery's own; nothing closed`);
     return "kept";
   }
   const original = comment.body ?? "";
   const commands = commandsIn(proseOnly(original)).map(commandLabel);
   if (commands.length === 0) {
-    log(`comment #${opts.askId} on #${opts.number} carries no command the machinery would read; nothing removed`);
+    log(`comment #${opts.askId} on #${opts.number} carries no command the machinery would read; nothing closed`);
     return "kept";
   }
   let standing;
@@ -744,23 +749,29 @@ function takeDownPersonCommand(opts) {
     return "kept";
   }
   if (standing === "claimed" || standing === "answered" || standing === "superseded") {
-    log(`comment #${opts.askId} on #${opts.number} has been ${standing}; nothing removed`);
+    log(`comment #${opts.askId} on #${opts.number} has been ${standing}; nothing closed`);
     return "kept";
   }
-  const reason = opts.reason ?? (standing === "newest" ? undefined : standingReason(standing));
-  if (reason === undefined) {
-    log(`comment #${opts.askId} on #${opts.number} is still the newest request; nothing removed`);
-    return "kept";
+  let reason;
+  if (opts.closing.kind === "replaced") {
+    if (standing === "newest") {
+      log(`comment #${opts.askId} on #${opts.number} is still the newest request; nothing closed`);
+      return "kept";
+    }
+    reason = standingReason(standing);
+  } else {
+    reason = opts.closing.reason;
   }
-  const deleted = gh("api", "--method", "DELETE", `${apiPath}/issues/comments/${opts.askId}`).code === 0;
+  const removed = opts.closing.kind === "never-run" && gh("api", "--method", "DELETE", `${apiPath}/issues/comments/${opts.askId}`).code === 0;
+  const disposition = opts.closing.kind === "replaced" ? "left" : removed ? "removed" : "failed";
   const notice = takenDownNotice({
     mention: mentionPrefix(comment.login),
     command: commands[0],
     reason,
-    deleted,
+    disposition,
     original,
     commentId: opts.askId,
-    supersededBy: opts.supersededBy
+    ...opts.closing.kind === "replaced" ? { supersededBy: opts.closing.by ?? {} } : {}
   });
   if (repo !== "") {
     if (!commentOn(repo, opts.number, notice))
@@ -768,8 +779,9 @@ function takeDownPersonCommand(opts) {
   } else if (gh("issue", "comment", String(opts.number), "--body", notice).code !== 0) {
     log(`could not post the take-down notice on #${opts.number}`);
   }
-  log(`comment #${opts.askId} on #${opts.number} (${commands[0]}) ${deleted ? "was removed" : "could not be removed"}; ` + `its author was told why no run will start from it`);
-  return deleted ? "removed" : "failed";
+  const what = disposition === "removed" ? "was removed" : disposition === "left" ? "was left on the thread" : "could not be removed";
+  log(`comment #${opts.askId} on #${opts.number} (${commands[0]}) ${what}; ` + `its author was told why no run will start from it`);
+  return disposition;
 }
 
 // src/entrypoints/machinery/lib/script-ref.ts
@@ -845,7 +857,7 @@ function readComments(repo, number) {
     human: actorOfUserType(comment.user?.type) === "person"
   }));
 }
-function takeDownOlderCommands(repo, number, ask, run, agent, comments, log) {
+function closeOlderCommands(repo, number, ask, run, agent, comments, log) {
   for (const comment of comments) {
     if (comment.id >= ask)
       break;
@@ -854,9 +866,9 @@ function takeDownOlderCommands(repo, number, ask, run, agent, comments, log) {
     if (agent !== "" && readers.requestedAgent(comment.body) === agent)
       continue;
     try {
-      takeDownPersonCommand({ repo, number, askId: comment.id, supersededBy: { ask, run }, log });
+      closeAsk({ repo, number, askId: comment.id, closing: { kind: "replaced", by: { ask, run } }, log });
     } catch (e) {
-      log(`taking down comment #${comment.id} failed, and the claim goes ahead: ${e}`);
+      log(`closing comment #${comment.id} failed, and the claim goes ahead: ${e}`);
     }
   }
 }
@@ -924,7 +936,7 @@ async function main() {
     console.error(`claim-turn: claimed=${claimed ? "true" : "false"} (ask=${askId}, run=${runId})`);
   };
   const claimHeld = (thread) => {
-    takeDownOlderCommands(repo, number, ask, runId, (values.agent ?? "").trim(), thread, (message) => console.error(`claim-turn: ${message}`));
+    closeOlderCommands(repo, number, ask, runId, (values.agent ?? "").trim(), thread, (message) => console.error(`claim-turn: ${message}`));
     record(true, ask);
   };
   if (!Number.isInteger(number) || number <= 0)

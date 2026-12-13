@@ -252,18 +252,19 @@ var HANDOVER_TAG = makeCompoundTag("handover", String.raw`(wrapped-up) ask=(\d+)
     return;
   return { state, ask: Number(ask), run: Number(run) };
 }, ({ state, ask, run }) => `${state} ask=${ask} run=${run}`, ({ state }) => `atomaton:handover=${state}`);
-var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+) by=(\d+) run=(\d+)`, (match) => {
+var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) run=(\d+))?`, (match) => {
   const supersede = match[1];
+  if (supersede === undefined)
+    return;
   const by = match[2];
   const run = match[3];
-  if (supersede === undefined || by === undefined || run === undefined)
-    return;
-  return { supersede: Number(supersede), by: Number(by), run: Number(run) };
-}, ({ supersede, by, run }) => `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
+  return by === undefined || run === undefined ? { supersede: Number(supersede) } : { supersede: Number(supersede), by: Number(by), run: Number(run) };
+}, ({ supersede, by, run }) => by === undefined || run === undefined ? `${supersede}` : `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
+var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
 var NEXT_TAG = stringTag("next", AGENT_NAME_PATTERN);
 var AGENT_TAG = stringTag("agent", AGENT_NAME_PATTERN);
 var EXPIRY_HEAD_TAG = stringTag("expiry-head", "[0-9a-f]{7,40}");
@@ -436,9 +437,6 @@ function shapedThread(comments, readers) {
     holder: holding === "machine" && whoseTurn(events) === "person" ? "person" : holding,
     ...openClaim !== undefined ? { openClaim: { ask: openClaim, run: openClaimRun ?? 0 } } : {}
   };
-}
-function wasLaunched(comments, readers) {
-  return comments.some((entry) => readers.isDispatchMarker(entry.body));
 }
 
 // src/domain/work/thread-standing.ts
@@ -1138,8 +1136,8 @@ function readComments(repo, number, excludeCommentId) {
   const comments = listComments(repo, number).filter((comment) => String(comment.id) !== excluded).map((comment) => ({ id: comment.id, ...shapeComment(comment) }));
   return shapedThread(comments, readers);
 }
-function wasLaunchedOn(repo, number) {
-  return wasLaunched(readComments(repo, number).comments, readers);
+function wasLaunchedByAgentOn(repo, number) {
+  return readComments(repo, number).comments.some((comment) => readers.isDispatchMarker(comment.body) && DISPATCHED_BY_TAG.readProse(comment.body) !== undefined);
 }
 
 // src/adapters/github/pull-request.ts
@@ -1316,6 +1314,9 @@ var RUN_CREDENTIALS = [
   "ANTHROPIC_API_KEY",
   "ATOMA_COPILOT_TOKEN",
   "CLAUDE_CODE_OAUTH_TOKEN",
+  "ANTIGRAVITY_OAUTH_TOKEN_FILE",
+  "ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE",
+  "CODEX_API_KEY",
   "GH_TOKEN"
 ];
 var AGENT_ENV_NAMES = [
@@ -1344,7 +1345,8 @@ var AGENT_ENV_NAMES = [
   "PIP_CACHE_DIR",
   "CARGO_HOME",
   "OPENAI_BASE_URL",
-  "ATOMA_PROVIDER"
+  "ATOMA_PROVIDER",
+  "ATOMA_CODEX_BIN"
 ];
 var RUN_STEP_NAMES = [
   "OPENROUTER_BASE_URL",
@@ -1352,7 +1354,8 @@ var RUN_STEP_NAMES = [
   "ANTHROPIC_BASE_URL",
   "COPILOT_BASE_URL",
   "ATOMA_PROVIDER_IN",
-  "OPENAI_BASE_URL_IN"
+  "OPENAI_BASE_URL_IN",
+  "ATOMA_CODEX_BIN_IN"
 ];
 var TOOL_SECRETS = {
   field: "tools.secrets",
@@ -2534,7 +2537,7 @@ function siblingsOn(repo, parent) {
     children: links.children.map((child) => ({
       number: child.number,
       state: child.state,
-      launched: wasLaunchedOn(repo, child.number),
+      launched: wasLaunchedByAgentOn(repo, child.number),
       reported: findSubIssueReport(repo, parent, child.number) !== undefined,
       merged: mergedPullRequestOf(repo, child.number)
     })),

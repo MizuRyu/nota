@@ -78,7 +78,7 @@ function buildAgentEnv(source, paths) {
     ["PIP_CACHE_DIR", `${paths.toolCache}/pip`],
     ["CARGO_HOME", `${paths.toolCache}/cargo`]
   ];
-  for (const name of ["OPENAI_BASE_URL", "ATOMA_PROVIDER"]) {
+  for (const name of ["OPENAI_BASE_URL", "ATOMA_PROVIDER", "ATOMA_CODEX_BIN"]) {
     const value = source[`${name}_IN`];
     if (value !== undefined && value !== "")
       entries.push([name, value]);
