@@ -362,9 +362,66 @@ function resolveRunsOn(configured) {
   return { labels: [DEFAULT_RUNNER], problems: [`runs_on must be a string or a list of strings; using ${DEFAULT_RUNNER}`] };
 }
 
+// src/domain/delivery/wave-plan.ts
+var WAVE_SLOTS = [1, 2, 3, 4, 5];
+var WAVE_LIMIT = WAVE_SLOTS.length;
+var MAX_TIMEOUT_MINUTES = 360;
+var DEFAULT_CHECK_TIMEOUT_MINUTES = 30;
+var DEFAULT_DEPLOY_TIMEOUT_MINUTES = 60;
+var WAVE_QUEUE_MINUTES = 15;
+var WAIT_CEILING_MINUTES = 330;
+function wavePlan(selected) {
+  const waves = new Map;
+  for (const entry of selected) {
+    const wave = waves.get(entry.wave);
+    if (wave === undefined)
+      waves.set(entry.wave, [entry]);
+    else
+      wave.push(entry);
+  }
+  return [...waves.keys()].sort((a, b) => a - b).map((wave) => waves.get(wave));
+}
+function waveMinutes(waves) {
+  let total = 0;
+  for (const wave of waves) {
+    let longest = 0;
+    for (const entry of wave)
+      longest = Math.max(longest, entry.timeoutMinutes);
+    total += longest;
+  }
+  return total;
+}
+function planMinutes(waves) {
+  return waveMinutes(waves) + WAVE_QUEUE_MINUTES * Math.max(waves.length, 1);
+}
+var DEFAULT_CHECK_WAIT_MINUTES = DEFAULT_CHECK_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
+var DEFAULT_DEPLOY_WAIT_MINUTES = DEFAULT_DEPLOY_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
+function waitProblem(entries) {
+  const waves = wavePlan(entries);
+  const work = waveMinutes(waves);
+  const total = planMinutes(waves);
+  if (total <= WAIT_CEILING_MINUTES)
+    return "";
+  return `the entries add up to ${work} minute(s) of ` + `\`timeout_minutes\` one wave after another, plus ${WAVE_QUEUE_MINUTES} minute(s) of ` + `queue for each of the ${Math.max(waves.length, 1)} wave(s), and a job waiting on ` + `them cannot last longer than ${WAIT_CEILING_MINUTES}: GitHub stops a job at six ` + `hours, so a wait past that is killed with no answer written and the run reports a ` + `failure that no entry caused. Lower the timeouts, or move some entries into the ` + `same wave so they run at the same time.`;
+}
+function waveGapProblem(waves) {
+  const used = [...new Set(waves)].sort((a, b) => a - b);
+  const missing = WAVE_SLOTS.slice(0, used.length).filter((wave) => !used.includes(wave));
+  if (missing.length === 0)
+    return "";
+  return `declares wave ${used.join(", wave ")} \u2014 wave ${missing.join(", ")} ` + `has no entry. Waves number from 1 with no gaps, because each one runs after the one ` + `before it, so a missing wave is a wait that nothing fills.`;
+}
+
 // src/domain/delivery/declared-jobs.ts
 var NAME_PATTERN2 = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-var DECLARED_JOB_KEYS = ["name", "runs_on", "commands", "secrets"];
+var DECLARED_JOB_KEYS = [
+  "name",
+  "runs_on",
+  "commands",
+  "secrets",
+  "wave",
+  "timeout_minutes"
+];
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -413,13 +470,36 @@ function resolveDeclaredJobs(raw, rules) {
     const extra = rules.extra ? rules.extra.read(entry, where, problems) : {};
     if (extra === null)
       return;
+    const wave = readWhole(entry.wave, { key: "wave", fallback: 1, min: 1, max: WAVE_LIMIT }, where, problems);
+    if (wave === null)
+      return;
+    const timeoutMinutes = readWhole(entry.timeout_minutes, { key: "timeout_minutes", fallback: rules.defaultTimeoutMinutes, min: 1, max: MAX_TIMEOUT_MINUTES }, where, problems);
+    if (timeoutMinutes === null)
+      return;
     const runner = resolveRunsOn(entry.runs_on);
     for (const problem of runner.problems)
       problems.push(`${where}: ${problem}`);
     seen.add(name);
-    jobs.push({ name, runsOn: runner.labels, commands, secrets, ...extra });
+    jobs.push({ name, runsOn: runner.labels, commands, secrets, wave, timeoutMinutes, ...extra });
   });
+  if (jobs.length > 0) {
+    const gap = waveGapProblem(jobs.map((job) => job.wave));
+    if (gap !== "")
+      problems.push(`${rules.where} ${gap}`);
+    const wait = waitProblem(jobs);
+    if (wait !== "")
+      problems.push(`${rules.where}: ${wait}`);
+  }
   return { jobs, problems };
+}
+function readWhole(raw, bounds, where, problems) {
+  if (raw === undefined || raw === null)
+    return bounds.fallback;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < bounds.min || raw > bounds.max) {
+    problems.push(`${where}: \`${bounds.key}\` must be a whole number from ${bounds.min} to ${bounds.max}.`);
+    return null;
+  }
+  return raw;
 }
 function readSecrets(raw, reserved, path, where, problems) {
   if (raw === undefined || raw === null)
@@ -433,7 +513,11 @@ function readSecrets(raw, reserved, path, where, problems) {
 }
 
 // src/domain/delivery/check-jobs.ts
-var CHECKS = { where: "checks.jobs", secrets: CHECK_JOB_RESERVED };
+var CHECKS = {
+  where: "checks.jobs",
+  secrets: CHECK_JOB_RESERVED,
+  defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
+};
 function resolveChecks(section, keys) {
   const container = typeof section === "object" && section !== null ? section : {};
   return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys });
@@ -669,6 +753,7 @@ var DEPLOY_ARMS = {
     rules: {
       where: "deploy.on_merge",
       secrets: DEPLOY_JOB_RESERVED,
+      defaultTimeoutMinutes: DEFAULT_DEPLOY_TIMEOUT_MINUTES,
       extra: refsFrom({ branches: true })
     }
   },
@@ -677,6 +762,7 @@ var DEPLOY_ARMS = {
     rules: {
       where: "deploy.on_tag",
       secrets: DEPLOY_JOB_RESERVED,
+      defaultTimeoutMinutes: DEFAULT_DEPLOY_TIMEOUT_MINUTES,
       extra: refsFrom({ branches: true, tags: true })
     }
   },
@@ -685,6 +771,7 @@ var DEPLOY_ARMS = {
     rules: {
       where: "deploy.on_demand",
       secrets: DEPLOY_JOB_RESERVED,
+      defaultTimeoutMinutes: DEFAULT_DEPLOY_TIMEOUT_MINUTES,
       extra: { keys: [], read: () => ({ branches: [], tags: [] }) }
     }
   }
@@ -1084,6 +1171,65 @@ function readTargetState(number, repo) {
   return { known: false, why: `unrecognised state ${JSON.stringify(parsed.state ?? null)}` };
 }
 
+// src/domain/work/control-commands.ts
+var CONTROL_COMMAND_NAMES = ["stop", "resume", "upgrade"];
+function isControlCommand(name) {
+  return CONTROL_COMMAND_NAMES.includes(name);
+}
+function controlLabel(name) {
+  return name ? `!${name}` : "";
+}
+
+// src/domain/work/comment-command.ts
+var COMMAND_RE = new RegExp(`^\\/(${AGENT_NAME_PATTERN})(?:\\s+(.*))?$`);
+var CONTROL_RE = /^!([a-z][a-z0-9-]*)(?:\s+(.*))?$/;
+var DISPATCH_RE = new RegExp(`^<!--\\s*atomaton:dispatch\\s*=\\s*(${AGENT_NAME_PATTERN})\\s*-->`);
+var NOTHING = { agent: "", control: "", sessionMode: "continue", error: "" };
+function parseCommentCommand(body) {
+  if (!body)
+    return NOTHING;
+  for (const rawLine of body.split(`
+`)) {
+    const parsed = parseCommandLine(rawLine);
+    if (parsed !== undefined)
+      return parsed;
+  }
+  return NOTHING;
+}
+function parseCommandLine(rawLine) {
+  const line = rawLine.trim();
+  const bangMatch = CONTROL_RE.exec(line);
+  if (bangMatch && isControlCommand(bangMatch[1])) {
+    return readControl(bangMatch[1], bangMatch[2]);
+  }
+  const commandMatch = COMMAND_RE.exec(line);
+  if (commandMatch) {
+    const name = commandMatch[1];
+    const modifier = commandMatch[2]?.trim() ?? "";
+    if (!modifier)
+      return { ...NOTHING, agent: name };
+    if (modifier === "recover")
+      return { ...NOTHING, agent: name, sessionMode: "recover" };
+    return {
+      ...NOTHING,
+      error: `Unknown command syntax: '/${name} ${modifier}'. Put instructions on the lines after '/${name}', or use '/${name} recover'.`
+    };
+  }
+  const dispatchMatch = DISPATCH_RE.exec(line);
+  if (dispatchMatch)
+    return { ...NOTHING, agent: dispatchMatch[1] };
+  return;
+}
+function readControl(name, modifier) {
+  if (!modifier)
+    return { ...NOTHING, control: name };
+  return {
+    ...NOTHING,
+    error: `'${controlLabel(name)}' takes nothing after it. To resume with an instruction, use '/<agent>' and put the instruction on the following lines.`
+  };
+}
+var FENCED_NAME_RE = new RegExp("^`\\/(" + AGENT_NAME_PATTERN + ")`(.*)$");
+
 // src/shared/fence.ts
 function fenceSegments(text) {
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
@@ -1197,6 +1343,121 @@ function stripQuotes(line, limit) {
 var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
 var MENTION = new RegExp(`(^|[^\\w@/-])@(${LOGIN_PATTERN})\\b(?!\\/)`, "g");
 
+// src/domain/work/handover.ts
+function holderOf(state) {
+  if (state === "claimed")
+    return "agent";
+  if (state === "wrapped-up")
+    return "person";
+  return "machine";
+}
+
+// src/domain/work/run-report.ts
+function parseRunTitle(displayTitle) {
+  const match = /^(?:(\S+) on )?#(\d+)$/.exec((displayTitle ?? "").trim());
+  if (!match)
+    return;
+  const number = Number(match[2]);
+  if (!Number.isInteger(number) || number <= 0)
+    return;
+  return { agent: match[1], number };
+}
+var DIED = new Set(["failure", "cancelled", "timed_out", "startup_failure", "stale"]);
+
+// src/adapters/github/run-status.ts
+var FINISHED_STATUS = "completed";
+function runFinished(status) {
+  return status === FINISHED_STATUS;
+}
+function readRunState(repo, runId) {
+  const read = ghRead("api", `repos/${repo}/actions/runs/${runId}`);
+  if (read.code !== 0) {
+    const why = (read.stderr || read.stdout || `gh exited ${read.code}`).trim().split(`
+`)[0] ?? "";
+    return { read: false, status: "", conclusion: "", why };
+  }
+  let body;
+  try {
+    body = JSON.parse(read.stdout || "{}");
+  } catch {
+    return { read: false, status: "", conclusion: "", why: "the run read did not answer JSON" };
+  }
+  const status = typeof body.status === "string" ? body.status.trim() : "";
+  if (status === "")
+    return { read: false, status: "", conclusion: "", why: "the run read returned no status" };
+  const conclusion = typeof body.conclusion === "string" ? body.conclusion.trim() : "";
+  return { read: true, status, conclusion, why: "" };
+}
+function readRunStatus(repo, runId) {
+  const state = readRunState(repo, runId);
+  return state.read ? { read: true, finished: runFinished(state.status) } : { read: false, why: state.why };
+}
+var VALIDATION_WORKFLOW = "atomaton-validate-pr.yml";
+var TURN_WORKFLOWS = ["atomaton-runner.yml", "atomaton-entry.yml", "atomaton-manual-comment.yml", VALIDATION_WORKFLOW];
+function askingRunId() {
+  const parsed = Number((process.env.GITHUB_RUN_ID ?? "").trim());
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+function liveRunForNode(repo, number, ownRunId) {
+  const listed = liveRunsFor(TURN_WORKFLOWS, repo, number, ownRunId);
+  if (!listed.read)
+    return { read: false, why: listed.why };
+  return { read: true, live: listed.runs.length > 0 };
+}
+function liveValidationRun(repo, number, ownRunId) {
+  const listed = liveRunsFor([VALIDATION_WORKFLOW], repo, number, ownRunId);
+  if (!listed.read)
+    return { read: false, live: false, createdAt: "", why: listed.why };
+  const createdAt = listed.runs.map((run) => run.createdAt).filter((time) => time !== "").sort()[0] ?? "";
+  return { read: true, live: listed.runs.length > 0, createdAt };
+}
+function liveRunsFor(workflows, repo, number, ownRunId) {
+  const found = [];
+  for (const workflow of workflows) {
+    const read = ghRead("run", "list", "--repo", repo, "--workflow", workflow, "--limit", "50", "--json", "databaseId,displayTitle,status,createdAt");
+    if (read.code !== 0) {
+      return { read: false, why: (read.stderr || read.stdout || `gh exited ${read.code}`).trim().split(`
+`)[0] ?? "" };
+    }
+    let runs;
+    try {
+      runs = JSON.parse(read.stdout || "[]");
+    } catch {
+      return { read: false, why: "the run listing was not JSON" };
+    }
+    if (!Array.isArray(runs))
+      return { read: false, why: "the run listing was not a list" };
+    for (const raw of runs) {
+      if (typeof raw !== "object" || raw === null)
+        continue;
+      const run = raw;
+      if (typeof run.displayTitle !== "string" || typeof run.status !== "string")
+        continue;
+      if (typeof run.databaseId === "number" && run.databaseId === ownRunId)
+        continue;
+      if (parseRunTitle(run.displayTitle)?.number !== number)
+        continue;
+      if (runFinished(run.status))
+        continue;
+      found.push({ createdAt: typeof run.createdAt === "string" ? run.createdAt : "" });
+    }
+  }
+  return { read: true, runs: found };
+}
+function runLivenessOn(repo, number, claim) {
+  const anchor = { source: "run-infrastructure" };
+  return {
+    ...claim === undefined ? anchor : claimLivenessOn(repo, claim.run),
+    node: liveRunForNode(repo, number, askingRunId())
+  };
+}
+function claimLivenessOn(repo, run) {
+  return {
+    source: "run-infrastructure",
+    claim: run > 0 ? readRunStatus(repo, run) : { read: false, why: "the claim names no run" }
+  };
+}
+
 // src/adapters/github/tags.ts
 var TAG_PREFIX = `atomaton:`;
 var EVERY_TAG_PATTERN = [];
@@ -1279,6 +1540,7 @@ var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
 var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
+var DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
 var NEXT_TAG = stringTag("next", AGENT_NAME_PATTERN);
 var AGENT_TAG = stringTag("agent", AGENT_NAME_PATTERN);
 var EXPIRY_HEAD_TAG = stringTag("expiry-head", "[0-9a-f]{7,40}");
@@ -1287,7 +1549,20 @@ var CHANGED_TAG = stringTag("changed", "yes|no");
 var LLM_CONTEXT_TAG = stringTag("llm-context", "include|exclude");
 var AGGREGATED_TAG = numericTag("aggregated");
 var SUB_RESULT_TAG = numericTag("sub-result");
-var HOLD_TAG = stringTag("hold", "validation");
+var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?`, (match) => {
+  const head = match[1];
+  const ask = match[2];
+  const run = match[3];
+  return {
+    ...head !== undefined ? { head } : {},
+    ...ask !== undefined ? { ask: Number(ask) } : {},
+    ...run !== undefined ? { run: Number(run) } : {}
+  };
+}, (hold) => [
+  "validation",
+  hold.head !== undefined ? `head=${hold.head}` : "",
+  hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
+].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
 var SESSION_UNSAVED_TAG = stringTag("session", "unsaved");
@@ -1311,173 +1586,6 @@ function stripTags(text) {
 function proseOnly(text) {
   return fenceSegments(text).map((segment) => segment.code ? `
 ` : segment.text).join("");
-}
-
-// src/adapters/github/comments.ts
-function commentOnDetailed(repo, number, body) {
-  const result = gh("issue", "comment", String(number), "--repo", repo, "--body", body);
-  return { ...result, ok: result.code === 0 };
-}
-
-// src/adapters/runner/ops-log.ts
-var OPS_LOG_PATH = process.env.ATOMATON_OPS_LOG ?? "/tmp/atomaton_ops.log";
-
-// src/domain/work/control-commands.ts
-var CONTROL_COMMAND_NAMES = ["stop", "resume", "upgrade"];
-function isControlCommand(name) {
-  return CONTROL_COMMAND_NAMES.includes(name);
-}
-function controlLabel(name) {
-  return name ? `!${name}` : "";
-}
-
-// src/domain/work/comment-command.ts
-var COMMAND_RE = new RegExp(`^\\/(${AGENT_NAME_PATTERN})(?:\\s+(.*))?$`);
-var CONTROL_RE = /^!([a-z][a-z0-9-]*)(?:\s+(.*))?$/;
-var DISPATCH_RE = new RegExp(`^<!--\\s*atomaton:dispatch\\s*=\\s*(${AGENT_NAME_PATTERN})\\s*-->`);
-var NOTHING = { agent: "", control: "", sessionMode: "continue", error: "" };
-function parseCommentCommand(body) {
-  if (!body)
-    return NOTHING;
-  for (const rawLine of body.split(`
-`)) {
-    const parsed = parseCommandLine(rawLine);
-    if (parsed !== undefined)
-      return parsed;
-  }
-  return NOTHING;
-}
-function parseCommandLine(rawLine) {
-  const line = rawLine.trim();
-  const bangMatch = CONTROL_RE.exec(line);
-  if (bangMatch && isControlCommand(bangMatch[1])) {
-    return readControl(bangMatch[1], bangMatch[2]);
-  }
-  const commandMatch = COMMAND_RE.exec(line);
-  if (commandMatch) {
-    const name = commandMatch[1];
-    const modifier = commandMatch[2]?.trim() ?? "";
-    if (!modifier)
-      return { ...NOTHING, agent: name };
-    if (modifier === "recover")
-      return { ...NOTHING, agent: name, sessionMode: "recover" };
-    return {
-      ...NOTHING,
-      error: `Unknown command syntax: '/${name} ${modifier}'. Put instructions on the lines after '/${name}', or use '/${name} recover'.`
-    };
-  }
-  const dispatchMatch = DISPATCH_RE.exec(line);
-  if (dispatchMatch)
-    return { ...NOTHING, agent: dispatchMatch[1] };
-  return;
-}
-function readControl(name, modifier) {
-  if (!modifier)
-    return { ...NOTHING, control: name };
-  return {
-    ...NOTHING,
-    error: `'${controlLabel(name)}' takes nothing after it. To resume with an instruction, use '/<agent>' and put the instruction on the following lines.`
-  };
-}
-var FENCED_NAME_RE = new RegExp("^`\\/(" + AGENT_NAME_PATTERN + ")`(.*)$");
-
-// src/domain/work/handover.ts
-function holderOf(state) {
-  if (state === "claimed")
-    return "agent";
-  if (state === "wrapped-up")
-    return "person";
-  return "machine";
-}
-
-// src/domain/work/run-report.ts
-function parseRunTitle(displayTitle) {
-  const match = /^(?:(\S+) on )?#(\d+)$/.exec((displayTitle ?? "").trim());
-  if (!match)
-    return;
-  const number = Number(match[2]);
-  if (!Number.isInteger(number) || number <= 0)
-    return;
-  return { agent: match[1], number };
-}
-var DIED = new Set(["failure", "cancelled", "timed_out", "startup_failure", "stale"]);
-
-// src/adapters/github/run-status.ts
-var FINISHED_STATUS = "completed";
-function runFinished(status) {
-  return status === FINISHED_STATUS;
-}
-function readRunState(repo, runId) {
-  const read = ghRead("api", `repos/${repo}/actions/runs/${runId}`);
-  if (read.code !== 0) {
-    const why = (read.stderr || read.stdout || `gh exited ${read.code}`).trim().split(`
-`)[0] ?? "";
-    return { read: false, status: "", conclusion: "", why };
-  }
-  let body;
-  try {
-    body = JSON.parse(read.stdout || "{}");
-  } catch {
-    return { read: false, status: "", conclusion: "", why: "the run read did not answer JSON" };
-  }
-  const status = typeof body.status === "string" ? body.status.trim() : "";
-  if (status === "")
-    return { read: false, status: "", conclusion: "", why: "the run read returned no status" };
-  const conclusion = typeof body.conclusion === "string" ? body.conclusion.trim() : "";
-  return { read: true, status, conclusion, why: "" };
-}
-function readRunStatus(repo, runId) {
-  const state = readRunState(repo, runId);
-  return state.read ? { read: true, finished: runFinished(state.status) } : { read: false, why: state.why };
-}
-var TURN_WORKFLOWS = ["atomaton-runner.yml", "atomaton-entry.yml", "atomaton-manual-comment.yml"];
-function askingRunId() {
-  const parsed = Number((process.env.GITHUB_RUN_ID ?? "").trim());
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
-function liveRunForNode(repo, number, ownRunId) {
-  for (const workflow of TURN_WORKFLOWS) {
-    const read = ghRead("run", "list", "--repo", repo, "--workflow", workflow, "--limit", "50", "--json", "databaseId,displayTitle,status");
-    if (read.code !== 0) {
-      return { read: false, why: (read.stderr || read.stdout || `gh exited ${read.code}`).trim().split(`
-`)[0] ?? "" };
-    }
-    let runs;
-    try {
-      runs = JSON.parse(read.stdout || "[]");
-    } catch {
-      return { read: false, why: "the run listing was not JSON" };
-    }
-    if (!Array.isArray(runs))
-      return { read: false, why: "the run listing was not a list" };
-    for (const raw of runs) {
-      if (typeof raw !== "object" || raw === null)
-        continue;
-      const run = raw;
-      if (typeof run.displayTitle !== "string" || typeof run.status !== "string")
-        continue;
-      if (typeof run.databaseId === "number" && run.databaseId === ownRunId)
-        continue;
-      if (parseRunTitle(run.displayTitle)?.number !== number)
-        continue;
-      if (!runFinished(run.status))
-        return { read: true, live: true };
-    }
-  }
-  return { read: true, live: false };
-}
-function runLivenessOn(repo, number, claim) {
-  const anchor = { source: "run-infrastructure" };
-  return {
-    ...claim === undefined ? anchor : claimLivenessOn(repo, claim.run),
-    node: liveRunForNode(repo, number, askingRunId())
-  };
-}
-function claimLivenessOn(repo, run) {
-  return {
-    source: "run-infrastructure",
-    claim: run > 0 ? readRunStatus(repo, run) : { read: false, why: "the claim names no run" }
-  };
 }
 
 // src/domain/work/issue-links.ts
@@ -1684,7 +1792,12 @@ var readers = {
   supersededAsk: (body) => SUPERSEDE_TAG.readProse(body)?.supersede,
   endingAgent: (body) => AGENT_TAG.readProse(body) ?? "",
   wrappedUp: (body) => HANDOVER_TAG.readProse(body) !== undefined,
-  isMachineryHold: (body) => HOLD_TAG.hasProse(body)
+  dispatches: (body) => DISPATCHES_TAG.readProse(body),
+  isMachineryHold: (body) => HOLD_TAG.hasProse(body),
+  machineryHold: (body) => {
+    const hold = HOLD_TAG.readProse(body);
+    return hold?.ask !== undefined && hold.ask > 0 && hold.run !== undefined && hold.run > 0 ? { ask: hold.ask, run: hold.run } : undefined;
+  }
 };
 var endingWalkReaders = {
   ending: readers.ending,
@@ -1747,6 +1860,15 @@ function readComments(repo, number, excludeCommentId) {
 function wasLaunchedByAgentOn(repo, number) {
   return readComments(repo, number).comments.some((comment) => readers.isDispatchMarker(comment.body) && DISPATCHED_BY_TAG.readProse(comment.body) !== undefined);
 }
+
+// src/adapters/github/comments.ts
+function commentOnDetailed(repo, number, body) {
+  const result = gh("issue", "comment", String(number), "--repo", repo, "--body", body);
+  return { ...result, ok: result.code === 0 };
+}
+
+// src/adapters/runner/ops-log.ts
+var OPS_LOG_PATH = process.env.ATOMATON_OPS_LOG ?? "/tmp/atomaton_ops.log";
 // src/domain/work/thread-standing.ts
 function readThreadStanding(reads) {
   const thread = reads.thread();
@@ -1971,6 +2093,10 @@ function log3(message) {
 }
 function dispatchPrValidation(repo, prNumber, branch, options = {}) {
   notifyWorkflowChanges(repo, prNumber);
+  if (options.head !== undefined && validationAlreadyRunning(repo, prNumber, options.head)) {
+    log3(`dispatchPrValidation: PR #${prNumber} at ${options.head.slice(0, 7)} is already being validated, ` + "so no second run was started");
+    return true;
+  }
   return dispatchWorkflow(`dispatchPrValidation: validating PR #${prNumber}`, PR_VALIDATION_WORKFLOW, [
     "--repo",
     repo,
@@ -1983,6 +2109,34 @@ function dispatchPrValidation(repo, prNumber, branch, options = {}) {
     "-f",
     `ask=${options.ask ?? ""}`
   ], log3);
+}
+function validationAlreadyRunning(repo, prNumber, head) {
+  const holdAt = holdAnnouncing(repo, prNumber, head);
+  if (holdAt === undefined)
+    return false;
+  const live = liveValidationRun(repo, prNumber, askingRunId());
+  if (!live.read || !live.live)
+    return false;
+  const announcedAt = Date.parse(holdAt);
+  const runAt = Date.parse(live.createdAt);
+  return Number.isFinite(announcedAt) && Number.isFinite(runAt) && runAt > announcedAt;
+}
+function holdAnnouncing(repo, prNumber, head) {
+  let comments;
+  try {
+    comments = listComments(repo, prNumber);
+  } catch {
+    return;
+  }
+  for (const comment of comments) {
+    const body = comment.body ?? "";
+    if (!HOLD_TAG.hasProse(body))
+      continue;
+    if (HOLD_TAG.readProse(body)?.head !== head)
+      continue;
+    return comment.created_at ?? "";
+  }
+  return;
 }
 
 // src/adapters/github/branch-rules.ts
@@ -2051,7 +2205,7 @@ function handbackStands(state) {
   }
   const newest = standing.newestTurnEvent;
   const newestAt = newest === undefined ? -1 : comments.findIndex((entry) => entry.id === newest.id);
-  const moved = newest !== undefined && newestAt > anchorIndex && ownStartMarker(comments, readers, anchor, anchorIndex) !== newest.id;
+  const moved = newest !== undefined && newestAt > anchorIndex && ownStartMarker(comments, readers, anchor, anchorIndex) !== newest.id && !isOwnHold(comments[newestAt]?.body ?? "", anchor, readers);
   if (moved) {
     return { stands: false, why: "the thread's newest turn event is newer than this handover's own word" };
   }
@@ -2077,6 +2231,12 @@ function handbackStands(state) {
   }
   return { stands: true };
 }
+function isOwnHold(body, anchor, readers) {
+  if (anchor.ask === undefined || anchor.run === undefined || anchor.run <= 0)
+    return false;
+  const hold = readers.machineryHold(body);
+  return hold !== undefined && hold.ask === anchor.ask && hold.run === anchor.run;
+}
 function ownStartMarker(comments, readers, anchor, from) {
   if (anchor.ask === undefined || anchor.run === undefined || anchor.run <= 0)
     return;
@@ -2089,8 +2249,11 @@ function ownStartMarker(comments, readers, anchor, from) {
     const claim = readers.claim(entry.body);
     if (claim !== undefined && (claim.ask !== anchor.ask || claim.run !== anchor.run))
       return;
-    if (readers.isMachineryHold(entry.body))
-      return;
+    if (readers.isMachineryHold(entry.body)) {
+      if (!isOwnHold(entry.body, anchor, readers))
+        return;
+      continue;
+    }
     if (eventOf(entry, readers) === undefined) {
       if (claim !== undefined && marker !== undefined)
         claimed += 1;
@@ -2283,7 +2446,7 @@ function ensure(kind, repoArg, number) {
     log4(`WARN '${head.branch}' is not a branch name this repository can use; nothing was dispatched`);
     return;
   }
-  if (dispatchPrValidation(repo, Number(number), head.branch)) {
+  if (dispatchPrValidation(repo, Number(number), head.branch, { head: headSha })) {
     log4(`dispatched validation for #${number} at the handoff, so the required check reaches ${headSha.slice(0, 7)}`);
   }
 }

@@ -52,8 +52,13 @@ jobs:
     permissions:
       contents: read
     outputs:
-      jobs: ${{ steps.plan.outputs.jobs }}
+      w1: ${{ steps.plan.outputs.w1 }}
+      w2: ${{ steps.plan.outputs.w2 }}
+      w3: ${{ steps.plan.outputs.w3 }}
+      w4: ${{ steps.plan.outputs.w4 }}
+      w5: ${{ steps.plan.outputs.w5 }}
       tags_before: ${{ steps.plan.outputs.tags_before }}
+      wait_minutes: ${{ steps.plan.outputs.wait_minutes }}
     steps:
       - name: Checkout the default branch, which decides what may be deployed
         uses: actions/checkout@v4
@@ -79,23 +84,27 @@ jobs:
           PLANNER="./.github/atomaton-runtime/scripts/plan-deploy.ts"
           if [ ! -f "$PLANNER" ]; then
             echo "::warning::$PLANNER is not on the default branch yet, so nothing could be planned and nothing was deployed. This is expected once, on the upgrade that adds it."
-            echo "jobs=[]" >> "$GITHUB_OUTPUT"
+            echo "w1=[]" >> "$GITHUB_OUTPUT"
+            echo "w2=[]" >> "$GITHUB_OUTPUT"
+            echo "w3=[]" >> "$GITHUB_OUTPUT"
+            echo "w4=[]" >> "$GITHUB_OUTPUT"
+            echo "w5=[]" >> "$GITHUB_OUTPUT"
+            echo "wait_minutes=75" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           bun run "./.github/atomaton-runtime/scripts/plan-deploy.ts" --ref "${ATOMATON_DEPLOY_REF}" --default-branch "${ATOMATON_DEFAULT_BRANCH}" --trigger "${ATOMATON_DEPLOY_TRIGGER}" --target "${ATOMATON_DEPLOY_TARGET_INPUT}" --repo "${ATOMATON_REPO}" --before "${ATOMATON_PUSH_BEFORE}" --after "${ATOMATON_PUSH_AFTER}"
-  deploy:
-    name: deploy (${{ matrix.name }})
+  deploy-w1:
+    name: deploy-w1 (${{ matrix.name }})
     runs-on: ${{ fromJSON(matrix.runs_on) }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
     permissions:
       contents: write
       id-token: write
     strategy:
-      fail-fast: true
-      max-parallel: 1
+      fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan-deploy.outputs.jobs) }}
-    if: needs.plan-deploy.outputs.jobs != '[]'
+        include: ${{ fromJSON(needs.plan-deploy.outputs.w1) }}
+    if: needs.plan-deploy.outputs.w1 != '[]'
     needs:
       - plan-deploy
     steps:
@@ -157,16 +166,316 @@ jobs:
             fi
             echo "::endgroup::"
           done
+  deploy-w2:
+    name: deploy-w2 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-deploy.outputs.w2) }}
+    if: ((always() && !cancelled()) && (needs.plan-deploy.result == 'success')) && ((needs.plan-deploy.outputs.w2 != '[]') && ((needs.deploy-w1.result == 'success') || (needs.plan-deploy.outputs.w1 == '[]')))
+    needs:
+      - plan-deploy
+      - deploy-w1
+    steps:
+      - name: Checkout the tree this deployment ships
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this deployment's commands
+        shell: bash
+        env:
+          ATOMATON_SECRET_0: ${{ secrets[matrix.secrets[0]] }}
+          ATOMATON_SECRET_1: ${{ secrets[matrix.secrets[1]] }}
+          ATOMATON_SECRET_2: ${{ secrets[matrix.secrets[2]] }}
+          ATOMATON_SECRET_3: ${{ secrets[matrix.secrets[3]] }}
+          ATOMATON_SECRET_4: ${{ secrets[matrix.secrets[4]] }}
+          ATOMATON_SECRET_5: ${{ secrets[matrix.secrets[5]] }}
+          ATOMATON_SECRET_6: ${{ secrets[matrix.secrets[6]] }}
+          ATOMATON_SECRET_7: ${{ secrets[matrix.secrets[7]] }}
+          ATOMATON_SECRET_8: ${{ secrets[matrix.secrets[8]] }}
+          ATOMATON_SECRET_9: ${{ secrets[matrix.secrets[9]] }}
+          ATOMATON_SECRET_NAMES: ${{ toJSON(matrix.secrets) }}
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          ATOMATON_DEPLOY_TARGET: ${{ matrix.name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Credentials arrive in numbered slots because this file is generated and cannot
+          # know what a project called its Slack token; config.yaml does, and the names
+          # travelled here beside them. Put the declared name back on each slot before
+          # anything that needs one runs.
+          ATOMATON_DECLARED_SECRETS="${ATOMATON_SECRET_NAMES:-[]}"
+          ATOMATON_DECLARED_COUNT=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r 'length')
+          slot=0
+          while [ "$slot" -lt "$ATOMATON_DECLARED_COUNT" ]; do
+            secret_name=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r ".[${slot}]")
+            eval "secret_value=\${ATOMATON_SECRET_${slot}:-}"
+            if [ -n "$secret_value" ]; then
+              export "${secret_name}=${secret_value}"
+              echo "Secret ${secret_name} is available to this run."
+            else
+              echo "::warning::config.yaml declares secret ${secret_name}, but this repository has no secret by that name. Whatever needs it will fail."
+            fi
+            slot=$((slot + 1))
+          done
+
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  deploy-w3:
+    name: deploy-w3 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-deploy.outputs.w3) }}
+    if: ((always() && !cancelled()) && (needs.plan-deploy.result == 'success')) && ((needs.plan-deploy.outputs.w3 != '[]') && ((needs.deploy-w2.result == 'success') || (needs.plan-deploy.outputs.w2 == '[]')))
+    needs:
+      - plan-deploy
+      - deploy-w2
+    steps:
+      - name: Checkout the tree this deployment ships
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this deployment's commands
+        shell: bash
+        env:
+          ATOMATON_SECRET_0: ${{ secrets[matrix.secrets[0]] }}
+          ATOMATON_SECRET_1: ${{ secrets[matrix.secrets[1]] }}
+          ATOMATON_SECRET_2: ${{ secrets[matrix.secrets[2]] }}
+          ATOMATON_SECRET_3: ${{ secrets[matrix.secrets[3]] }}
+          ATOMATON_SECRET_4: ${{ secrets[matrix.secrets[4]] }}
+          ATOMATON_SECRET_5: ${{ secrets[matrix.secrets[5]] }}
+          ATOMATON_SECRET_6: ${{ secrets[matrix.secrets[6]] }}
+          ATOMATON_SECRET_7: ${{ secrets[matrix.secrets[7]] }}
+          ATOMATON_SECRET_8: ${{ secrets[matrix.secrets[8]] }}
+          ATOMATON_SECRET_9: ${{ secrets[matrix.secrets[9]] }}
+          ATOMATON_SECRET_NAMES: ${{ toJSON(matrix.secrets) }}
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          ATOMATON_DEPLOY_TARGET: ${{ matrix.name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Credentials arrive in numbered slots because this file is generated and cannot
+          # know what a project called its Slack token; config.yaml does, and the names
+          # travelled here beside them. Put the declared name back on each slot before
+          # anything that needs one runs.
+          ATOMATON_DECLARED_SECRETS="${ATOMATON_SECRET_NAMES:-[]}"
+          ATOMATON_DECLARED_COUNT=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r 'length')
+          slot=0
+          while [ "$slot" -lt "$ATOMATON_DECLARED_COUNT" ]; do
+            secret_name=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r ".[${slot}]")
+            eval "secret_value=\${ATOMATON_SECRET_${slot}:-}"
+            if [ -n "$secret_value" ]; then
+              export "${secret_name}=${secret_value}"
+              echo "Secret ${secret_name} is available to this run."
+            else
+              echo "::warning::config.yaml declares secret ${secret_name}, but this repository has no secret by that name. Whatever needs it will fail."
+            fi
+            slot=$((slot + 1))
+          done
+
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  deploy-w4:
+    name: deploy-w4 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-deploy.outputs.w4) }}
+    if: ((always() && !cancelled()) && (needs.plan-deploy.result == 'success')) && ((needs.plan-deploy.outputs.w4 != '[]') && ((needs.deploy-w3.result == 'success') || (needs.plan-deploy.outputs.w3 == '[]')))
+    needs:
+      - plan-deploy
+      - deploy-w3
+    steps:
+      - name: Checkout the tree this deployment ships
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this deployment's commands
+        shell: bash
+        env:
+          ATOMATON_SECRET_0: ${{ secrets[matrix.secrets[0]] }}
+          ATOMATON_SECRET_1: ${{ secrets[matrix.secrets[1]] }}
+          ATOMATON_SECRET_2: ${{ secrets[matrix.secrets[2]] }}
+          ATOMATON_SECRET_3: ${{ secrets[matrix.secrets[3]] }}
+          ATOMATON_SECRET_4: ${{ secrets[matrix.secrets[4]] }}
+          ATOMATON_SECRET_5: ${{ secrets[matrix.secrets[5]] }}
+          ATOMATON_SECRET_6: ${{ secrets[matrix.secrets[6]] }}
+          ATOMATON_SECRET_7: ${{ secrets[matrix.secrets[7]] }}
+          ATOMATON_SECRET_8: ${{ secrets[matrix.secrets[8]] }}
+          ATOMATON_SECRET_9: ${{ secrets[matrix.secrets[9]] }}
+          ATOMATON_SECRET_NAMES: ${{ toJSON(matrix.secrets) }}
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          ATOMATON_DEPLOY_TARGET: ${{ matrix.name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Credentials arrive in numbered slots because this file is generated and cannot
+          # know what a project called its Slack token; config.yaml does, and the names
+          # travelled here beside them. Put the declared name back on each slot before
+          # anything that needs one runs.
+          ATOMATON_DECLARED_SECRETS="${ATOMATON_SECRET_NAMES:-[]}"
+          ATOMATON_DECLARED_COUNT=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r 'length')
+          slot=0
+          while [ "$slot" -lt "$ATOMATON_DECLARED_COUNT" ]; do
+            secret_name=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r ".[${slot}]")
+            eval "secret_value=\${ATOMATON_SECRET_${slot}:-}"
+            if [ -n "$secret_value" ]; then
+              export "${secret_name}=${secret_value}"
+              echo "Secret ${secret_name} is available to this run."
+            else
+              echo "::warning::config.yaml declares secret ${secret_name}, but this repository has no secret by that name. Whatever needs it will fail."
+            fi
+            slot=$((slot + 1))
+          done
+
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  deploy-w5:
+    name: deploy-w5 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-deploy.outputs.w5) }}
+    if: ((always() && !cancelled()) && (needs.plan-deploy.result == 'success')) && ((needs.plan-deploy.outputs.w5 != '[]') && ((needs.deploy-w4.result == 'success') || (needs.plan-deploy.outputs.w4 == '[]')))
+    needs:
+      - plan-deploy
+      - deploy-w4
+    steps:
+      - name: Checkout the tree this deployment ships
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this deployment's commands
+        shell: bash
+        env:
+          ATOMATON_SECRET_0: ${{ secrets[matrix.secrets[0]] }}
+          ATOMATON_SECRET_1: ${{ secrets[matrix.secrets[1]] }}
+          ATOMATON_SECRET_2: ${{ secrets[matrix.secrets[2]] }}
+          ATOMATON_SECRET_3: ${{ secrets[matrix.secrets[3]] }}
+          ATOMATON_SECRET_4: ${{ secrets[matrix.secrets[4]] }}
+          ATOMATON_SECRET_5: ${{ secrets[matrix.secrets[5]] }}
+          ATOMATON_SECRET_6: ${{ secrets[matrix.secrets[6]] }}
+          ATOMATON_SECRET_7: ${{ secrets[matrix.secrets[7]] }}
+          ATOMATON_SECRET_8: ${{ secrets[matrix.secrets[8]] }}
+          ATOMATON_SECRET_9: ${{ secrets[matrix.secrets[9]] }}
+          ATOMATON_SECRET_NAMES: ${{ toJSON(matrix.secrets) }}
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          ATOMATON_DEPLOY_TARGET: ${{ matrix.name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Credentials arrive in numbered slots because this file is generated and cannot
+          # know what a project called its Slack token; config.yaml does, and the names
+          # travelled here beside them. Put the declared name back on each slot before
+          # anything that needs one runs.
+          ATOMATON_DECLARED_SECRETS="${ATOMATON_SECRET_NAMES:-[]}"
+          ATOMATON_DECLARED_COUNT=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r 'length')
+          slot=0
+          while [ "$slot" -lt "$ATOMATON_DECLARED_COUNT" ]; do
+            secret_name=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r ".[${slot}]")
+            eval "secret_value=\${ATOMATON_SECRET_${slot}:-}"
+            if [ -n "$secret_value" ]; then
+              export "${secret_name}=${secret_value}"
+              echo "Secret ${secret_name} is available to this run."
+            else
+              echo "::warning::config.yaml declares secret ${secret_name}, but this repository has no secret by that name. Whatever needs it will fail."
+            fi
+            slot=$((slot + 1))
+          done
+
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
   dispatch-new-tags:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: ${{ fromJSON(needs.plan-deploy.outputs.wait_minutes) }}
     permissions:
       contents: read
       actions: write
-    if: (needs.plan-deploy.outputs.tags_before != '') && (needs.deploy.result == 'success')
+    if: (always() && !cancelled()) && ((((((needs.plan-deploy.outputs.tags_before != '') && ((needs.deploy-w1.result == 'success') || (needs.plan-deploy.outputs.w1 == '[]'))) && ((needs.deploy-w2.result == 'success') || (needs.plan-deploy.outputs.w2 == '[]'))) && ((needs.deploy-w3.result == 'success') || (needs.plan-deploy.outputs.w3 == '[]'))) && ((needs.deploy-w4.result == 'success') || (needs.plan-deploy.outputs.w4 == '[]'))) && ((needs.deploy-w5.result == 'success') || (needs.plan-deploy.outputs.w5 == '[]')))
     needs:
       - plan-deploy
-      - deploy
+      - deploy-w1
+      - deploy-w2
+      - deploy-w3
+      - deploy-w4
+      - deploy-w5
     steps:
       - name: Checkout the default branch, for the script
         uses: actions/checkout@v4
@@ -181,6 +490,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ATOMATON_REPO: ${{ github.repository }}
+          ATOMATON_RUN_WAIT_ATTEMPTS: ${{ fromJSON(needs.plan-deploy.outputs.wait_minutes) * 6 }}
           ATOMATON_TAGS_BEFORE: ${{ needs.plan-deploy.outputs.tags_before }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/dispatch-new-tags.ts" --repo "${ATOMATON_REPO}"

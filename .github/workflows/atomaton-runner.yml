@@ -41,7 +41,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         description: Atoma CLI version tag to install (e.g. v0.4.5). Use `source` to build from a checkout of yuma-seno/atoma@main.
         required: false
         type: string
-        default: v0.10.0
+        default: v0.10.1
       reload_count:
         description: How many times this work has already rebuilt its environment (set by reload_environment; leave at 0)
         required: false
@@ -91,7 +91,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         description: Atoma CLI version tag to install (e.g. v0.4.5). Use `source` to build from a checkout of yuma-seno/atoma@main.
         required: false
         type: string
-        default: v0.10.0
+        default: v0.10.1
       reload_count:
         description: How many times this work has already rebuilt its environment (set by reload_environment; leave at 0)
         required: false
@@ -619,6 +619,14 @@ jobs:
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "taking" --number "${NUMBER}" --ask "${ASK}"
         if: always()
+      - name: Write the issue tree dashboard (run start)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/write-issue-tree-dashboard.ts" --run-number "${{ github.run_number }}"
+        if: (steps.context.outputs.new_event_count != '0' || inputs.reload_count != '0' || inputs.ask != '') && steps.claim.outputs.claimed == 'true'
       - name: Put the tool servers on users without sudo
         shell: bash
         run: |
@@ -1227,7 +1235,7 @@ jobs:
       - name: Save the agent's workspace
         shell: bash
         run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/save-workspace.ts" --root-issue "${{ steps.workspace.outputs.root_issue }}" --source "/tmp/atomaton-workspace" --agent "${{ inputs.agent }}"
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/save-workspace.ts" --root-issue "${{ steps.workspace.outputs.root_issue }}" --source "/tmp/atomaton-workspace" --agent "${{ inputs.agent }}" --restored-tree "${{ steps.workspace.outputs.restored_tree }}"
         if: steps.finish.outcome == 'success'
       - name: Write the metrics report
         shell: bash
@@ -1303,6 +1311,14 @@ jobs:
           NUMBER: ${{ inputs.number }}
         run: bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "closing" --number "${NUMBER}"
         if: always()
+      - name: Write the issue tree dashboard (run end)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/write-issue-tree-dashboard.ts" --run-number "${{ github.run_number }}"
+        if: always()
       - name: Dispatch next agent
         shell: bash
         env:
@@ -1313,7 +1329,7 @@ jobs:
           TYPE: ${{ inputs.type }}
           NOTIFY: ${{ steps.notify.outputs.notify }}
         run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${DIRECTIVE}" --number "${NUMBER}" --type "${TYPE}" --notify "${NOTIFY}" --context "the agent on ${TYPE} #${NUMBER} handed off to ${DIRECTIVE}" --ask "${{ steps.post-result.outputs.comment_id }}" --run-id "${{ github.run_id }}"
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${DIRECTIVE}" --number "${NUMBER}" --type "${TYPE}" --notify "${NOTIFY}" --context "the agent on ${TYPE} #${NUMBER} handed off to ${DIRECTIVE}" --ask "${{ steps.post-result.outputs.comment_id }}" --fulfils "${{ steps.post-result.outputs.comment_id }}" --run-id "${{ github.run_id }}"
         if: steps.turn-ending.outputs.dispatch_to != ''
       - name: Arm the wait for the required checks
         id: arm-checks-wait
@@ -1331,7 +1347,7 @@ jobs:
             exit 1
           fi
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/dispatch-pr-validation.ts" --repo "${REPO}" --number "${NUMBER}" --branch "${BRANCH}" --ask "${ASK}"
-        if: steps.turn-ending.outputs.arm_checks == 'true'
+        if: steps.turn-ending.outputs.arm_checks == 'true' && steps.post-result.outputs.stood_down != 'true'
       - name: 'Hand the node back: the wait for the required checks could not be armed'
         shell: bash
         env:

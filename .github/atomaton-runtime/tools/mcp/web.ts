@@ -17642,6 +17642,7 @@ var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
 var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
+var DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
 var NEXT_TAG = stringTag("next", AGENT_NAME_PATTERN);
 var AGENT_TAG = stringTag("agent", AGENT_NAME_PATTERN);
 var EXPIRY_HEAD_TAG = stringTag("expiry-head", "[0-9a-f]{7,40}");
@@ -17650,7 +17651,20 @@ var CHANGED_TAG = stringTag("changed", "yes|no");
 var LLM_CONTEXT_TAG = stringTag("llm-context", "include|exclude");
 var AGGREGATED_TAG = numericTag("aggregated");
 var SUB_RESULT_TAG = numericTag("sub-result");
-var HOLD_TAG = stringTag("hold", "validation");
+var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?`, (match) => {
+  const head = match[1];
+  const ask = match[2];
+  const run = match[3];
+  return {
+    ...head !== undefined ? { head } : {},
+    ...ask !== undefined ? { ask: Number(ask) } : {},
+    ...run !== undefined ? { run: Number(run) } : {}
+  };
+}, (hold) => [
+  "validation",
+  hold.head !== undefined ? `head=${hold.head}` : "",
+  hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
+].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
 var SESSION_UNSAVED_TAG = stringTag("session", "unsaved");
@@ -18008,26 +18022,13 @@ var MAX_FILE_BYTES = 1024 * 1024;
 // src/entrypoints/tools/mcp/lib/fetch-body.ts
 var FETCH_BODY_DIR = `${WORKSPACE_PATH}/fetch`;
 var FETCH_BODY_FILE_BUDGET = Math.floor(MAX_FILE_BYTES / 3);
-var FETCH_BODY_LINE_WIDTH = 500;
 function isHighSurrogate(code) {
   return code >= 55296 && code <= 56319;
 }
-function wrap(text, width) {
-  const lines = [];
-  let at = 0;
-  for (const paragraph of text.split(`
-`)) {
-    let from = 0;
-    do {
-      let to = Math.min(from + width, paragraph.length);
-      if (to < paragraph.length && isHighSurrogate(paragraph.charCodeAt(to - 1)))
-        to -= 1;
-      lines.push({ text: paragraph.slice(from, to), start: at + from });
-      from = to;
-    } while (from < paragraph.length);
-    at += paragraph.length + 1;
-  }
-  return lines;
+function endAt(text, count) {
+  if (count >= text.length)
+    return text.length;
+  return count > 0 && isHighSurrogate(text.charCodeAt(count - 1)) ? count - 1 : count;
 }
 function fetchBodyPath(request) {
   const url = new URL(request.url);
@@ -18041,37 +18042,32 @@ function droppedMarker(dropped) {
 
 [${dropped} characters dropped from the end]`;
 }
+function continuePosition(text, shown) {
+  let line = 1;
+  let lineStart = 0;
+  for (let i = 0;i < shown; i += 1) {
+    if (text.charCodeAt(i) === 10) {
+      line += 1;
+      lineStart = i + 1;
+    }
+  }
+  return shown === lineStart ? `${line}` : `${line}@${shown - lineStart + 1}`;
+}
 function saveFetchBody(request, text, budget = TOOL_OUTPUT_BUDGET) {
   const saved_to = fetchBodyPath(request);
-  const wrapped = wrap(text, FETCH_BODY_LINE_WIDTH);
   const room = FETCH_BODY_FILE_BUDGET - droppedMarker(text.length).length;
-  let used = 0;
-  let saved = 0;
-  let kept = 0;
-  for (const line of wrapped) {
-    const through = used + line.text.length;
-    if (through > room)
-      break;
-    used = through + 1;
-    saved = line.start + line.text.length;
-    kept += 1;
-  }
+  const saved = endAt(text, Math.min(text.length, room));
   const dropped = text.length - saved;
-  const file = wrapped.slice(0, kept).map((line) => line.text).join(`
-`) + (dropped > 0 ? droppedMarker(dropped) : "");
+  const file = text.slice(0, saved) + (dropped > 0 ? droppedMarker(dropped) : "");
   try {
     mkdirSync(FETCH_BODY_DIR, { recursive: true });
     writeFileSync(saved_to, file);
   } catch (error) {
     throw new Error(`the response from ${request.url} could not be saved to ${saved_to}: ${error.message}`);
   }
-  let boundary = 0;
-  for (let i = 1;i < kept; i += 1) {
-    if (wrapped[i].start > budget)
-      break;
-    boundary = i;
-  }
-  const shown = boundary === 0 ? Math.min(budget, saved) : wrapped[boundary].start;
+  let shown = endAt(text, Math.min(budget, saved));
+  if (shown < saved && text.charCodeAt(shown) === 10)
+    shown += 1;
   const fileLines = file.split(`
 `);
   if (fileLines.length > 0 && fileLines[fileLines.length - 1] === "")
@@ -18082,19 +18078,21 @@ function saveFetchBody(request, text, budget = TOOL_OUTPUT_BUDGET) {
     saved,
     lines: fileLines.length,
     shown,
-    continue_at: boundary + 1,
+    continue_at: shown < saved ? continuePosition(text, shown) : null,
     dropped
   };
 }
 function fetchBodyNote(saved) {
-  const where = `continue with read(path: "${saved.saved_to}:${saved.continue_at}"), ` + `or read from near the end of the file when the end is what you want.`;
+  const where = saved.continue_at === null ? "the file holds nothing of it past the result above." : `continue with read(path: "${saved.saved_to}:${saved.continue_at}"), ` + `or read from near the end of the file when the end is what you want.`;
+  const own = "The file is this text's own characters: no line break was inserted.";
   const head = `
 
 [Showing the first ${saved.shown} of ${saved.chars} characters. `;
+  const counted = `${saved.lines} line${saved.lines === 1 ? "" : "s"}`;
   if (saved.dropped === 0) {
-    return `${head}The whole response is saved at ${saved.saved_to}, ${saved.lines} lines: ${where}]`;
+    return `${head}The whole response is saved at ${saved.saved_to}, ${counted}: ${where} ${own}]`;
   }
-  return `${head}${saved.saved} of them are saved at ${saved.saved_to}, ${saved.lines} lines: ${where} ` + `The last ${saved.dropped} characters were not saved anywhere: one workspace file holds at most ` + `${FETCH_BODY_FILE_BUDGET} characters, and a second fetch of the same URL keeps the same front ` + `rather than the rest.]`;
+  return `${head}${saved.saved} of them are saved at ${saved.saved_to}, ${counted}: ${where} ${own} ` + `The last ${saved.dropped} characters were not saved anywhere: one workspace file holds at most ` + `${FETCH_BODY_FILE_BUDGET} characters, and a second fetch of the same URL keeps the same front ` + `rather than the rest.]`;
 }
 
 // src/entrypoints/tools/mcp/web.ts
