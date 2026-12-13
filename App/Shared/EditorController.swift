@@ -407,7 +407,11 @@ final class EditorController: NSObject {
         let storage = storage(of: textView)
         storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
             guard let pasted = value as? NSTextAttachment, !(pasted is ImageAttachment),
-                  seen.insert(pasted).inserted, let content = BodyText.importable(pasted) else { return }
+                  seen.insert(pasted).inserted else { return }
+            let interval = Library.signposter.beginInterval("importable")
+            let importable = BodyText.importable(pasted)
+            Library.signposter.endInterval("importable", interval)
+            guard let content = importable else { return }
             // why: 取り込みの完了より先に画面を閉じても、この画面の本文に挿入してセッションの下書きにする。
             // 開き直した画面は、取り込みの完了を待ってから下書きを表示する
             library.importAttachment(content.data, typeIdentifier: content.typeIdentifier, in: session) { [self] attachment in

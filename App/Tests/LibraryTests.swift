@@ -44,6 +44,18 @@ struct LibraryTests {
         return server
     }
 
+    @Test func importedImageIsSavedWithoutWaitingForTheAutosaveDelay() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, note) = try await acceptedNote()
+        let (session, _, _) = await openEditor(of: note.id, in: library)
+        library.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier, in: session) { attachment in
+            Body([.text("画像\n"), .image(attachment.id)])
+        }
+        await library.written()
+        let saved = try #require(try await store.note(note.id))
+        #expect(saved.body.attachmentIDs == [AttachmentID(contentOf: SampleNote.image)])
+    }
+
     @Test func switchingAwayDiscardsAnUnopenedEmptyNote() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = Library(store: try NoteStore(directory: directory))
