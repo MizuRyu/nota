@@ -257,6 +257,9 @@ servers:
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
       ATOMA_COPILOT_TOKEN: "${ATOMA_COPILOT_TOKEN}"
       CLAUDE_CODE_OAUTH_TOKEN: "${CLAUDE_CODE_OAUTH_TOKEN}"
+      ANTIGRAVITY_OAUTH_TOKEN_FILE: "${ANTIGRAVITY_OAUTH_TOKEN_FILE}"
+      ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE: "${ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE}"
+      CODEX_API_KEY: "${CODEX_API_KEY}"
     # Above the sub-run's own ten-minute limit, so the sub-run stops itself and
     # reports why rather than being killed mid-inference with nothing to say.
     request_timeout_secs: 660
@@ -297,5 +300,8 @@ servers:
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
       ATOMA_COPILOT_TOKEN: "${ATOMA_COPILOT_TOKEN}"
       CLAUDE_CODE_OAUTH_TOKEN: "${CLAUDE_CODE_OAUTH_TOKEN}"
+      ANTIGRAVITY_OAUTH_TOKEN_FILE: "${ANTIGRAVITY_OAUTH_TOKEN_FILE}"
+      ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE: "${ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE}"
+      CODEX_API_KEY: "${CODEX_API_KEY}"
     request_timeout_secs: 660
     hooks: {}

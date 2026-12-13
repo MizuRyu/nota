@@ -41,7 +41,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         description: Atoma CLI version tag to install (e.g. v0.4.5). Use `source` to build from a checkout of yuma-seno/atoma@main.
         required: false
         type: string
-        default: v0.9.0
+        default: v0.10.0
       reload_count:
         description: How many times this work has already rebuilt its environment (set by reload_environment; leave at 0)
         required: false
@@ -91,7 +91,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         description: Atoma CLI version tag to install (e.g. v0.4.5). Use `source` to build from a checkout of yuma-seno/atoma@main.
         required: false
         type: string
-        default: v0.9.0
+        default: v0.10.0
       reload_count:
         description: How many times this work has already rebuilt its environment (set by reload_environment; leave at 0)
         required: false
@@ -297,6 +297,25 @@ jobs:
           # every agent run needs it, and a provider's binary is the machinery's to install.
           npm install -g @anthropic-ai/claude-code
 
+          # The Antigravity CLI (`agy`), which atoma's antigravity provider runs, from
+          # Google's own installer for the same reason and with the same refusal in
+          # `shell-guard`.
+          #
+          # Installed into a directory this step owns and then placed by `sudo install`,
+          # rather than piped straight into a root shell: the installer is fetched from the
+          # network, and what a run needs from it is one binary at the path atoma looks for.
+          # Its own default, `~/.local/bin`, is the runner user's home -- neither where
+          # atoma looks nor readable by the user the agent runs as.
+          curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir "${RUNNER_TEMP}/antigravity-bin"
+          sudo install -m 0755 "${RUNNER_TEMP}/antigravity-bin/agy" /usr/local/bin/agy
+
+          # The Codex CLI is deliberately NOT installed here. There is no Codex
+          # subscription behind this repository to test an install against, so where the
+          # binary comes from is a person's decision at the point they register
+          # `CODEX_API_KEY`; `docs/agents/reference.md` tells them to put it at
+          # `/usr/local/bin/codex`, or to set the `ATOMA_CODEX_BIN` repository variable.
+          # `shell-guard` refuses it like the two above.
+
           # Put the global bin directory on PATH so those names resolve. Outside the block
           # above because the shipped npm list is empty and this install is not.
           NPM_BIN=$(npm prefix -g)/bin
@@ -423,6 +442,9 @@ jobs:
           ANTHROPIC_API_KEY_PRESENT: ${{ secrets.ANTHROPIC_API_KEY != '' }}
           ATOMA_COPILOT_TOKEN_PRESENT: ${{ secrets.ATOMA_COPILOT_TOKEN != '' }}
           CLAUDE_CODE_OAUTH_TOKEN_PRESENT: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          ANTIGRAVITY_OAUTH_TOKEN_FILE_PRESENT: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_FILE != '' }}
+          ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE_PRESENT: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE != '' }}
+          CODEX_API_KEY_PRESENT: ${{ secrets.CODEX_API_KEY != '' }}
           AGENT: ${{ inputs.agent }}
           ATOMA_PROVIDER_IN: ${{ vars.ATOMA_PROVIDER }}
         run: |
@@ -430,7 +452,7 @@ jobs:
           # below is a boolean GitHub computed when this step started; no secret's value is
           # in this shell.
           PRESENT=""
-          for name in OPENAI_API_KEY OPENROUTER_API_KEY ORCAROUTER_API_KEY ANTHROPIC_API_KEY ATOMA_COPILOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN; do
+          for name in OPENAI_API_KEY OPENROUTER_API_KEY ORCAROUTER_API_KEY ANTHROPIC_API_KEY ATOMA_COPILOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTIGRAVITY_OAUTH_TOKEN_FILE ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE CODEX_API_KEY; do
             eval "present=\${${name}_PRESENT:-}"
             if [ "$present" = "true" ]; then
               PRESENT="${PRESENT:+${PRESENT},}$name"
@@ -496,7 +518,7 @@ jobs:
           # "more than one is set" is not a missing secret at all.
           MISSING=""
           MATCHES=0
-          for name in OPENAI_API_KEY OPENROUTER_API_KEY ORCAROUTER_API_KEY ANTHROPIC_API_KEY ATOMA_COPILOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN; do
+          for name in OPENAI_API_KEY OPENROUTER_API_KEY ORCAROUTER_API_KEY ANTHROPIC_API_KEY ATOMA_COPILOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTIGRAVITY_OAUTH_TOKEN_FILE ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE CODEX_API_KEY; do
             if grep -q "$name" "$OUT"; then
               MISSING="$name"
               MATCHES=$((MATCHES + 1))
@@ -845,6 +867,9 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ATOMA_COPILOT_TOKEN: ${{ secrets.ATOMA_COPILOT_TOKEN }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTIGRAVITY_OAUTH_TOKEN_FILE: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_FILE }}
+          ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE }}
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
           GH_TOKEN: ${{ github.token }}
           ATOMATON_SECRET_0: ${{ secrets[fromJSON(steps.secret-names.outputs.names || '[]')[0]] }}
           ATOMATON_SECRET_1: ${{ secrets[fromJSON(steps.secret-names.outputs.names || '[]')[1]] }}
@@ -889,6 +914,7 @@ jobs:
           ATOMATON_OPS_LOG: ${{ runner.temp }}/atomaton-run/atomaton_ops.log
           OPENAI_BASE_URL_IN: ${{ vars.OPENAI_BASE_URL }}
           ATOMA_PROVIDER_IN: ${{ vars.ATOMA_PROVIDER }}
+          ATOMA_CODEX_BIN_IN: ${{ vars.ATOMA_CODEX_BIN }}
         shell: bash
         run: |
           AGENT="${{ inputs.agent }}"
@@ -1011,6 +1037,7 @@ jobs:
           ATOMATON_OPS_LOG: ${{ runner.temp }}/atomaton-run/atomaton_ops.log
           OPENAI_BASE_URL_IN: ${{ vars.OPENAI_BASE_URL }}
           ATOMA_PROVIDER_IN: ${{ vars.ATOMA_PROVIDER }}
+          ATOMA_CODEX_BIN_IN: ${{ vars.ATOMA_CODEX_BIN }}
           GH_TOKEN: ${{ github.token }}
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/decide-reask.ts" --run-dir "${RUNNER_TEMP}/atomaton-run" --repo "${GITHUB_REPOSITORY}" --node "${NUMBER}" --run "${GITHUB_RUN_ID}" --deadline-at "${{ steps.deadline.outputs.at }}" --min-budget-secs "300" --exit-code "${{ steps.atoma.outputs.exit_code }}"
@@ -1030,12 +1057,16 @@ jobs:
           ATOMATON_OPS_LOG: ${{ runner.temp }}/atomaton-run/atomaton_ops.log
           OPENAI_BASE_URL_IN: ${{ vars.OPENAI_BASE_URL }}
           ATOMA_PROVIDER_IN: ${{ vars.ATOMA_PROVIDER }}
+          ATOMA_CODEX_BIN_IN: ${{ vars.ATOMA_CODEX_BIN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ATOMA_COPILOT_TOKEN: ${{ secrets.ATOMA_COPILOT_TOKEN }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTIGRAVITY_OAUTH_TOKEN_FILE: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_FILE }}
+          ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE }}
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
           GH_TOKEN: ${{ github.token }}
           ATOMATON_SECRET_0: ${{ secrets[fromJSON(steps.secret-names.outputs.names || '[]')[0]] }}
           ATOMATON_SECRET_1: ${{ secrets[fromJSON(steps.secret-names.outputs.names || '[]')[1]] }}
