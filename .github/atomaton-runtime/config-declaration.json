@@ -1,5 +1,5 @@
 {
-  "version": "v0.41.0",
+  "version": "v0.42.0",
   "schema": {
     "children": {
       "base_branch": null,
@@ -149,7 +149,9 @@
       "name",
       "runs_on",
       "commands",
-      "secrets"
+      "secrets",
+      "wave",
+      "timeout_minutes"
     ],
     "deploy": {
       "on_merge": [
@@ -157,6 +159,8 @@
         "runs_on",
         "commands",
         "secrets",
+        "wave",
+        "timeout_minutes",
         "branches"
       ],
       "on_tag": [
@@ -164,6 +168,8 @@
         "runs_on",
         "commands",
         "secrets",
+        "wave",
+        "timeout_minutes",
         "tags",
         "branches"
       ],
@@ -171,7 +177,9 @@
         "name",
         "runs_on",
         "commands",
-        "secrets"
+        "secrets",
+        "wave",
+        "timeout_minutes"
       ]
     },
     "gates": {

@@ -298,6 +298,7 @@ var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
 var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
+var DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
 var NEXT_TAG = stringTag("next", AGENT_NAME_PATTERN);
 var AGENT_TAG = stringTag("agent", AGENT_NAME_PATTERN);
 var EXPIRY_HEAD_TAG = stringTag("expiry-head", "[0-9a-f]{7,40}");
@@ -306,7 +307,20 @@ var CHANGED_TAG = stringTag("changed", "yes|no");
 var LLM_CONTEXT_TAG = stringTag("llm-context", "include|exclude");
 var AGGREGATED_TAG = numericTag("aggregated");
 var SUB_RESULT_TAG = numericTag("sub-result");
-var HOLD_TAG = stringTag("hold", "validation");
+var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?`, (match) => {
+  const head = match[1];
+  const ask = match[2];
+  const run = match[3];
+  return {
+    ...head !== undefined ? { head } : {},
+    ...ask !== undefined ? { ask: Number(ask) } : {},
+    ...run !== undefined ? { run: Number(run) } : {}
+  };
+}, (hold) => [
+  "validation",
+  hold.head !== undefined ? `head=${hold.head}` : "",
+  hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
+].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
 var SESSION_UNSAVED_TAG = stringTag("session", "unsaved");

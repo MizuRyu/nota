@@ -212,9 +212,69 @@ function runsOnOutput(labels) {
   return JSON.stringify(labels);
 }
 
+// src/domain/delivery/wave-plan.ts
+var WAVE_SLOTS = [1, 2, 3, 4, 5];
+var WAVE_LIMIT = WAVE_SLOTS.length;
+var MAX_TIMEOUT_MINUTES = 360;
+var DEFAULT_CHECK_TIMEOUT_MINUTES = 30;
+var DEFAULT_DEPLOY_TIMEOUT_MINUTES = 60;
+var WAVE_QUEUE_MINUTES = 15;
+var WAIT_CEILING_MINUTES = 330;
+function waveOutput(slot, split) {
+  return split === undefined ? `w${slot}` : `w${slot}_${split}`;
+}
+function wavePlan(selected) {
+  const waves = new Map;
+  for (const entry of selected) {
+    const wave = waves.get(entry.wave);
+    if (wave === undefined)
+      waves.set(entry.wave, [entry]);
+    else
+      wave.push(entry);
+  }
+  return [...waves.keys()].sort((a, b) => a - b).map((wave) => waves.get(wave));
+}
+function waveMinutes(waves) {
+  let total = 0;
+  for (const wave of waves) {
+    let longest = 0;
+    for (const entry of wave)
+      longest = Math.max(longest, entry.timeoutMinutes);
+    total += longest;
+  }
+  return total;
+}
+function planMinutes(waves) {
+  return waveMinutes(waves) + WAVE_QUEUE_MINUTES * Math.max(waves.length, 1);
+}
+var DEFAULT_CHECK_WAIT_MINUTES = DEFAULT_CHECK_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
+var DEFAULT_DEPLOY_WAIT_MINUTES = DEFAULT_DEPLOY_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
+function waitProblem(entries) {
+  const waves = wavePlan(entries);
+  const work = waveMinutes(waves);
+  const total = planMinutes(waves);
+  if (total <= WAIT_CEILING_MINUTES)
+    return "";
+  return `the entries add up to ${work} minute(s) of ` + `\`timeout_minutes\` one wave after another, plus ${WAVE_QUEUE_MINUTES} minute(s) of ` + `queue for each of the ${Math.max(waves.length, 1)} wave(s), and a job waiting on ` + `them cannot last longer than ${WAIT_CEILING_MINUTES}: GitHub stops a job at six ` + `hours, so a wait past that is killed with no answer written and the run reports a ` + `failure that no entry caused. Lower the timeouts, or move some entries into the ` + `same wave so they run at the same time.`;
+}
+function waveGapProblem(waves) {
+  const used = [...new Set(waves)].sort((a, b) => a - b);
+  const missing = WAVE_SLOTS.slice(0, used.length).filter((wave) => !used.includes(wave));
+  if (missing.length === 0)
+    return "";
+  return `declares wave ${used.join(", wave ")} \u2014 wave ${missing.join(", ")} ` + `has no entry. Waves number from 1 with no gaps, because each one runs after the one ` + `before it, so a missing wave is a wait that nothing fills.`;
+}
+
 // src/domain/delivery/declared-jobs.ts
 var NAME_PATTERN2 = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-var DECLARED_JOB_KEYS = ["name", "runs_on", "commands", "secrets"];
+var DECLARED_JOB_KEYS = [
+  "name",
+  "runs_on",
+  "commands",
+  "secrets",
+  "wave",
+  "timeout_minutes"
+];
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -263,13 +323,36 @@ function resolveDeclaredJobs(raw, rules) {
     const extra = rules.extra ? rules.extra.read(entry, where, problems) : {};
     if (extra === null)
       return;
+    const wave = readWhole(entry.wave, { key: "wave", fallback: 1, min: 1, max: WAVE_LIMIT }, where, problems);
+    if (wave === null)
+      return;
+    const timeoutMinutes = readWhole(entry.timeout_minutes, { key: "timeout_minutes", fallback: rules.defaultTimeoutMinutes, min: 1, max: MAX_TIMEOUT_MINUTES }, where, problems);
+    if (timeoutMinutes === null)
+      return;
     const runner = resolveRunsOn(entry.runs_on);
     for (const problem of runner.problems)
       problems.push(`${where}: ${problem}`);
     seen.add(name);
-    jobs.push({ name, runsOn: runner.labels, commands, secrets, ...extra });
+    jobs.push({ name, runsOn: runner.labels, commands, secrets, wave, timeoutMinutes, ...extra });
   });
+  if (jobs.length > 0) {
+    const gap = waveGapProblem(jobs.map((job) => job.wave));
+    if (gap !== "")
+      problems.push(`${rules.where} ${gap}`);
+    const wait = waitProblem(jobs);
+    if (wait !== "")
+      problems.push(`${rules.where}: ${wait}`);
+  }
   return { jobs, problems };
+}
+function readWhole(raw, bounds, where, problems) {
+  if (raw === undefined || raw === null)
+    return bounds.fallback;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < bounds.min || raw > bounds.max) {
+    problems.push(`${where}: \`${bounds.key}\` must be a whole number from ${bounds.min} to ${bounds.max}.`);
+    return null;
+  }
+  return raw;
 }
 function readSecrets(raw, reserved, path, where, problems) {
   if (raw === undefined || raw === null)
@@ -283,7 +366,15 @@ function readSecrets(raw, reserved, path, where, problems) {
 }
 
 // src/domain/delivery/check-jobs.ts
-var CHECKS = { where: "checks.jobs", secrets: CHECK_JOB_RESERVED };
+var CHECKS = {
+  where: "checks.jobs",
+  secrets: CHECK_JOB_RESERVED,
+  defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
+};
+var CHECK_SPLITS = [
+  { name: "uncredentialled", wants: (job) => job.secrets.length === 0 },
+  { name: "credentialled", wants: (job) => job.secrets.length > 0 }
+];
 function resolveChecks(section, keys) {
   const container = typeof section === "object" && section !== null ? section : {};
   return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys });
@@ -474,6 +565,7 @@ var DEPLOY_ARMS = {
     rules: {
       where: "deploy.on_merge",
       secrets: DEPLOY_JOB_RESERVED,
+      defaultTimeoutMinutes: DEFAULT_DEPLOY_TIMEOUT_MINUTES,
       extra: refsFrom({ branches: true })
     }
   },
@@ -482,6 +574,7 @@ var DEPLOY_ARMS = {
     rules: {
       where: "deploy.on_tag",
       secrets: DEPLOY_JOB_RESERVED,
+      defaultTimeoutMinutes: DEFAULT_DEPLOY_TIMEOUT_MINUTES,
       extra: refsFrom({ branches: true, tags: true })
     }
   },
@@ -490,6 +583,7 @@ var DEPLOY_ARMS = {
     rules: {
       where: "deploy.on_demand",
       secrets: DEPLOY_JOB_RESERVED,
+      defaultTimeoutMinutes: DEFAULT_DEPLOY_TIMEOUT_MINUTES,
       extra: { keys: [], read: () => ({ branches: [], tags: [] }) }
     }
   }
@@ -850,20 +944,35 @@ ${body}${delimiter}
 function partsOf(entry) {
   return "job" in entry ? entry : { job: entry, ref: "" };
 }
-function publishMatrix(jobs, options) {
-  const include = jobs.map(partsOf).map(({ job, ref }) => ({
-    name: job.name,
-    runs_on: runsOnOutput(job.runsOn),
-    commands: job.commands,
-    secrets: job.secrets,
-    ref
-  }));
-  writeStepOutput({ jobs: JSON.stringify(include) }, { stdout: true });
-  if (include.length === 0) {
+function publishWaves(entries, options) {
+  const planned = entries.map((entry) => {
+    const parts = partsOf(entry);
+    return { ...parts, wave: parts.job.wave };
+  });
+  const waves = wavePlan(planned);
+  const splits = options.splits ?? [{ name: undefined, wants: () => true }];
+  const outputs = {};
+  for (const slot of WAVE_SLOTS) {
+    const inSlot = waves[slot - 1] ?? [];
+    for (const split of splits) {
+      outputs[waveOutput(slot, split.name)] = JSON.stringify(inSlot.filter((entry) => split.wants(entry.job)).map(({ job, ref }) => ({
+        name: job.name,
+        runs_on: runsOnOutput(job.runsOn),
+        commands: job.commands,
+        secrets: job.secrets,
+        wave: job.wave,
+        timeout_minutes: job.timeoutMinutes,
+        ref
+      })));
+    }
+  }
+  writeStepOutput(outputs, { stdout: true });
+  if (planned.length === 0) {
     console.error(options.warnWhenEmpty ? `::warning::${options.warnWhenEmpty}` : `No ${options.what}s to run.`);
     return;
   }
-  console.error(`${include.length} ${options.what}(s): ${include.map((job) => job.name).join(", ")}`);
+  const described = waves.map((wave, index) => `w${index + 1} [${wave.map((entry) => entry.job.name).join(", ")}]`).join(", ");
+  console.error(`${planned.length} ${options.what}(s) in ${waves.length} wave(s): ${described}`);
 }
 
 // src/entrypoints/machinery/lib/script-ref.ts
@@ -883,7 +992,7 @@ function main() {
     console.error("::error::`checks` could not be read, so none of its entries ran.");
     process.exit(1);
   }
-  publishMatrix(jobs, { what: "`checks` job", warnWhenEmpty: NO_CHECKS });
+  publishWaves(jobs, { what: "`checks` job", warnWhenEmpty: NO_CHECKS, splits: CHECK_SPLITS });
 }
 if (import.meta.main)
   main();

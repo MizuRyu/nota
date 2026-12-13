@@ -119,8 +119,40 @@ A tag names a COMMIT, not a branch, so `on_tag`'s `branches` is what keeps a tag
 an unreviewed commit from deploying. `on_demand` entries answer to no event and run
 only when named: `gh workflow run atomaton-deploy.yml -f target=rollback`.
 
-Deployments run one at a time, in declared order, and the first failure stops the
-rest. `$ATOMATON_DEPLOY_TARGET` holds the entry's name inside its commands.
+Entries run in waves: everything in one wave runs at the same time, and the next wave
+starts when that one has finished. A list that never mentions `wave` is one wave, so
+everything runs at once. Put an entry in a later wave when it has to see what an
+earlier one produced — a release that prepares, builds on three platforms in parallel,
+then publishes:
+
+```yaml
+  on_tag:
+    - name: release-prepare
+      tags: ["v*"]
+      commands: ["./scripts/release.sh prepare"]
+    - name: release-linux
+      wave: 2
+      tags: ["v*"]
+      commands: ["./scripts/release.sh linux"]
+    - name: release-macos
+      wave: 2
+      tags: ["v*"]
+      commands: ["./scripts/release.sh macos"]
+    - name: release-publish
+      wave: 3
+      tags: ["v*"]
+      commands: ["./scripts/release.sh publish"]
+```
+
+Waves number from 1 with no gaps and go no higher than 5. A failure inside a wave does
+not cancel the entries beside it; it stops everything after the wave.
+
+`timeout_minutes` is the entry's own job ceiling — 30 for a check, 60 for a deployment
+when it is not written, and never more than 360. Raise it for an entry that is slow
+rather than one that hangs: the validation and the tag dispatch wait for the whole
+plan, and a plan that would outlast a waiting job is refused where it is written.
+
+`$ATOMATON_DEPLOY_TARGET` holds the entry's name inside its commands.
 
 **A branch named in `branches` must require a pull request**, in either list,
 through a ruleset covering it. The run is refused otherwise: a branch anyone can

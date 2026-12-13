@@ -1,5 +1,5 @@
 {
-  "version": "v0.41.0",
+  "version": "v0.42.0",
   "files": [
     ".github/atomaton-release.json",
     ".github/atomaton-runtime/config-declaration.json",
@@ -28,7 +28,6 @@
     ".github/atomaton-runtime/scripts/inject-dispatcher-notice.ts",
     ".github/atomaton-runtime/scripts/inject-ending-rejection.ts",
     ".github/atomaton-runtime/scripts/inject-loop-continuation.ts",
-    ".github/atomaton-runtime/scripts/inject-stalled-continuation.ts",
     ".github/atomaton-runtime/scripts/inject-uncommitted-notice.ts",
     ".github/atomaton-runtime/scripts/launch-atoma.ts",
     ".github/atomaton-runtime/scripts/manage-dispatch-loop.ts",
@@ -80,6 +79,7 @@
     ".github/atomaton-runtime/scripts/wait-for-required-check.ts",
     ".github/atomaton-runtime/scripts/watch-for-stop.ts",
     ".github/atomaton-runtime/scripts/write-credentials-file.ts",
+    ".github/atomaton-runtime/scripts/write-issue-tree-dashboard.ts",
     ".github/atomaton-runtime/scripts/write-metrics-report.ts",
     ".github/atomaton-runtime/scripts/write-tools-file.ts",
     ".github/atomaton-runtime/tools/defaults.yaml",

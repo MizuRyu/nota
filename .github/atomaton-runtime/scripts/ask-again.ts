@@ -311,11 +311,7 @@ async function main() {
   });
   if (secondExit === 0 && existsSync(outputAgain) && readFileSync(outputAgain, "utf8").length > 0) {
     const again = readFileSync(outputAgain, "utf8");
-    if (reask === "stalled") {
-      writeFileSync(output, beside(output, again));
-    } else {
-      writeFileSync(output, again);
-    }
+    writeFileSync(output, again);
     rmSync(outputAgain, { force: true });
     exitCode = "0";
     sibling("check-ending.ts", checkArgs);

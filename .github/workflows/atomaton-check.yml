@@ -27,8 +27,16 @@ jobs:
     permissions:
       contents: read
     outputs:
-      uncredentialled: ${{ steps.split.outputs.uncredentialled }}
-      credentialled: ${{ steps.split.outputs.credentialled }}
+      w1_uncredentialled: ${{ steps.plan.outputs.w1_uncredentialled }}
+      w1_credentialled: ${{ steps.plan.outputs.w1_credentialled }}
+      w2_uncredentialled: ${{ steps.plan.outputs.w2_uncredentialled }}
+      w2_credentialled: ${{ steps.plan.outputs.w2_credentialled }}
+      w3_uncredentialled: ${{ steps.plan.outputs.w3_uncredentialled }}
+      w3_credentialled: ${{ steps.plan.outputs.w3_credentialled }}
+      w4_uncredentialled: ${{ steps.plan.outputs.w4_uncredentialled }}
+      w4_credentialled: ${{ steps.plan.outputs.w4_credentialled }}
+      w5_uncredentialled: ${{ steps.plan.outputs.w5_uncredentialled }}
+      w5_credentialled: ${{ steps.plan.outputs.w5_credentialled }}
       degraded: ${{ steps.plan.outputs.degraded }}
     steps:
       - name: Checkout the default branch, which decides what runs
@@ -60,35 +68,33 @@ jobs:
             if git -C "$MACHINERY" cat-file -e "FETCH_HEAD:$DEPLOYED" 2>/dev/null; then
               echo "degraded=no plan-checks.ts on the machinery root; this change carries it" >> "$GITHUB_OUTPUT"
               echo "::warning::no plan-checks.ts on the machinery root; this change carries it, so no check could be planned. The verdict counts this run as degraded."
-              echo "jobs=[]" >> "$GITHUB_OUTPUT"
+              echo "w1_uncredentialled=[]" >> "$GITHUB_OUTPUT"
+              echo "w1_credentialled=[]" >> "$GITHUB_OUTPUT"
+              echo "w2_uncredentialled=[]" >> "$GITHUB_OUTPUT"
+              echo "w2_credentialled=[]" >> "$GITHUB_OUTPUT"
+              echo "w3_uncredentialled=[]" >> "$GITHUB_OUTPUT"
+              echo "w3_credentialled=[]" >> "$GITHUB_OUTPUT"
+              echo "w4_uncredentialled=[]" >> "$GITHUB_OUTPUT"
+              echo "w4_credentialled=[]" >> "$GITHUB_OUTPUT"
+              echo "w5_uncredentialled=[]" >> "$GITHUB_OUTPUT"
+              echo "w5_credentialled=[]" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "::error::no plan-checks.ts on the machinery root, and $PR_HEAD does not carry $DEPLOYED either, so no check could be planned. Recover by deploying $DEPLOYED to the default branch ahead of this change."
             exit 1
           fi
           bun run "$SCRIPT"
-      - name: Split the list by whether an entry names a secret
-        id: split
-        shell: bash
-        env:
-          JOBS: ${{ steps.plan.outputs.jobs }}
-        run: |
-          uncredentialled=$(jq -c '[.[] | select((.secrets // []) | length == 0)]' <<<"$JOBS")
-          credentialled=$(jq -c '[.[] | select((.secrets // []) | length > 0)]' <<<"$JOBS")
-          echo "uncredentialled=$uncredentialled" >> "$GITHUB_OUTPUT"
-          echo "credentialled=$credentialled" >> "$GITHUB_OUTPUT"
-          echo "$(jq length <<<"$uncredentialled") check(s) named no secret; $(jq length <<<"$credentialled") named their own"
-  checks:
-    name: checks (${{ matrix.name }})
+  checks-w1:
+    name: checks-w1 (${{ matrix.name }})
     runs-on: ${{ fromJSON(matrix.runs_on) }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan-checks.outputs.uncredentialled) }}
-    if: needs.plan-checks.outputs.uncredentialled != '[]'
+        include: ${{ fromJSON(needs.plan-checks.outputs.w1_uncredentialled) }}
+    if: needs.plan-checks.outputs.w1_uncredentialled != '[]'
     needs:
       - plan-checks
     steps:
@@ -131,19 +137,555 @@ jobs:
             fi
             echo "::endgroup::"
           done
-  credentialled-checks:
-    name: credentialled-checks (${{ matrix.name }})
+  credentialled-checks-w1:
+    name: credentialled-checks-w1 (${{ matrix.name }})
     runs-on: ${{ fromJSON(matrix.runs_on) }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan-checks.outputs.credentialled) }}
-    if: needs.plan-checks.outputs.credentialled != '[]'
+        include: ${{ fromJSON(needs.plan-checks.outputs.w1_credentialled) }}
+    if: needs.plan-checks.outputs.w1_credentialled != '[]'
     needs:
       - plan-checks
+    steps:
+      - name: Checkout the default branch, whose commands these are
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Checkout the pull request, as data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pr_head }}
+          path: .atomaton-pull-request
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this check's commands
+        shell: bash
+        env:
+          ATOMATON_SECRET_0: ${{ secrets[matrix.secrets[0]] }}
+          ATOMATON_SECRET_1: ${{ secrets[matrix.secrets[1]] }}
+          ATOMATON_SECRET_2: ${{ secrets[matrix.secrets[2]] }}
+          ATOMATON_SECRET_3: ${{ secrets[matrix.secrets[3]] }}
+          ATOMATON_SECRET_4: ${{ secrets[matrix.secrets[4]] }}
+          ATOMATON_SECRET_5: ${{ secrets[matrix.secrets[5]] }}
+          ATOMATON_SECRET_6: ${{ secrets[matrix.secrets[6]] }}
+          ATOMATON_SECRET_7: ${{ secrets[matrix.secrets[7]] }}
+          ATOMATON_SECRET_8: ${{ secrets[matrix.secrets[8]] }}
+          ATOMATON_SECRET_9: ${{ secrets[matrix.secrets[9]] }}
+          ATOMATON_SECRET_NAMES: ${{ toJSON(matrix.secrets) }}
+          ATOMATON_PR_TREE: ${{ github.workspace }}/.atomaton-pull-request
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Credentials arrive in numbered slots because this file is generated and cannot
+          # know what a project called its Slack token; config.yaml does, and the names
+          # travelled here beside them. Put the declared name back on each slot before
+          # anything that needs one runs.
+          ATOMATON_DECLARED_SECRETS="${ATOMATON_SECRET_NAMES:-[]}"
+          ATOMATON_DECLARED_COUNT=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r 'length')
+          slot=0
+          while [ "$slot" -lt "$ATOMATON_DECLARED_COUNT" ]; do
+            secret_name=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r ".[${slot}]")
+            eval "secret_value=\${ATOMATON_SECRET_${slot}:-}"
+            if [ -n "$secret_value" ]; then
+              export "${secret_name}=${secret_value}"
+              echo "Secret ${secret_name} is available to this run."
+            else
+              echo "::warning::config.yaml declares secret ${secret_name}, but this repository has no secret by that name. Whatever needs it will fail."
+            fi
+            slot=$((slot + 1))
+          done
+
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  checks-w2:
+    name: checks-w2 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-checks.outputs.w2_uncredentialled) }}
+    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w2_uncredentialled != '[]') && ((needs.checks-w1.result == 'success') || (needs.plan-checks.outputs.w1_uncredentialled == '[]'))) && ((needs.credentialled-checks-w1.result == 'success') || (needs.plan-checks.outputs.w1_credentialled == '[]')))
+    needs:
+      - plan-checks
+      - checks-w1
+      - credentialled-checks-w1
+    steps:
+      - name: Checkout the pull request
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pr_head }}
+      - name: Checkout the delivery machinery from the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: atomaton-machinery
+      - name: Move the machinery out of the work tree
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/atomaton-machinery"
+          mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
+          echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
+          echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this check's commands
+        shell: bash
+        env:
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  credentialled-checks-w2:
+    name: credentialled-checks-w2 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-checks.outputs.w2_credentialled) }}
+    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w2_credentialled != '[]') && ((needs.checks-w1.result == 'success') || (needs.plan-checks.outputs.w1_uncredentialled == '[]'))) && ((needs.credentialled-checks-w1.result == 'success') || (needs.plan-checks.outputs.w1_credentialled == '[]')))
+    needs:
+      - plan-checks
+      - checks-w1
+      - credentialled-checks-w1
+    steps:
+      - name: Checkout the default branch, whose commands these are
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Checkout the pull request, as data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pr_head }}
+          path: .atomaton-pull-request
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this check's commands
+        shell: bash
+        env:
+          ATOMATON_SECRET_0: ${{ secrets[matrix.secrets[0]] }}
+          ATOMATON_SECRET_1: ${{ secrets[matrix.secrets[1]] }}
+          ATOMATON_SECRET_2: ${{ secrets[matrix.secrets[2]] }}
+          ATOMATON_SECRET_3: ${{ secrets[matrix.secrets[3]] }}
+          ATOMATON_SECRET_4: ${{ secrets[matrix.secrets[4]] }}
+          ATOMATON_SECRET_5: ${{ secrets[matrix.secrets[5]] }}
+          ATOMATON_SECRET_6: ${{ secrets[matrix.secrets[6]] }}
+          ATOMATON_SECRET_7: ${{ secrets[matrix.secrets[7]] }}
+          ATOMATON_SECRET_8: ${{ secrets[matrix.secrets[8]] }}
+          ATOMATON_SECRET_9: ${{ secrets[matrix.secrets[9]] }}
+          ATOMATON_SECRET_NAMES: ${{ toJSON(matrix.secrets) }}
+          ATOMATON_PR_TREE: ${{ github.workspace }}/.atomaton-pull-request
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Credentials arrive in numbered slots because this file is generated and cannot
+          # know what a project called its Slack token; config.yaml does, and the names
+          # travelled here beside them. Put the declared name back on each slot before
+          # anything that needs one runs.
+          ATOMATON_DECLARED_SECRETS="${ATOMATON_SECRET_NAMES:-[]}"
+          ATOMATON_DECLARED_COUNT=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r 'length')
+          slot=0
+          while [ "$slot" -lt "$ATOMATON_DECLARED_COUNT" ]; do
+            secret_name=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r ".[${slot}]")
+            eval "secret_value=\${ATOMATON_SECRET_${slot}:-}"
+            if [ -n "$secret_value" ]; then
+              export "${secret_name}=${secret_value}"
+              echo "Secret ${secret_name} is available to this run."
+            else
+              echo "::warning::config.yaml declares secret ${secret_name}, but this repository has no secret by that name. Whatever needs it will fail."
+            fi
+            slot=$((slot + 1))
+          done
+
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  checks-w3:
+    name: checks-w3 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-checks.outputs.w3_uncredentialled) }}
+    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w3_uncredentialled != '[]') && ((needs.checks-w2.result == 'success') || (needs.plan-checks.outputs.w2_uncredentialled == '[]'))) && ((needs.credentialled-checks-w2.result == 'success') || (needs.plan-checks.outputs.w2_credentialled == '[]')))
+    needs:
+      - plan-checks
+      - checks-w2
+      - credentialled-checks-w2
+    steps:
+      - name: Checkout the pull request
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pr_head }}
+      - name: Checkout the delivery machinery from the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: atomaton-machinery
+      - name: Move the machinery out of the work tree
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/atomaton-machinery"
+          mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
+          echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
+          echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this check's commands
+        shell: bash
+        env:
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  credentialled-checks-w3:
+    name: credentialled-checks-w3 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-checks.outputs.w3_credentialled) }}
+    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w3_credentialled != '[]') && ((needs.checks-w2.result == 'success') || (needs.plan-checks.outputs.w2_uncredentialled == '[]'))) && ((needs.credentialled-checks-w2.result == 'success') || (needs.plan-checks.outputs.w2_credentialled == '[]')))
+    needs:
+      - plan-checks
+      - checks-w2
+      - credentialled-checks-w2
+    steps:
+      - name: Checkout the default branch, whose commands these are
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Checkout the pull request, as data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pr_head }}
+          path: .atomaton-pull-request
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this check's commands
+        shell: bash
+        env:
+          ATOMATON_SECRET_0: ${{ secrets[matrix.secrets[0]] }}
+          ATOMATON_SECRET_1: ${{ secrets[matrix.secrets[1]] }}
+          ATOMATON_SECRET_2: ${{ secrets[matrix.secrets[2]] }}
+          ATOMATON_SECRET_3: ${{ secrets[matrix.secrets[3]] }}
+          ATOMATON_SECRET_4: ${{ secrets[matrix.secrets[4]] }}
+          ATOMATON_SECRET_5: ${{ secrets[matrix.secrets[5]] }}
+          ATOMATON_SECRET_6: ${{ secrets[matrix.secrets[6]] }}
+          ATOMATON_SECRET_7: ${{ secrets[matrix.secrets[7]] }}
+          ATOMATON_SECRET_8: ${{ secrets[matrix.secrets[8]] }}
+          ATOMATON_SECRET_9: ${{ secrets[matrix.secrets[9]] }}
+          ATOMATON_SECRET_NAMES: ${{ toJSON(matrix.secrets) }}
+          ATOMATON_PR_TREE: ${{ github.workspace }}/.atomaton-pull-request
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Credentials arrive in numbered slots because this file is generated and cannot
+          # know what a project called its Slack token; config.yaml does, and the names
+          # travelled here beside them. Put the declared name back on each slot before
+          # anything that needs one runs.
+          ATOMATON_DECLARED_SECRETS="${ATOMATON_SECRET_NAMES:-[]}"
+          ATOMATON_DECLARED_COUNT=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r 'length')
+          slot=0
+          while [ "$slot" -lt "$ATOMATON_DECLARED_COUNT" ]; do
+            secret_name=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r ".[${slot}]")
+            eval "secret_value=\${ATOMATON_SECRET_${slot}:-}"
+            if [ -n "$secret_value" ]; then
+              export "${secret_name}=${secret_value}"
+              echo "Secret ${secret_name} is available to this run."
+            else
+              echo "::warning::config.yaml declares secret ${secret_name}, but this repository has no secret by that name. Whatever needs it will fail."
+            fi
+            slot=$((slot + 1))
+          done
+
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  checks-w4:
+    name: checks-w4 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-checks.outputs.w4_uncredentialled) }}
+    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w4_uncredentialled != '[]') && ((needs.checks-w3.result == 'success') || (needs.plan-checks.outputs.w3_uncredentialled == '[]'))) && ((needs.credentialled-checks-w3.result == 'success') || (needs.plan-checks.outputs.w3_credentialled == '[]')))
+    needs:
+      - plan-checks
+      - checks-w3
+      - credentialled-checks-w3
+    steps:
+      - name: Checkout the pull request
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pr_head }}
+      - name: Checkout the delivery machinery from the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: atomaton-machinery
+      - name: Move the machinery out of the work tree
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/atomaton-machinery"
+          mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
+          echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
+          echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this check's commands
+        shell: bash
+        env:
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  credentialled-checks-w4:
+    name: credentialled-checks-w4 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-checks.outputs.w4_credentialled) }}
+    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w4_credentialled != '[]') && ((needs.checks-w3.result == 'success') || (needs.plan-checks.outputs.w3_uncredentialled == '[]'))) && ((needs.credentialled-checks-w3.result == 'success') || (needs.plan-checks.outputs.w3_credentialled == '[]')))
+    needs:
+      - plan-checks
+      - checks-w3
+      - credentialled-checks-w3
+    steps:
+      - name: Checkout the default branch, whose commands these are
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Checkout the pull request, as data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pr_head }}
+          path: .atomaton-pull-request
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this check's commands
+        shell: bash
+        env:
+          ATOMATON_SECRET_0: ${{ secrets[matrix.secrets[0]] }}
+          ATOMATON_SECRET_1: ${{ secrets[matrix.secrets[1]] }}
+          ATOMATON_SECRET_2: ${{ secrets[matrix.secrets[2]] }}
+          ATOMATON_SECRET_3: ${{ secrets[matrix.secrets[3]] }}
+          ATOMATON_SECRET_4: ${{ secrets[matrix.secrets[4]] }}
+          ATOMATON_SECRET_5: ${{ secrets[matrix.secrets[5]] }}
+          ATOMATON_SECRET_6: ${{ secrets[matrix.secrets[6]] }}
+          ATOMATON_SECRET_7: ${{ secrets[matrix.secrets[7]] }}
+          ATOMATON_SECRET_8: ${{ secrets[matrix.secrets[8]] }}
+          ATOMATON_SECRET_9: ${{ secrets[matrix.secrets[9]] }}
+          ATOMATON_SECRET_NAMES: ${{ toJSON(matrix.secrets) }}
+          ATOMATON_PR_TREE: ${{ github.workspace }}/.atomaton-pull-request
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Credentials arrive in numbered slots because this file is generated and cannot
+          # know what a project called its Slack token; config.yaml does, and the names
+          # travelled here beside them. Put the declared name back on each slot before
+          # anything that needs one runs.
+          ATOMATON_DECLARED_SECRETS="${ATOMATON_SECRET_NAMES:-[]}"
+          ATOMATON_DECLARED_COUNT=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r 'length')
+          slot=0
+          while [ "$slot" -lt "$ATOMATON_DECLARED_COUNT" ]; do
+            secret_name=$(echo "$ATOMATON_DECLARED_SECRETS" | jq -r ".[${slot}]")
+            eval "secret_value=\${ATOMATON_SECRET_${slot}:-}"
+            if [ -n "$secret_value" ]; then
+              export "${secret_name}=${secret_value}"
+              echo "Secret ${secret_name} is available to this run."
+            else
+              echo "::warning::config.yaml declares secret ${secret_name}, but this repository has no secret by that name. Whatever needs it will fail."
+            fi
+            slot=$((slot + 1))
+          done
+
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  checks-w5:
+    name: checks-w5 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-checks.outputs.w5_uncredentialled) }}
+    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w5_uncredentialled != '[]') && ((needs.checks-w4.result == 'success') || (needs.plan-checks.outputs.w4_uncredentialled == '[]'))) && ((needs.credentialled-checks-w4.result == 'success') || (needs.plan-checks.outputs.w4_credentialled == '[]')))
+    needs:
+      - plan-checks
+      - checks-w4
+      - credentialled-checks-w4
+    steps:
+      - name: Checkout the pull request
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pr_head }}
+      - name: Checkout the delivery machinery from the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: atomaton-machinery
+      - name: Move the machinery out of the work tree
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/atomaton-machinery"
+          mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
+          echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
+          echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
+      - name: Run this check's commands
+        shell: bash
+        env:
+          ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
+            echo "::group::$command"
+            if ! bash -c "$command"; then
+              echo "::endgroup::"
+              echo "::error::${{ matrix.name }}: $command"
+              exit 1
+            fi
+            echo "::endgroup::"
+          done
+  credentialled-checks-w5:
+    name: credentialled-checks-w5 (${{ matrix.name }})
+    runs-on: ${{ fromJSON(matrix.runs_on) }}
+    timeout-minutes: ${{ fromJSON(matrix.timeout_minutes) }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-checks.outputs.w5_credentialled) }}
+    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w5_credentialled != '[]') && ((needs.checks-w4.result == 'success') || (needs.plan-checks.outputs.w4_uncredentialled == '[]'))) && ((needs.credentialled-checks-w4.result == 'success') || (needs.plan-checks.outputs.w4_credentialled == '[]')))
+    needs:
+      - plan-checks
+      - checks-w4
+      - credentialled-checks-w4
     steps:
       - name: Checkout the default branch, whose commands these are
         uses: actions/checkout@v4
@@ -243,7 +785,7 @@ jobs:
       - name: Install Atoma CLI
         shell: bash
         run: |
-          VERSION="v0.10.0"
+          VERSION="v0.10.1"
           if [ "$VERSION" = "source" ]; then
             echo "Building Atoma from source (atoma-src/) ..."
             cargo install --path atoma-src --force --locked
@@ -331,23 +873,47 @@ jobs:
     if: always()
     needs:
       - plan-checks
-      - checks
-      - credentialled-checks
+      - checks-w1
+      - credentialled-checks-w1
+      - checks-w2
+      - credentialled-checks-w2
+      - checks-w3
+      - credentialled-checks-w3
+      - checks-w4
+      - credentialled-checks-w4
+      - checks-w5
+      - credentialled-checks-w5
       - atomaton-tools
     steps:
       - name: Report the verdict of every check job
         shell: bash
         env:
           PLAN_RESULT: ${{ needs.plan-checks.result }}
-          CHECKS_RESULT: ${{ needs.checks.result }}
-          CREDENTIALLED_CHECKS_RESULT: ${{ needs.credentialled-checks.result }}
           TOOLS_RESULT: ${{ needs.atomaton-tools.result }}
           PLAN_DEGRADED: ${{ needs.plan-checks.outputs.degraded }}
           TOOLS_DEGRADED: ${{ needs.atomaton-tools.outputs.degraded }}
+          W1_PLAIN_PLANNED: ${{ needs.plan-checks.outputs.w1_uncredentialled != '[]' }}
+          W1_PLAIN_RESULT: ${{ needs.checks-w1.result }}
+          W1_SECRET_PLANNED: ${{ needs.plan-checks.outputs.w1_credentialled != '[]' }}
+          W1_SECRET_RESULT: ${{ needs.credentialled-checks-w1.result }}
+          W2_PLAIN_PLANNED: ${{ needs.plan-checks.outputs.w2_uncredentialled != '[]' }}
+          W2_PLAIN_RESULT: ${{ needs.checks-w2.result }}
+          W2_SECRET_PLANNED: ${{ needs.plan-checks.outputs.w2_credentialled != '[]' }}
+          W2_SECRET_RESULT: ${{ needs.credentialled-checks-w2.result }}
+          W3_PLAIN_PLANNED: ${{ needs.plan-checks.outputs.w3_uncredentialled != '[]' }}
+          W3_PLAIN_RESULT: ${{ needs.checks-w3.result }}
+          W3_SECRET_PLANNED: ${{ needs.plan-checks.outputs.w3_credentialled != '[]' }}
+          W3_SECRET_RESULT: ${{ needs.credentialled-checks-w3.result }}
+          W4_PLAIN_PLANNED: ${{ needs.plan-checks.outputs.w4_uncredentialled != '[]' }}
+          W4_PLAIN_RESULT: ${{ needs.checks-w4.result }}
+          W4_SECRET_PLANNED: ${{ needs.plan-checks.outputs.w4_credentialled != '[]' }}
+          W4_SECRET_RESULT: ${{ needs.credentialled-checks-w4.result }}
+          W5_PLAIN_PLANNED: ${{ needs.plan-checks.outputs.w5_uncredentialled != '[]' }}
+          W5_PLAIN_RESULT: ${{ needs.checks-w5.result }}
+          W5_SECRET_PLANNED: ${{ needs.plan-checks.outputs.w5_credentialled != '[]' }}
+          W5_SECRET_RESULT: ${{ needs.credentialled-checks-w5.result }}
         run: |
           echo "reading the list of checks:      $PLAN_RESULT"
-          echo "the checks that named no secret:  $CHECKS_RESULT"
-          echo "the checks that named secrets:   $CREDENTIALLED_CHECKS_RESULT"
           echo "Atomaton's own tool check:        $TOOLS_RESULT"
           plans_degraded=0
           if [ -n "$PLAN_DEGRADED" ]; then plans_degraded=1; fi
@@ -355,9 +921,29 @@ jobs:
           if [ -n "$TOOLS_DEGRADED" ]; then tools_degraded=1; fi
           echo "degraded plans:       $plans_degraded${PLAN_DEGRADED:+ ($PLAN_DEGRADED)}"
           echo "degraded tool checks: $tools_degraded${TOOLS_DEGRADED:+ ($TOOLS_DEGRADED)}"
-          for result in "$PLAN_RESULT" "$CHECKS_RESULT" "$CREDENTIALLED_CHECKS_RESULT" "$TOOLS_RESULT"; do
+          fail=0
+          for result in "$PLAN_RESULT" "$TOOLS_RESULT"; do
             case "$result" in
               success|skipped) ;;
-              *) echo "::error::a check job reported '$result'"; exit 1 ;;
+              *) echo "::error::a check job reported '$result'"; fail=1 ;;
             esac
           done
+          for slot in 1 2 3 4 5; do
+            for kind in PLAIN SECRET; do
+              name="W${slot}_${kind}_PLANNED"; planned="${!name}"
+              name="W${slot}_${kind}_RESULT"; result="${!name}"
+              echo "wave $slot ($kind): planned: $planned, reported: $result"
+              if [ "$planned" != "true" ]; then
+                case "$result" in
+                  skipped|success) ;;
+                  *) echo "::error::wave $slot ($kind) had nothing to run and reported '$result'"; fail=1 ;;
+                esac
+                continue
+              fi
+              if [ "$result" != "success" ]; then
+                echo "::error::wave $slot ($kind) had checks to run and reported '$result'"
+                fail=1
+              fi
+            done
+          done
+          exit "$fail"

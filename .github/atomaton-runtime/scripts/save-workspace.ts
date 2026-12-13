@@ -100,7 +100,7 @@ function copyWorkspace(source, destination) {
   };
   return copy(source, destination) ? skipped : undefined;
 }
-function saveWorkspace(prefix, sourceDir, commitMessage) {
+function saveWorkspace(prefix, sourceDir, commitMessage, restoredTree) {
   if (!existsSync(sourceDir))
     return true;
   if (gitRun("ls-remote", "--exit-code", "origin", DATA_BRANCH).code !== 0) {
@@ -127,6 +127,19 @@ function saveWorkspace(prefix, sourceDir, commitMessage) {
       }
       for (const path of skipped) {
         console.error(`::warning::workspace snapshot: left ${path} out, because the user saving it cannot read it`);
+      }
+      const currentTree = gitIn(worktreeDir, "rev-parse", `HEAD:${prefix}`);
+      if (restoredTree !== undefined && currentTree.code === 0 && currentTree.stdout !== restoredTree) {
+        console.error(`[${DATA_BRANCH}] the workspace moved while this run worked (a sibling saved); merging its files in`);
+        const listed = gitIn(worktreeDir, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", prefix);
+        for (const stored of listed.stdout.split("\x00").filter(Boolean)) {
+          if (existsSync(join(worktreeDir, stored)))
+            continue;
+          const back = gitIn(worktreeDir, "checkout", "HEAD", "--", stored);
+          if (back.code !== 0) {
+            console.error(`::warning::workspace snapshot: could not bring back ${stored}: ${back.stderr || back.stdout || "(no output)"}`);
+          }
+        }
       }
       gitIn(worktreeDir, "rm", "-r", "--cached", "--quiet", "--ignore-unmatch", "--", prefix);
       gitIn(worktreeDir, "add", "--all", "--", prefix);
@@ -183,7 +196,8 @@ function main() {
     options: {
       "root-issue": { type: "string" },
       source: { type: "string" },
-      agent: { type: "string" }
+      agent: { type: "string" },
+      "restored-tree": { type: "string" }
     }
   });
   const root = values["root-issue"];
@@ -201,7 +215,7 @@ function main() {
   let saved = false;
   try {
     count = readdirSync2(source).length;
-    saved = saveWorkspace(prefix, source, `atomaton: workspace for issue #${root}${values.agent ? ` (${values.agent})` : ""} \u2014 ${count} entries`);
+    saved = saveWorkspace(prefix, source, `atomaton: workspace for issue #${root}${values.agent ? ` (${values.agent})` : ""} \u2014 ${count} entries`, values["restored-tree"] || undefined);
   } catch (error) {
     console.error(`[atomaton-workspace] could not save ${prefix}: ${error.message}`);
   }

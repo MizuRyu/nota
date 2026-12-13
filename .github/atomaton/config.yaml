@@ -33,6 +33,17 @@ checks:
   # Each entry is its own job: it picks its own runner, they run in parallel, and a
   # failure names itself. `commands` run in order, stopping at the first failure.
   #
+  # `wave` groups them: entries in the same wave run at the same time, and a wave
+  # starts when the one before it has finished. Default 1, so a list that never
+  # mentions it is one wave and everything in it runs together. Use it when one
+  # check has to see what another left behind. Number the waves from 1 with no
+  # gaps, and no higher than 5 — the workflow has one job per wave.
+  #
+  # `timeout_minutes` is that entry's own job ceiling, in whole minutes from 1 to
+  # 360. Default 30. Raise it for a check that is slow, not for one that hangs:
+  # the validation waits for the whole plan, and a check whose total would outlast
+  # a waiting job is refused rather than waited for.
+  #
   # `secrets` is optional, and it decides which tree the commands run in.
   #
   # Naming none runs them in the pull request's tree, with no secret slots in the job
@@ -68,8 +79,18 @@ checks:
 # `your_workflow` instead. Both is a configuration error.
 #
 # Every entry is a name, the commands that ship it, and — like a check — its own
-# runner and its own secrets. They run one at a time, in declared order, and the
-# first failure stops the rest.
+# runner, its own `wave` and its own `timeout_minutes` (default 60).
+#
+# Entries in the same wave run at the same time; a wave starts when the one before
+# it has finished, and nothing after a failed wave runs. One failure inside a wave
+# does NOT cancel its siblings: they are different deployments, and half a wave
+# shipped is the state this is arranged to avoid. Wave 1 is the default, so a list
+# that never mentions waves is one wave and everything in it runs together.
+#
+# That is a change from declared order, which is what these lists used to run in.
+# When this release arrives, a list whose order was load-bearing has to say so with
+# `wave` in the same change — see docs/pipeline/reference.md, "Migrating a
+# repository to waves".
 deploy:
   # Ships when a change lands on a branch. `branches` is how you say which; leave it
   # out and it means the default branch.
