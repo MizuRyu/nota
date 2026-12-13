@@ -449,6 +449,20 @@ struct LibraryTests {
         #expect(NoteReference.copyText(for: empty) == "Nota のメモ「新規メモ」(id: \(id), uri: nota://notes/\(id))")
     }
 
+    @Test func noteDragProviderCarriesReferenceAsPlainText() async throws {
+        let note = Note(id: NoteID(), body: Body([.text("見出し\n本文")]), revision: RevisionID(),
+                        createdAt: .now, modifiedAt: .now)
+        let provider = NoteReference.dragItemProvider(for: note)
+        #expect(provider.canLoadObject(ofClass: NSString.self))
+        let loaded: String = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadObject(ofClass: NSString.self) { object, error in
+                if let text = object as? String { continuation.resume(returning: text) }
+                else { continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown)) }
+            }
+        }
+        #expect(loaded == NoteReference.copyText(for: note))
+    }
+
     /// 保存の層の実行を止める。戻り値を呼ぶと再開し、停止の終了を待つ
     private func hold(_ store: NoteStore) async -> () async -> Void {
         let (started, signal) = AsyncStream<Void>.makeStream()

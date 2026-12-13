@@ -15,6 +15,11 @@ enum NoteReference {
         return "Nota のメモ「\(displayTitle)」(id: \(id), uri: nota://notes/\(id))"
     }
 
+    /// ドラッグで渡す内容。他アプリがプレーンテキストとして受け取れるよう NSItemProvider で明示する
+    static func dragItemProvider(for note: Note) -> NSItemProvider {
+        NSItemProvider(object: copyText(for: note) as NSString)
+    }
+
     @MainActor
     static func copyToPasteboard(_ note: Note) {
         let text = copyText(for: note)
@@ -56,7 +61,9 @@ struct NoteSections: View {
                 if section.id != "pinned" || expanded {
                     ForEach(section.notes) { note in
                         row(note)
-                            .draggable(NoteReference.copyText(for: note))
+                            // Transferable の String ではなく NSItemProvider で渡す。macOS のドロップ先アプリ
+                            // （ターミナルや VS Code）へ plain text として確実に届けるため
+                            .onDrag { NoteReference.dragItemProvider(for: note) }
                             .contextMenu {
                                 copyReference(note)
                                 Divider()
