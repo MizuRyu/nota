@@ -1,10 +1,13 @@
 import Foundation
 import Observation
+import os
 import NotaModel
 import NotaStore
 
 @MainActor @Observable
 final class Library {
+    /// Instruments の Points of Interest で、画像の貼り付けから保存までの区間を測る
+    static let signposter = OSSignposter(subsystem: "nota", category: .pointsOfInterest)
     private(set) var notes: [Note] = []
     private(set) var folders: [String] = []
     var folderFilter = FolderFilter.all
@@ -255,9 +258,16 @@ final class Library {
     func importAttachment(_ data: Data, typeIdentifier: String, in session: EditSession,
                           insert: @escaping @MainActor (Attachment) -> Body?) {
         perform(in: session) { [self] store in
-            guard let attachment = await attempt({ try await store.importAttachment(data, typeIdentifier: typeIdentifier) }),
-                  let body = insert(attachment) else { return }
+            let interval = Self.signposter.beginInterval("importAttachment")
+            let imported = await attempt({ try await store.importAttachment(data, typeIdentifier: typeIdentifier) })
+            Self.signposter.endInterval("importAttachment", interval)
+            guard let attachment = imported, let body = insert(attachment) else { return }
             edit(body, in: session)
+            // why: 画像の挿入は、他の端末への反映を 1 秒待たせる理由がない。入力の連打ではないので、待たずに保存する
+            if session.isOpen {
+                autosave?.cancel()
+                save(session)
+            }
         }
     }
 
