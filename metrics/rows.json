@@ -587,6 +587,31 @@
     ]
   },
   {
+    "path": "sessions/issue-19/reviewer.json",
+    "agent": "reviewer",
+    "messages": 8,
+    "calls": 0,
+    "failed": 0,
+    "refused": 0,
+    "skills": [],
+    "reported": true,
+    "tools": {},
+    "acts": {},
+    "runs": [
+      {
+        "compactions": 0,
+        "ended": "2026-12-14T13:57:58Z",
+        "ended_because": "completed",
+        "iterations": 1,
+        "loop_recoveries": 0,
+        "messages": 8,
+        "seconds": 15,
+        "server_calls": {},
+        "started": "2026-12-14T13:57:43Z"
+      }
+    ]
+  },
+  {
     "path": "sessions/issue-2/atomaton.json",
     "agent": "atomaton",
     "messages": 6,
