@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MizuRyu/nota — issue trees</title>
+<style>
+  :root{
+    --ground:#F6F7F9; --paper:#FFFFFF; --line:#E5E8ED; --line-soft:#EEF0F3;
+    --ink:#15191F; --ink2:#5A6472; --ink3:#6B7280;
+    /* live work owns the colour; done recedes. Every state keeps a word. */
+    --run:#1D4ED8; --run-bg:#E9EFFD; --run-bar:#A9BEF2;
+    --need:#B42318; --need-bg:#FDECEA; --need-bar:#F0A79B;
+    --open:#0F7A48; --open-bg:#E7F4EC; --open-bar:#9CCFB5;
+    --done:#5A6472; --done-bg:#F1F2F4; --done-bar:#D5DAE2;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);font:13px/1.5 var(--sans)}
+  .wrap{max-width:1280px;margin:0 auto;padding:0 28px}
+
+  header.bar{background:var(--paper);border-bottom:1px solid var(--line)}
+  .bar-inner{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:18px 28px 15px}
+  .repo{font:11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink3)}
+  h1{margin:7px 0 0;font-size:21px;line-height:1.15;font-weight:600;letter-spacing:-.01em}
+  .bar-meta{text-align:right;font-size:11.5px;color:var(--ink3);line-height:1.7}
+  .bar-meta b{color:var(--ink2);font-weight:500;font-family:var(--mono)}
+
+  .summary{display:flex;align-items:center;gap:8px;padding:16px 0 14px;flex-wrap:wrap}
+  .count{display:inline-flex;align-items:center;gap:7px;padding:5px 11px 5px 9px;border:1px solid var(--line);
+         background:var(--paper);border-radius:999px;font-size:12px;color:var(--ink2)}
+  .count .n{font:600 12px/1 var(--mono);color:var(--ink)}
+  .count .pip{width:7px;height:7px;border-radius:50%}
+  .count.all{color:var(--ink);border-color:#C9CFD8;box-shadow:0 1px 2px rgba(16,24,40,.06)}
+  .lede{margin:0 0 12px;font-size:12px;color:var(--ink3)}
+
+  .tree{background:var(--paper);border:1px solid var(--line);border-radius:10px;margin-bottom:10px}
+  .row{display:grid;grid-template-columns:14px 86px minmax(0,1fr) 80px 250px 46px;align-items:center;gap:14px;
+       padding:9px 14px 9px 10px}
+  .row > .caret{grid-column:1}
+  .row > .state{grid-column:2}
+  .row > .issue{grid-column:3}
+  .row > .prog{grid-column:4}
+  .row > .prs{grid-column:5}
+  .row > .age{grid-column:6}
+  .row{border-top:1px solid var(--line-soft)}
+  .tree > details > summary.row{border-top:none}
+  .row.needs{background:#FFFCFB}
+  .row.root{padding-top:11px;padding-bottom:11px}
+  .row.root .ttl{font-size:14px;font-weight:600;letter-spacing:-.005em}
+
+  details.node{margin:0}
+  details.node > summary{list-style:none;cursor:pointer}
+  details.node > summary::-webkit-details-marker{display:none}
+  details.node > summary::marker{content:""}
+  .caret{position:relative;height:14px}
+  details.node > summary .caret::before{content:"";position:absolute;left:2px;top:4px;width:5px;height:5px;
+    border-right:1.5px solid #7A8291;border-bottom:1.5px solid #7A8291;transform:rotate(45deg);transition:transform .12s}
+  details.node:not([open]) > summary .caret::before{transform:rotate(-45deg)}
+  details.node > summary:hover .caret::before{border-color:var(--ink2)}
+
+  .state{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:5px;
+         font-size:11.5px;font-weight:500;white-space:nowrap;width:fit-content}
+  .state .pip{width:6px;height:6px;border-radius:50%;flex:none}
+  .state.needs{color:var(--need);background:var(--need-bg)}
+  .state.running{color:var(--run);background:var(--run-bg)}
+  .state.open{color:var(--open);background:var(--open-bg)}
+  .state.done{color:var(--done);background:var(--done-bg)}
+
+  .issue{display:flex;align-items:center;gap:9px;min-width:0}
+  .num{font:12px/1 var(--mono);color:var(--ink3);flex:none}
+  .row.root .num{color:var(--ink2)}
+  .ttl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .row.done .ttl{color:var(--ink2)}
+
+  .prog{display:flex;align-items:center;gap:7px}
+  .meter{display:flex;width:46px;height:6px;border-radius:3px;overflow:hidden;background:#E6E9ED;flex:none}
+  .meter i{display:block;height:100%}
+  .prog .t{font:11px/1 var(--mono);color:var(--ink3)}
+
+  .children{margin-left:22px;border-left:1px solid var(--line)}
+  .children .row{padding-left:14px}
+  .children .ttl{font-size:12.5px}
+  .children .children{margin-left:14px}
+
+  .prs{display:flex;gap:6px;flex-wrap:wrap}
+  .pr{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:5px;font-size:11.5px;
+      border:1px solid var(--line);color:var(--ink2);background:#fff;white-space:nowrap}
+  .pr .n{font:600 11px/1 var(--mono);color:var(--ink)}
+  .pr .mark{font-size:10px;line-height:1}
+  .pr.merged{border-color:#BFDCCB;color:#0F7A48;background:#F4FAF6}
+  .pr.merged .n{color:#0F7A48}
+  .pr.failing{border-color:#F0C3BC;color:var(--need);background:#FEF6F5}
+  .pr.failing .n{color:var(--need)}
+  .pr.draft{border-style:dashed}
+  .none{color:#CDD2DA;font-size:12px}
+
+  .age{font:11.5px/1 var(--mono);color:var(--ink3);text-align:right}
+
+  .fold{display:flex;align-items:center;gap:9px;padding:11px 14px;background:var(--paper);border:1px solid var(--line);
+        border-radius:10px;color:var(--ink2);font-size:12px}
+  .fold .tri{color:var(--ink3);font-size:10px}
+  .fold b{font-weight:600;color:var(--ink)}
+
+  @media (max-width: 1080px){
+    .wrap{padding:0 14px}
+    .bar-inner{flex-direction:column;align-items:flex-start;gap:7px;padding:14px 14px 12px}
+    .bar-meta{text-align:left}
+    .summary{padding:12px 0 10px}
+    .lede{margin-bottom:10px}
+    .row{grid-template-columns:14px auto minmax(0,1fr) auto;align-items:start;gap:3px 10px;padding:9px 12px 9px 10px}
+    .row > .caret{grid-column:1;grid-row:1;padding-top:5px}
+    .row > .state{grid-column:2;grid-row:1}
+    .row > .issue{grid-column:3;grid-row:1;align-items:baseline}
+    .row > .age{grid-column:4;grid-row:1}
+    .row > .prog{grid-column:2;grid-row:2;grid-column-end:4}
+    .row > .prs{grid-column:2;grid-row:3;grid-column-end:5}
+    .issue .ttl{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+    .children{margin-left:16px}
+    .children .row{padding-left:8px}
+    .children .children{margin-left:8px}
+  }
+
+  footer{margin:22px 0 44px;color:var(--ink3);font-size:11.5px;display:flex;gap:18px;flex-wrap:wrap;align-items:center}
+  .legend{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .legend i{width:7px;height:7px;border-radius:50%;display:inline-block}
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="wrap bar-inner">
+    <div>
+      <div class="repo">MizuRyu/nota</div>
+      <h1>Issue trees</h1>
+    </div>
+    <div class="bar-meta">
+      Updated 04:20 UTC · run <b>#2</b><br>
+      3 trees · 4 issues · 3 pull requests
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="summary">
+    <span class="count all">All <span class="n">4</span></span>
+    <span class="count"><span class="pip" style="background:var(--need)"></span>Needs you <span class="n">1</span></span>
+    <span class="count"><span class="pip" style="background:var(--run)"></span>Running <span class="n">2</span></span>
+    <span class="count"><span class="pip" style="background:var(--open)"></span>Open <span class="n">0</span></span>
+    <span class="count"><span class="pip" style="background:#A2AAB6"></span>Done <span class="n">1</span></span>
+  </div>
+  <p class="lede">One line is one issue and the pull request that delivers it; the bar counts that issue's own sub-issues. Fold a row by clicking it.</p>
+
+  <section class="tree">
+      <div class="row root">
+        <span class="caret"></span>
+        <span class="state needs"><span class="pip" style="background:var(--need)"></span>needs you</span>
+        <span class="issue"><span class="num">#4</span><span class="ttl">画像選択時、別のウィンドウで画像を開くのではなく、アプリケーションの中でダイアログ表示できるようにしたい</span></span>
+        <span class="prog"></span>
+        <span class="prs"><span class="prs"><span class="pr merged"><span class="mark">✓</span><span class="n">#7</span>merged</span></span></span>
+        <span class="age">13h</span>
+      </div>
+  </section>
+  <section class="tree">
+      <div class="row root">
+        <span class="caret"></span>
+        <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
+        <span class="issue"><span class="num">#3</span><span class="ttl">画像ペースト時のパフォーマンス改善</span></span>
+        <span class="prog"></span>
+        <span class="prs"><span class="prs"><span class="pr merged"><span class="mark">✓</span><span class="n">#5</span>merged</span></span></span>
+        <span class="age">1m</span>
+      </div>
+  </section>
+  <section class="tree">
+      <div class="row root">
+        <span class="caret"></span>
+        <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
+        <span class="issue"><span class="num">#6</span><span class="ttl">スレッドのD&amp;Dペースト</span></span>
+        <span class="prog"></span>
+        <span class="prs"><span class="prs"><span class="pr failing"><span class="mark">✗</span><span class="n">#8</span>checks failing</span></span></span>
+        <span class="age">13h</span>
+      </div>
+  </section>
+  <div class="fold">
+    <span class="tri">▸</span>
+    <span><b>1 done issues</b> folded away · the most recent, <span style="font-family:var(--mono)">#2</span> Atomaton 初回疎通確認（claude-code provider）, 20h ago</span>
+  </div>
+
+  <footer>
+    <div class="legend">
+      <span><i style="background:var(--need)"></i>needs you</span>
+      <span><i style="background:var(--run)"></i>running</span>
+      <span><i style="background:var(--open)"></i>open</span>
+      <span><i style="background:#A2AAB6"></i>done</span>
+    </div>
+    <span>Generated by Atomaton at the start and end of every run · issues and pull requests as of 04:20 UTC</span>
+  </footer>
+</main>
+</body>
+</html>
