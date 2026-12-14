@@ -4,9 +4,9 @@
 
 # Nota
 
-Apple 純正「メモ」は AI エージェントから扱いづらいため、同じ機能・使用感を踏襲して作った macOS / iOS 向けメモアプリです。
+普段使いの Apple 純正「メモ」を、そのまま AI エージェントから扱えるようにするために作った macOS / iOS 向けメモアプリです。
 
-保存ごとの Markdown 書き出しと MCP サーバーを内蔵しており、普段どおりメモを取りながら AI エージェントから検索・参照・編集できます。
+Apple 純正「メモ」には公式 API や Markdown 出力がなく、エージェントから読み書きするには AppleScript 経由で HTML を操作するなど手間がかかります。Nota は純正「メモ」の機能と使用感を踏襲しつつ、ローカルへの Markdown 自動書き出しと MCP サーバーを内蔵することで、普段どおりメモを取りながら AI エージェントから検索・参照・編集できるようにしています。
 
 ## 主な機能
 
@@ -22,6 +22,7 @@ Apple 純正「メモ」は AI エージェントから扱いづらいため、�
 
 - macOS 14.0+ / iOS 17.0+
 - Xcode 16+ (Swift 6.0) / [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+- Apple Developer Program（Mac と iPhone 間の iCloud 同期を使う場合のみ必要）
 
 ## ビルド
 
@@ -34,7 +35,7 @@ xcodebuild -project Nota.xcodeproj -scheme Nota-macOS -configuration Release -de
 open build/Build/Products/Release/Nota.app
 ```
 
-iCloud 同期を有効にする場合は `App/Signing.xcconfig.example` を `App/Signing.xcconfig` にコピーして `DEVELOPMENT_TEAM` を設定し、`cd App && xcodegen generate` 後に Xcode から `Nota-macOS` / `Nota-iOS` をビルドします。
+Mac と iPhone 間で iCloud 同期を使う場合は、有料の Apple Developer Program への加入が必要です（無料アカウントでは CloudKit 同期の署名を行えません）。`App/Signing.xcconfig.example` を `App/Signing.xcconfig` にコピーして `DEVELOPMENT_TEAM` を設定し、`cd App && xcodegen generate` 後に Xcode から `Nota-macOS` / `Nota-iOS` をビルドします。
 
 ### MCP サーバー (`nota-mcp`)
 
