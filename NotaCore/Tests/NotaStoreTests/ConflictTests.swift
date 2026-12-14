@@ -46,6 +46,16 @@ struct ConflictTests {
         #expect(try await store.pendingItems() == [.note(copyID)])
     }
 
+    @Test("リモート由来のメモは parent_id を保存する")
+    func serverNoteKeepsParent() async throws {
+        let store = try workspace.open()
+        let parent = NoteID()
+        let server = Note(id: id, body: text("サーバー"), revision: RevisionID(), createdAt: date, modifiedAt: date,
+                          parentID: parent)
+        #expect(try await store.applyServer(server, systemFields: systemFields) == .tookServer)
+        #expect(try await store.note(id)?.parentID == parent)
+    }
+
     @Test("衝突の複製は、元のメモの parent_id を引き継ぐ")
     func copyKeepsParent() async throws {
         let store = try workspace.open()
