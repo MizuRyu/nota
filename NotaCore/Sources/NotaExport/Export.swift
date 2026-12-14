@@ -42,7 +42,17 @@ extension NoteStore {
         for directory in [root, notesDirectory, attachmentsDirectory] { try ownerOnly(directory, 0o700) }
         try ownerOnly(root.appending(path: marker), 0o600)
 
-        let notes = try notes()
+        let stored = try notes()
+        // 内部リンクの表示名は、書き出すメモの現在のタイトルで差し込む。Markdown と索引の両方が同じ本文を使う
+        let bodies = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0.body) })
+        let notes = stored.map { note in
+            var note = note
+            note.body = Body(note.body.runs.map { run -> Run in
+                guard case .link(let text, let url) = run else { return run }
+                return .link(text: NoteLink.displayTitle(of: url, storedText: text) { bodies[$0] }, url: url)
+            })
+            return note
+        }
         var written = 0
         var attachmentNames: [AttachmentID: String] = [:]
         for id in Set(notes.flatMap(\.body.attachmentIDs)) {

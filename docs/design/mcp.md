@@ -22,8 +22,9 @@
 | `isPinned: Bool` | `is_pinned INTEGER NOT NULL`、0 または 1 | `pinned: true`。false はキー省略 | `is_pinned`、真偽値 |
 | `folder: String?` | `folder TEXT` | `folder` | `folder` |
 | `agentFlag: String?` | `agent_flag TEXT` | `agent_flag` | `agent_flag`、例 `label1` |
+| `parentID: NoteID?` | `parent_id TEXT` | `parent: nota://notes/<id>` | `parent_id`、UUID |
 
-未設定は SQL の NULL、front matter のキー省略、MCP の `null` に対応する。文字列は YAML で安全に引用する。フォルダは分類名であり、ファイルパスには使用しない。`revision` を追加するエクスポートは `meta.schema_version` を 2 から 3 に更新する。サーバーは対応する版と必須列を検査する。旧索引を空のキューと解釈せず、アプリの更新と再エクスポートを案内する。
+未設定は SQL の NULL、front matter のキー省略、MCP の `null` に対応する。文字列は YAML で安全に引用する。フォルダは分類名であり、ファイルパスには使用しない。`revision` を追加するエクスポートは `meta.schema_version` を 2 から 3 に更新した。`parent_id` 列と `edge` 表を追加したエクスポートは 4 にする。サーバーは対応する版と必須列を検査する。旧索引を空のキューと解釈せず、アプリの更新と再エクスポートを案内する。
 
 一覧と検索は短い読み取りトランザクションで `meta.exported_at` と行を取得する。本文参照はその行の ID と版を Markdown の front matter と照合する。ファイル欠落、版不一致の場合はトランザクションを終了し、索引から一度だけ再取得する。再取得で行がなければ `NOT_FOUND`、不整合が継続すれば `EXPORT_INCONSISTENT`。異なる版の本文とメタデータを一つのメモとして返さない。保存後の自動エクスポートには通常 2 秒の待機時間があり、失敗時はさらに遅延する。
 
@@ -56,9 +57,10 @@
 | `nota_search_notes` | `query:string, limit?, offset?` | `Page<Summary>` | 空文字と空白だけの検索語を拒否。下記の部分一致検索 |
 | `nota_read_note` | `id:UUID` | `{note:Summary, markdown:string, exported_at:time}` | front matter を含むファイル全体を UTF-8 で返す |
 | `nota_list_folders` | `limit?, offset?` | `Page<{folder:string,count:integer}>` | `folder IS NOT NULL` を集計し、フォルダ名のバイナリ昇順で返す |
+| `nota_list_backlinks` | `id:UUID, limit?, offset?` | `Page<Summary & {relations:("link"\|"parent")[]}>` | 索引の `edge` 表だけを引き、`dst_id = id` の辺を持つメモを返す。`link` は本文の `nota://notes/<id>` のリンク、`parent` は `parent_id`。同じメモからの複数の種別は 1 件にまとめて `relations` に両方を昇順で並べる。`id` が索引に無ければ `NOT_FOUND`。切り出されたメモ（子）は `relations` に `parent` を含む項目として探す。専用の子取得ツールは無い |
 | `nota_list_agent_queue` | `agent_flag?:string, limit?, offset?` | `Page<Summary>` | `agent_flag IS NOT NULL` が未処理。指定時はその値だけを返す。取得時に確保・消費しない |
 
-`Summary` は `{id, revision, title:string, created:time, modified:time, conflict_of:UUID/null, is_pinned:boolean, folder:string/null, agent_flag:string/null, uri:string}`。一覧は削除済みを除外し、`modified DESC, id ASC` の順とする。`Page<T>` は `{items:T[], next_offset:integer/null, exported_at:time}`。`limit` は整数 1〜100、既定 50。`offset` は非負整数、既定 0。ページ間でエクスポートが変化した場合は先頭から再取得する。全五操作は副作用がなく、同じエクスポートを参照する限り冪等である。
+`Summary` は `{id, revision, title:string, created:time, modified:time, conflict_of:UUID/null, is_pinned:boolean, folder:string/null, agent_flag:string/null, parent_id:UUID/null, uri:string}`。一覧は削除済みを除外し、`modified DESC, id ASC` の順とする。`Page<T>` は `{items:T[], next_offset:integer/null, exported_at:time}`。`limit` は整数 1〜100、既定 50。`offset` は非負整数、既定 0。ページ間でエクスポートが変化した場合は先頭から再取得する。全読み取り操作は副作用がなく、同じエクスポートを参照する限り冪等である。
 
 検索語は単一のリテラルとする。Unicode スカラー値で 3 文字以上なら SQLite FTS5 `trigram` の `note_fts MATCH ?` を使用し、`id` で `note` と結合する。語を二重引用符で囲み、内部の二重引用符を二重化して FTS 演算子の解釈を防止する。1〜2 文字では `instr(note.body, ?) > 0` を使用する。全クエリで値をバインドする。短語の照合は `instr` の仕様に従い、大文字小文字や全角半角の同一視を保証しない。
 

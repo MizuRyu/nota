@@ -52,11 +52,14 @@ id: 0b8f6c1e-…
 created: 2026-11-28T02:04:04.123Z
 modified: 2026-11-28T02:10:00.000Z
 conflict_of: 7d1c…
+parent: nota://notes/3a9e…
 ---
 本文
 ```
 
 - `conflict_of` は衝突の複製だけに出力する。
+- `parent` は切り出して作成したメモ（`parentID` を持つメモ）だけに出力する。
+- `Run.link` が `nota://notes/<id>` で、書き出すメモに解決できる場合、表示文字列にはリンクに保存した文字列ではなくリンク先の現在のタイトル（`NoteLink.displayTitle`）を使う。索引の `title`・`body` にも同じ文字列を使う。
 - `Run.text` は、CommonMark が記法として解釈する文字の前に `\` を付与する。対象は、位置に関係なく `\`、`` ` ``、`*`、`_`、`[`、`]`、`<`、`>`、`&`、`|`、`~`、`!` である。`!` は、テキストの末尾にあると直後のリンクを画像の記法にする。行の先頭の空白の後にある `#`、`+`、`-`、`=` と、行の先頭の数字の列に続く `.` と `)` も対象にする。改行は変更しない。
 - `Run.link` は、表示文字列が URL と等しい場合も含めて `[表示文字列](<URL>)` にする。表示文字列は `Run.text` と同じ規則でエスケープする。山括弧で囲む宛先は文字参照を解釈するので、URL の中の `&` は `&amp;` にする。URL の中の空白と山括弧は、`URL` の型が符号化済みである。自動リンクの記法は、文字参照の解釈がパーサーで異なるので使用しない。
 - `Run.image` は `![](../attachments/<ID>.<拡張子>)` にする。実体が未受信の場合は、画像の記法を出力せず `<!-- missing-attachment: <ID> -->` を出力する。
@@ -71,10 +74,21 @@ CREATE TABLE note (
   body        TEXT NOT NULL,      -- Body.searchText
   created     TEXT NOT NULL,      -- ISO 8601
   modified    TEXT NOT NULL,
-  conflict_of TEXT
+  conflict_of TEXT,
+  parent_id   TEXT                -- 切り出し元のメモの ID
 ) STRICT;
 CREATE VIRTUAL TABLE note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
+
+-- 書き出したメモ同士の関係。src_id のメモが dst_id のメモを指す
+CREATE TABLE edge (
+  src_id TEXT NOT NULL,
+  dst_id TEXT NOT NULL,
+  kind   TEXT NOT NULL,           -- 'link'（本文の nota://notes/<id>）または 'parent'（parent_id）
+  PRIMARY KEY (src_id, dst_id, kind)
+) STRICT, WITHOUT ROWID;
 ```
+
+`edge` は `note` と同じトランザクションで全部を作り直す。削除済みメモは `note` にも `edge` にも無く、削除済みメモへの辺、自己リンクも作らない。同じリンクが本文に複数あっても 1 行にする。`meta.schema_version` は `"4"` である。
 
 FTS5 の `trigram` は 3 文字未満の検索語で 0 件を返す。読み取る側は、3 文字未満の検索語では `note` の `body` に対する `instr` を使用する。この規則を `index.sqlite` の中の表 `meta` の行 `search_hint` にも文字列で保存し、読み取る側が索引だけから規則を取得できるようにする。
 
@@ -97,6 +111,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;  -- schema
 | E09 | 衝突の複製は独立したファイルになり、front matter の `conflict_of` と索引の `conflict_of` が元のメモの ID である |
 | E10 | 別の SQLite の接続が `index.sqlite` を読み取り専用で開き、3 文字以上の日本語の検索語で `note_fts` から、2 文字の検索語で `instr` から、メモの ID と Markdown のパスを取得できる。パスのファイルが存在する |
 | E11 | 再実行の後の `index.sqlite` に、削除したメモの行が無く、`-wal` と `-shm` のファイルが存在しない |
+| E13 | 本文のリンクと `parent_id` から `edge` が作られ（`link`・`parent`・両方）、削除済みメモの辺が無い。front matter に `parent` が出力され、内部リンクの表示名が現在のタイトルになる |
 | E12 | 書き出しの形式と一致しない名前のファイルと、名前が一致するディレクトリは削除されない |
 | E13 | 書き出しの印が無く、既存の項目がある出力先は拒否され、何も変更されない |
 | E14 | 本文の途中に NUL があっても、索引の本文は後続の文字を保持する |
