@@ -1,5 +1,13 @@
 import Foundation
 
+/// エージェントがメモに書き戻す対応状況。ラベル（agentFlag）とは独立に保持する
+public enum AgentStatus: String, CaseIterable, Sendable {
+    case investigating
+    case working
+    case needsAnswer = "needs_answer"
+    case done
+}
+
 public struct ConflictOrigin: Equatable, Sendable {
     public let originalID: NoteID
     public let baseRevision: RevisionID?
@@ -26,10 +34,14 @@ public struct Note: Equatable, Sendable, Identifiable {
     public var isPinned: Bool
     public var folder: String?
     public var agentFlag: String?
+    public var agentStatus: AgentStatus?
+    /// 対応したエージェントのセッションを指す URL 文字列
+    public var sessionLink: String?
 
     public init(id: NoteID, body: Body, revision: RevisionID, createdAt: Date, modifiedAt: Date,
                 deletedAt: Date? = nil, conflict: ConflictOrigin? = nil,
-                isPinned: Bool = false, folder: String? = nil, agentFlag: String? = nil) {
+                isPinned: Bool = false, folder: String? = nil, agentFlag: String? = nil,
+                agentStatus: AgentStatus? = nil, sessionLink: String? = nil) {
         self.id = id
         self.body = body
         self.revision = revision
@@ -40,6 +52,8 @@ public struct Note: Equatable, Sendable, Identifiable {
         self.isPinned = isPinned
         self.folder = folder
         self.agentFlag = agentFlag
+        self.agentStatus = agentStatus
+        self.sessionLink = sessionLink
     }
 }
 

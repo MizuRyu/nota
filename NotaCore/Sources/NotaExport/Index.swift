@@ -24,6 +24,8 @@ private let schema = """
       is_pinned   INTEGER NOT NULL,
       folder      TEXT,
       agent_flag  TEXT,
+      agent_status TEXT,
+      session_link TEXT,
       revision    TEXT NOT NULL
     ) STRICT;
     CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
@@ -41,17 +43,18 @@ func writeIndex(of notes: [Note], to root: URL) throws {
     for note in notes {
         let id = note.id.description
         try database.run("""
-            INSERT INTO note (id, path, title, body, created, modified, conflict_of, is_pinned, folder, agent_flag, revision)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO note (id, path, title, body, created, modified, conflict_of, is_pinned, folder, agent_flag, agent_status, session_link, revision)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
             id, "notes/\(id).md", note.body.title, note.body.searchText,
             iso8601(note.createdAt), iso8601(note.modifiedAt), note.conflict?.originalID.description,
-            note.isPinned ? "1" : "0", note.folder, note.agentFlag, note.revision.description,
+            note.isPinned ? "1" : "0", note.folder, note.agentFlag,
+            note.agentStatus?.rawValue, note.sessionLink, note.revision.description,
         ])
         try database.run("INSERT INTO note_fts (id, title, body) VALUES (?, ?, ?)",
                          [id, note.body.title, note.body.searchText])
     }
-    for (key, value) in [("schema_version", "3"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
+    for (key, value) in [("schema_version", "4"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
         try database.run("INSERT INTO meta (key, value) VALUES (?, ?)", [key, value])
     }
     try database.execute("COMMIT")

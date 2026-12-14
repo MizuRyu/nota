@@ -16,6 +16,8 @@ public enum NoteRecord {
         record["isPinned"] = Int64(note.isPinned ? 1 : 0)
         record["folder"] = note.folder
         record["agentFlag"] = note.agentFlag
+        record["agentStatus"] = note.agentStatus?.rawValue
+        record["sessionLink"] = note.sessionLink
         record["conflictOriginalID"] = note.conflict?.originalID.description
         record["conflictBaseRevision"] = note.conflict?.baseRevision?.description
         record["conflictServerRevision"] = note.conflict?.serverRevision.description
@@ -45,7 +47,9 @@ public enum NoteRecord {
                     modifiedAt: modifiedAt,
                     deletedAt: record["deletedAt"] as? Date,
                     conflict: conflict, isPinned: (record["isPinned"] as? NSNumber)?.boolValue ?? false,
-                    folder: record["folder"] as? String, agentFlag: record["agentFlag"] as? String)
+                    folder: record["folder"] as? String, agentFlag: record["agentFlag"] as? String,
+                    agentStatus: (record["agentStatus"] as? String).flatMap(AgentStatus.init(rawValue:)),
+                    sessionLink: record["sessionLink"] as? String)
     }
 }
 

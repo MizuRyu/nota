@@ -9,6 +9,8 @@ public enum AgentWrite: Equatable, Sendable {
     case append(id: NoteID, baseRevision: RevisionID, text: String)
     /// 外側の nil は変更なし、.some(nil) は値を消去する
     case setMetadata(id: NoteID, baseRevision: RevisionID, isPinned: Bool?, folder: String??, agentFlag: String??)
+    /// 対応状況とセッションリンクの更新。外側の nil は変更なし、.some(nil) は解除
+    case setStatus(id: NoteID, baseRevision: RevisionID, status: AgentStatus??, link: String??)
 }
 
 public struct AgentWriteResult: Equatable, Sendable {
@@ -81,6 +83,11 @@ extension NoteStore {
             let note = try live(id, at: base)
             let updated = try applyMetadata(to: note, isPinned: isPinned, folder: folder, agentFlag: agentFlag, at: date)
             return try result(updated.revision == note.revision ? .unchanged : .saved, of: id)
+        case .setStatus(let id, let base, let status, let link):
+            let note = try live(id, at: base)
+            let updated = try applyMetadata(to: note, isPinned: nil, folder: nil, agentFlag: nil,
+                                            agentStatus: status, sessionLink: link, at: date)
+            return try result(updated.revision == note.revision ? .unchanged : .saved, of: id)
         }
     }
 
@@ -118,7 +125,16 @@ extension AgentWrite {
             }
             try Self.check(folder ?? nil, "folder")
             try Self.check(agentFlag ?? nil, "agent_flag")
+        case .setStatus(_, _, let status, let link):
+            guard status != nil || link != nil else { throw .invalidArgument("status、link のいずれかを指定してください") }
+            if let link = link ?? nil { try Self.checkLink(link) }
         }
+    }
+
+    private static func checkLink(_ link: String) throws(AgentWriteError) {
+        guard !link.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || $0.properties.isWhitespace }),
+              link.utf8.count <= 2048, let url = URL(string: link), url.scheme != nil
+        else { throw .invalidArgument("link は空白と制御文字を含まない 2048 バイト以内のスキーム付き URL にしてください") }
     }
 
     private static func check(_ value: String?, _ name: String) throws(AgentWriteError) {
@@ -145,6 +161,10 @@ extension AgentWrite {
             if let isPinned { fields["is_pinned"] = isPinned }
             if let folder { fields["folder"] = folder ?? NSNull() }
             if let agentFlag { fields["agent_flag"] = agentFlag ?? NSNull() }
+        case .setStatus(let id, let base, let status, let link):
+            fields = ["tool": "nota_set_status", "id": id.description, "base_revision": base.description]
+            if let status { fields["status"] = status?.rawValue ?? NSNull() }
+            if let link { fields["link"] = link ?? NSNull() }
         }
         // 文字列、真偽値、null だけの辞書は、JSON に必ず直列化できる
         let canonical = try! JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
