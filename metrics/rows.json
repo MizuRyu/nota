@@ -122,6 +122,42 @@
     ]
   },
   {
+    "path": "sessions/issue-13/reviewer.json",
+    "agent": "reviewer",
+    "messages": 10,
+    "calls": 0,
+    "failed": 0,
+    "refused": 0,
+    "skills": [],
+    "reported": true,
+    "tools": {},
+    "acts": {},
+    "runs": [
+      {
+        "compactions": 0,
+        "ended": "2026-12-14T06:31:41Z",
+        "ended_because": "completed",
+        "iterations": 1,
+        "loop_recoveries": 0,
+        "messages": 8,
+        "seconds": 31,
+        "server_calls": {},
+        "started": "2026-12-14T06:31:10Z"
+      },
+      {
+        "compactions": 0,
+        "ended": "2026-12-14T06:31:51Z",
+        "ended_because": "completed",
+        "iterations": 1,
+        "loop_recoveries": 0,
+        "messages": 10,
+        "seconds": 9,
+        "server_calls": {},
+        "started": "2026-12-14T06:31:42Z"
+      }
+    ]
+  },
+  {
     "path": "sessions/issue-16/engineer.json",
     "agent": "engineer",
     "messages": 5,
