@@ -121,7 +121,7 @@
   {
     "path": "sessions/issue-3/reviewer.json",
     "agent": "reviewer",
-    "messages": 8,
+    "messages": 17,
     "calls": 0,
     "failed": 0,
     "refused": 0,
@@ -140,6 +140,17 @@
         "seconds": 30,
         "server_calls": {},
         "started": "2026-12-13T15:13:31Z"
+      },
+      {
+        "compactions": 0,
+        "ended": "2026-12-14T04:29:07Z",
+        "ended_because": "completed",
+        "iterations": 1,
+        "loop_recoveries": 0,
+        "messages": 17,
+        "seconds": 30,
+        "server_calls": {},
+        "started": "2026-12-14T04:28:37Z"
       }
     ]
   },
