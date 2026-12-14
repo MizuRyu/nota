@@ -44,6 +44,10 @@ let migrations = [
       conflict_of TEXT
     ) STRICT;
     """,
+    """
+    ALTER TABLE note ADD COLUMN agent_status TEXT;
+    ALTER TABLE note ADD COLUMN session_link TEXT;
+    """,
 ]
 
 /// コードより新しい版のファイルには何も書き込まずに拒否する

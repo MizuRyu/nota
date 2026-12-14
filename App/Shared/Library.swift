@@ -307,9 +307,13 @@ final class Library {
             // why: 本文が同じなので、画面のメタデータの変更と同じく下書きを残して保存の基準だけを進め、複製にしない。
             // 再送は記録済みの古い版を返すので、現在の版と一致する場合だけ進める。別の更新の版に進めると、下書きがその本文を置換する。
             // 確定済みの操作を失敗として応答しないよう、読み取りの失敗では進めないだけにする
-            if case .setMetadata(let id, let base, _, _, _) = operation, result.status == .saved,
-               let session = sessions[id], session.revision == base,
-               let note = try? await store.note(id), note.revision == result.revision {
+            let target: (id: NoteID, base: RevisionID)? = switch operation {
+            case .setMetadata(let id, let base, _, _, _), .setStatus(let id, let base, _, _): (id, base)
+            default: nil
+            }
+            if let target, result.status == .saved,
+               let session = sessions[target.id], session.revision == target.base,
+               let note = try? await store.note(target.id), note.revision == result.revision {
                 didLoad(note, in: session)
             }
             return result

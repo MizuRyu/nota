@@ -220,6 +220,9 @@ enum MCPRequest {
             .update(id: try arguments.id(), baseRevision: try arguments.baseRevision(), text: try arguments.string("text"))
         case "nota_append_note":
             .append(id: try arguments.id(), baseRevision: try arguments.baseRevision(), text: try arguments.string("text"))
+        case "nota_set_status":
+            .setStatus(id: try arguments.id(), baseRevision: try arguments.baseRevision(),
+                       status: try arguments.status(), link: try arguments.nullableString("link"))
         default:
             .setMetadata(id: try arguments.id(), baseRevision: try arguments.baseRevision(),
                          isPinned: try arguments.bool("is_pinned"), folder: try arguments.nullableString("folder"),
@@ -233,6 +236,8 @@ enum MCPRequest {
             "nota_create_note": (["request_id", "text", "is_pinned", "folder", "agent_flag"], ["request_id", "text"]),
             "nota_update_note": (["request_id", "id", "base_revision", "text"], ["request_id", "id", "base_revision", "text"]),
             "nota_append_note": (["request_id", "id", "base_revision", "text"], ["request_id", "id", "base_revision", "text"]),
+            "nota_set_status": (["request_id", "id", "base_revision", "status", "link"],
+                                ["request_id", "id", "base_revision", "status"]),
             "nota_set_metadata": (["request_id", "id", "base_revision", "is_pinned", "folder", "agent_flag"],
                                   ["request_id", "id", "base_revision"]),
         ]
@@ -260,6 +265,16 @@ enum MCPRequest {
             if value is NSNull { return .some(nil) }
             guard let string = value as? String else { throw .invalidArgument("\(key) は文字列か null にしてください") }
             return .some(string)
+        }
+
+        /// 空文字列と null は解除。4 値以外は INVALID_ARGUMENT
+        func status() throws(Failure) -> AgentStatus?? {
+            guard let value = try nullableString("status") else { return nil }
+            guard let raw = value, !raw.isEmpty else { return .some(nil) }
+            guard let status = AgentStatus(rawValue: raw) else {
+                throw .invalidArgument("status は investigating、working、needs_answer、done のいずれか、または解除する場合は空文字列か null にしてください")
+            }
+            return .some(status)
         }
 
         func bool(_ key: String) throws(Failure) -> Bool? {

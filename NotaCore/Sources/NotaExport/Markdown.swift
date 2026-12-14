@@ -8,6 +8,8 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) 
     if note.isPinned { document += "pinned: true\n" }
     if let folder = note.folder { document += "folder: \(yamlString(folder))\n" }
     if let flag = note.agentFlag { document += "agent_flag: \(yamlString(flag))\n" }
+    if let status = note.agentStatus { document += "agent_status: \(status.rawValue)\n" }
+    if let link = note.sessionLink { document += "session_link: \(yamlString(link))\n" }
     document += "---\n"
     for run in note.body.runs {
         switch run {
