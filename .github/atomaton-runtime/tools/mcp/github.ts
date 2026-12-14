@@ -18163,44 +18163,6 @@ function resolveRepoSlug() {
   return;
 }
 
-// src/shared/tool-output.ts
-var TOOL_OUTPUT_BUDGET = 8000;
-var TOOL_OUTPUT_BACKSTOP = TOOL_OUTPUT_BUDGET * 2;
-function capText(text, budget = TOOL_OUTPUT_BUDGET, keep = "head") {
-  if (text.length <= budget)
-    return { text, dropped: 0 };
-  const note = (where, howMany) => `
-
-[${howMany} characters ${where}; ${budget} shown]
-
-`;
-  const room = budget - note("dropped from the middle", text.length).length;
-  const dropped = text.length - room;
-  if (room <= 0)
-    return { text: keep === "tail" ? text.slice(-budget) : text.slice(0, budget), dropped: text.length - budget };
-  if (keep === "tail") {
-    return { text: note("dropped from the start", dropped).trimStart() + text.slice(-room), dropped };
-  }
-  if (keep === "head") {
-    return { text: text.slice(0, room) + note("dropped from the end", dropped).trimEnd(), dropped };
-  }
-  const head = Math.floor(room / 4);
-  const tail = room - head;
-  return { text: text.slice(0, head) + note("dropped from the middle", dropped) + text.slice(-tail), dropped };
-}
-function fitItems(items, budget = TOOL_OUTPUT_BUDGET) {
-  const kept = [];
-  let used = 0;
-  for (const item of items) {
-    const length = JSON.stringify(item).length + 1;
-    if (used + length > budget && kept.length > 0)
-      break;
-    kept.push(item);
-    used += length;
-  }
-  return { kept, omitted: items.length - kept.length };
-}
-
 // src/adapters/runner/run-node.ts
 function nodeType() {
   const raw = (process.env.TYPE ?? "").trim().toLowerCase();
@@ -18433,8 +18395,6 @@ var OPEN_BASE_EDIT_PR_SCHEMA = objectType({
   body: stringType().optional().describe("Why the change is right, in your own words, appended to the pull request body below the list of files. " + "The tool writes the header, the reviewer line and the file list itself."),
   reviewer: stringType().optional().describe("Which agent reviews this pull request once CI passes. Defaults to 'reviewer'; an empty name writes no " + "reviewer line, and a person is then told the pull request is waiting. A name with no agent definition " + "is refused, and the error lists the agents that have one.")
 });
-var PER_ITEM_BUDGET = Math.floor(TOOL_OUTPUT_BUDGET / 5);
-var MIN_COMMENT_BUDGET = 400;
 function pick2(source, keys) {
   if (typeof source !== "object" || source === null)
     return {};
@@ -18725,7 +18685,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -22176,6 +22136,46 @@ function endingIdentity() {
     ...Number.isFinite(run) && run > 0 ? { run } : {}
   };
 }
+
+// src/shared/tool-output.ts
+var TOOL_OUTPUT_BUDGET = 8000;
+var TOOL_OUTPUT_BACKSTOP = TOOL_OUTPUT_BUDGET * 2;
+function capText(text, budget = TOOL_OUTPUT_BUDGET, keep = "head") {
+  if (text.length <= budget)
+    return { text, dropped: 0 };
+  const note = (where, howMany) => `
+
+[${howMany} characters ${where}; ${budget} shown]
+
+`;
+  const room = budget - note("dropped from the middle", text.length).length;
+  const dropped = text.length - room;
+  if (room <= 0)
+    return { text: keep === "tail" ? text.slice(-budget) : text.slice(0, budget), dropped: text.length - budget };
+  if (keep === "tail") {
+    return { text: note("dropped from the start", dropped).trimStart() + text.slice(-room), dropped };
+  }
+  if (keep === "head") {
+    return { text: text.slice(0, room) + note("dropped from the end", dropped).trimEnd(), dropped };
+  }
+  const head = Math.floor(room / 4);
+  const tail = room - head;
+  return { text: text.slice(0, head) + note("dropped from the middle", dropped) + text.slice(-tail), dropped };
+}
+function fitItems(items, budget = TOOL_OUTPUT_BUDGET) {
+  const kept = [];
+  let used = 0;
+  for (const item of items) {
+    const length = JSON.stringify(item).length + 1;
+    if (used + length > budget && kept.length > 0)
+      break;
+    kept.push(item);
+    used += length;
+  }
+  return { kept, omitted: items.length - kept.length };
+}
+var PER_ITEM_BUDGET = Math.floor(TOOL_OUTPUT_BUDGET / 5);
+var MIN_COMMENT_BUDGET = 400;
 
 // src/domain/work/comment-range.ts
 var DEFAULT_COMMENT_WINDOW = 5;

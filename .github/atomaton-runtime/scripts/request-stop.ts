@@ -789,7 +789,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -2019,6 +2019,33 @@ function readAskState(repo, number, probeId) {
     probeVisible: probe === undefined ? undefined : comments.some((comment) => String(comment.id) === probe),
     comments: shapedThread(entries, readers).comments
   };
+}
+
+// src/adapters/github/agent-on-issue.ts
+function agentNamedBy(entry) {
+  if (entry.quoted === true)
+    return "";
+  const reported = entry.isHuman ? undefined : AGENT_TAG.readProse(entry.body);
+  if (reported !== undefined)
+    return reported;
+  if (entry.isHuman && entry.authorIsMember !== true)
+    return "";
+  return parseCommentCommand(proseOnly(entry.body)).agent;
+}
+function mostRecentAgent(comments) {
+  for (let i = comments.length - 1;i >= 0; i--) {
+    const named = agentNamedBy(shapeComment(comments[i]));
+    if (named !== "")
+      return named;
+  }
+  return "";
+}
+function mostRecentAgentOn(repo, number) {
+  try {
+    return mostRecentAgent(listComments(repo, number));
+  } catch {
+    return "";
+  }
 }
 // src/adapters/github/node-lock.ts
 function standingAskOn(repo, number, presence, excludeCommentId) {
@@ -3645,11 +3672,12 @@ function parkExit(openClaim) {
     return;
   return { ask: openClaim.ask, run: 0 };
 }
-function parkEndedNotice(park) {
+function parkEndedNotice(park, agent) {
+  const wording = agent === "" ? "Atomaton: the turn this node's agent parked on its subtree came back to you \u2014 your stop ended the park. " + "Nothing is running on this node. Comment again to start new work." : `Atomaton: stopped. Nothing is running here now. Comment \`/${agent}\` to start it again.`;
   return [
     LLM_CONTEXT_TAG.write("exclude"),
     ENDED_TAG.write({ verb: "stopped", answers: park.ask, run: 0 }),
-    "Atomaton: the turn this node's agent parked on its subtree came back to you \u2014 your stop ended the park. " + "Nothing is running on this node. Comment again to start new work."
+    wording
   ].join(`
 `);
 }
@@ -3734,6 +3762,7 @@ function main() {
     console.error(`::warning::could not read the thread on #${number}, so a parked turn could not be ended by this stop: ${e}`);
     park = undefined;
   }
+  const parkedAgent = park === undefined ? "" : mostRecentAgentOn(repo, Number(number));
   let stranded;
   if (park === undefined) {
     try {
@@ -3773,7 +3802,7 @@ function main() {
     }
   }
   if (park !== undefined) {
-    const ending = gh("issue", "comment", String(number), "--body", parkEndedNotice(park));
+    const ending = gh("issue", "comment", String(number), "--body", parkEndedNotice(park, parkedAgent));
     if (ending.code !== 0) {
       console.error(`::error::could not post the ending on #${number}, so the park still holds the node: ${ending.stderr || ending.stdout}`);
       failed = true;

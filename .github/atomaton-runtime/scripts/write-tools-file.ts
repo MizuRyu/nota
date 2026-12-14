@@ -31,7 +31,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -43,7 +43,8 @@ var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
 var BUILT_FROM = [
   [USER_ROOT, "content"],
   [SCRIPTS_DIR, "entrypoints/machinery"],
-  [TOOLS_DIR, "entrypoints/tools"]
+  [TOOLS_DIR, "entrypoints/tools"],
+  [DEFAULTS_FILE, "entrypoints/defaults.yaml"]
 ];
 function sourceOf(deployed) {
   const found = BUILT_FROM.find(([target]) => target === deployed);
@@ -353,21 +354,21 @@ import { isAbsolute as isAbsolute2, join as join3, resolve as resolve2 } from "p
 // src/shared/tool-output.ts
 var TOOL_OUTPUT_BUDGET = 8000;
 var TOOL_OUTPUT_BACKSTOP = TOOL_OUTPUT_BUDGET * 2;
+var PER_ITEM_BUDGET = Math.floor(TOOL_OUTPUT_BUDGET / 5);
 
 // src/domain/machinery/shipped-servers.ts
 import { readFileSync as readFileSync2 } from "fs";
-import { basename, dirname, join } from "path";
+import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 function defaultPath() {
-  const belowSrc = sourceOf(TOOLS_DIR).split("/");
-  return join(dirname(fileURLToPath(import.meta.url)), "..", "..", ...belowSrc, basename(TOOL_DEFAULTS_FILE));
+  return join(dirname(fileURLToPath(import.meta.url)), "..", "..", ...sourceOf(DEFAULTS_FILE).split("/"));
 }
 var cached;
 function toolDefaults(path = defaultPath()) {
   if (cached)
     return cached;
   const parsed = Bun.YAML.parse(readFileSync2(path, "utf8"));
-  cached = { watch: parsed.watch ?? {}, servers: parsed.servers ?? {} };
+  cached = { watch: parsed.tools?.watch ?? {}, servers: parsed.tools?.servers ?? {} };
   return cached;
 }
 
@@ -462,10 +463,10 @@ function reservedServerNames(tools) {
 }
 
 // src/entrypoints/machinery/lib/script-ref.ts
-import { basename as basename2 } from "path";
+import { basename } from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
 function defineScript(importMetaUrl) {
-  return { runtimePath: `${SCRIPTS_DIR}/${basename2(fileURLToPath2(importMetaUrl))}` };
+  return { runtimePath: `${SCRIPTS_DIR}/${basename(fileURLToPath2(importMetaUrl))}` };
 }
 
 // src/entrypoints/machinery/write-tools-file.ts

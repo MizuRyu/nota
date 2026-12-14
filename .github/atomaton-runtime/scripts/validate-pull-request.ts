@@ -148,6 +148,11 @@ function commentOnDetailed(repo, number, body) {
   const result = gh("issue", "comment", String(number), "--repo", repo, "--body", body);
   return { ...result, ok: result.code === 0 };
 }
+function commentOnWithIdDetailed(repo, number, body) {
+  const result = gh("api", `repos/${repo}/issues/${number}/comments`, "--method", "POST", "-f", `body=${body}`, "--jq", ".id");
+  const id = result.code === 0 ? result.stdout.trim() || null : null;
+  return { ...result, ok: result.code === 0, id };
+}
 function updateCommentDetailed(repo, commentId, body) {
   const result = gh("api", `repos/${repo}/issues/comments/${commentId}`, "--method", "PATCH", "-f", `body=${body}`);
   return { ...result, ok: result.code === 0 };
@@ -1186,7 +1191,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -2525,6 +2530,9 @@ function unreadableMergeSignals(why) {
 function unreadableSiblings(why) {
   return { source: "issue-tree", read: false, why };
 }
+function standingComments(standing) {
+  return standing.readable ? standing.comments : [];
+}
 
 // src/adapters/github/removed-comment.ts
 var MAX_PRESERVED_CHARS = 30000;
@@ -2813,6 +2821,34 @@ function readPullRequest(repo, number, fields) {
 }
 var NO_PATCH = "[diff not shown: GitHub sent no patch for this file, which it does for a binary " + "and for a diff too large to render]";
 var UNREADABLE_ENTRY = "[diff not shown: an entry of the file list could not be read, so at least one " + "file is missing from this diff]";
+
+// src/adapters/github/turn-comment.ts
+function turnHeader(h) {
+  const context = h.audience === "model" ? "include" : "exclude";
+  const agent = (h.agent ?? "").trim();
+  return [
+    LLM_CONTEXT_TAG.write(context),
+    ...agent === "" ? [] : [AGENT_TAG.write(agent)],
+    ENDED_TAG.write({ verb: h.ended, answers: h.answers ?? 0, run: h.run ?? 0 })
+  ];
+}
+
+// src/entrypoints/machinery/lib/park-handback.ts
+function claimAftermath(standing, anchor) {
+  const open = standing.readable ? standing.openClaim : undefined;
+  if (open === undefined)
+    return { state: "none" };
+  return anchor.ask === open.ask && anchor.run === open.run ? { state: "answered", ask: open.ask } : { state: "open" };
+}
+function endingAnchor(standing, ending) {
+  const entry = standingComments(standing).find((comment) => comment.id === ending);
+  const identity = entry === undefined ? undefined : ENDED_TAG.readProse(entry.body);
+  return {
+    newest: ending,
+    ...identity !== undefined && identity.answers > 0 ? { ask: identity.answers } : {},
+    ...identity !== undefined && identity.run > 0 ? { run: identity.run } : {}
+  };
+}
 
 // src/entrypoints/machinery/lib/conflict-markers.ts
 import { readFileSync as readFileSync2, readdirSync as readdirSync2, statSync as statSync2 } from "fs";
@@ -3578,6 +3614,44 @@ function runCiAndWait(repo, number, workflow, branch, headSha, timeoutSeconds, a
   log5(`no conclusion within ${timeoutSeconds}s, and the run this dispatch started was not found`);
   return { conclusion: "", runId: 0, runStatus: "", runUrl: "", refused: "" };
 }
+function checksPassedRecord(claim) {
+  return [
+    ...turnHeader({ ended: "done", audience: "person", ...claim.state === "answered" ? { answers: claim.ask } : {} }),
+    "The required checks on this commit concluded passing, and no agent was dispatched: the wait this pull request was held for is over.",
+    claim.state === "open" ? "A claim on this node is still open and this record cannot name the ask it holds, so the guard still reads the turn as an agent's, and a comment written now is taken down." : "The turn is a person's: `/<agent>` asks for the next run once you have decided what it should be."
+  ].join(`
+`);
+}
+function liftChecksPark(args) {
+  const { repo, number, askId } = args;
+  const standing = threadStandingOn({ repo, number });
+  if (!standing.readable) {
+    log5("could not read the thread to write off the park this verdict ended, so it stands");
+    return;
+  }
+  const park = standing.newestTurnEvent;
+  if (park === undefined || park.event !== "waiting") {
+    log5("no park is this thread's newest word, so this verdict has none to write off");
+    return;
+  }
+  if (askId > 0 && askId !== park.id) {
+    log5(`the park on #${number} is not the wait this validation was armed for (ask ${askId}, park ${park.id}): ` + "the wait that is newer owns it, and its own verdict writes it off");
+    return;
+  }
+  const anchor = endingAnchor(standing, park.id);
+  const verdict = handbackStands({ standing, checksScope: "none", anchor });
+  if (!verdict.stands) {
+    log5(`the park is left as it is: ${verdict.why}`);
+    return;
+  }
+  const posted = commentOnWithIdDetailed(repo, number, checksPassedRecord(claimAftermath(standing, anchor)));
+  if (!posted.ok) {
+    log5(`could not write the park off: ${posted.stderr || posted.stdout}`);
+    return;
+  }
+  log5(`wrote off the park this verdict ended (comment ${posted.id ?? "unknown"}); the turn is a person's`);
+  return posted.id ?? undefined;
+}
 function main() {
   const { values } = parseArgs({
     args: Bun.argv.slice(2),
@@ -3693,6 +3767,7 @@ function main() {
   if (outcome.next === undefined) {
     takeDownUnclaimedHoldMarkers({ repo, number: values.number ?? "", log: log5 });
   }
+  const parkRecord = handsToPerson(outcome, hold) && hold.kind === "parked" ? liftChecksPark({ repo, number: values.number ?? "", askId }) ?? "" : "";
   const brief = outcome.handOver === undefined ? outcome.summary : failureBrief(outcome.handOver, threadStandingOn({ repo, number: values.number ?? "", nodeClosed: false }), Number.isInteger(askId) && askId > 0 ? { newest: askId, ask: askId } : {});
   if (conflictMarkers.length > 0) {
     if (scannedHeadIsStillTheHead(repo, values.number ?? "", headSha)) {
@@ -3712,6 +3787,7 @@ function main() {
     ci_run: runId > 0 ? String(runId) : "",
     verdict_passed: contextsPassed(outcome.verdict),
     hand_to_person: handsToPerson(outcome, hold),
+    park_record: parkRecord,
     summary: outcome.summary,
     cannot_check: cannotCheck !== ""
   });
@@ -3719,6 +3795,7 @@ function main() {
 if (import.meta.main)
   main();
 export {
+  checksPassedRecord,
   findReusableCiRun,
   mirrorNames,
   pickDispatchedRun,

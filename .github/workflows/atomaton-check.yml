@@ -84,6 +84,38 @@ jobs:
             exit 1
           fi
           bun run "$SCRIPT"
+          PLAN_OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
+          if ! grep -q "^w1_uncredentialled=" "$PLAN_OUTPUT"; then
+            LEGACY="$(sed -n 's/^jobs=//p' "$PLAN_OUTPUT" | head -n 1)"
+            if printf '%s' "$LEGACY" | jq -e 'type == "array"' > /dev/null 2>&1; then
+              echo "::warning::The planner on the default branch predates the wave outputs; its one list was repacked into wave 1, split by whether an entry named a secret, and the checks run as the previous" \
+                "release ran them. This clears once the upgrade reaches the default branch."
+              echo "w1_uncredentialled=$(printf '%s' "$LEGACY" | jq -c '[.[] | select((.secrets // []) | length == 0)] | map(. + {timeout_minutes: (.timeout_minutes // 30)})')" >> "$PLAN_OUTPUT"
+              echo "w1_credentialled=$(printf '%s' "$LEGACY" | jq -c '[.[] | select((.secrets // []) | length > 0)] | map(. + {timeout_minutes: (.timeout_minutes // 30)})')" >> "$PLAN_OUTPUT"
+              echo "w2_uncredentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w2_credentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w3_uncredentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w3_credentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w4_uncredentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w4_credentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w5_uncredentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w5_credentialled=[]" >> "$PLAN_OUTPUT"
+            else
+              echo "::warning::The planner on the default branch predates the wave outputs and published no list to repack, so no check could be planned. The verdict counts this run as degraded, and it clears" \
+                "once the upgrade reaches the default branch."
+              echo "w1_uncredentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w1_credentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w2_uncredentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w2_credentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w3_uncredentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w3_credentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w4_uncredentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w4_credentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w5_uncredentialled=[]" >> "$PLAN_OUTPUT"
+              echo "w5_credentialled=[]" >> "$PLAN_OUTPUT"
+              echo "degraded=the default branch's planner predates the wave outputs and published no list to repack" >> "$PLAN_OUTPUT"
+            fi
+          fi
   checks-w1:
     name: checks-w1 (${{ matrix.name }})
     runs-on: ${{ fromJSON(matrix.runs_on) }}
@@ -224,7 +256,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-checks.outputs.w2_uncredentialled) }}
-    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w2_uncredentialled != '[]') && ((needs.checks-w1.result == 'success') || (needs.plan-checks.outputs.w1_uncredentialled == '[]'))) && ((needs.credentialled-checks-w1.result == 'success') || (needs.plan-checks.outputs.w1_credentialled == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-checks.outputs.w2_uncredentialled != '[]')
     needs:
       - plan-checks
       - checks-w1
@@ -279,7 +311,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-checks.outputs.w2_credentialled) }}
-    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w2_credentialled != '[]') && ((needs.checks-w1.result == 'success') || (needs.plan-checks.outputs.w1_uncredentialled == '[]'))) && ((needs.credentialled-checks-w1.result == 'success') || (needs.plan-checks.outputs.w1_credentialled == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-checks.outputs.w2_credentialled != '[]')
     needs:
       - plan-checks
       - checks-w1
@@ -358,7 +390,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-checks.outputs.w3_uncredentialled) }}
-    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w3_uncredentialled != '[]') && ((needs.checks-w2.result == 'success') || (needs.plan-checks.outputs.w2_uncredentialled == '[]'))) && ((needs.credentialled-checks-w2.result == 'success') || (needs.plan-checks.outputs.w2_credentialled == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-checks.outputs.w3_uncredentialled != '[]')
     needs:
       - plan-checks
       - checks-w2
@@ -413,7 +445,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-checks.outputs.w3_credentialled) }}
-    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w3_credentialled != '[]') && ((needs.checks-w2.result == 'success') || (needs.plan-checks.outputs.w2_uncredentialled == '[]'))) && ((needs.credentialled-checks-w2.result == 'success') || (needs.plan-checks.outputs.w2_credentialled == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-checks.outputs.w3_credentialled != '[]')
     needs:
       - plan-checks
       - checks-w2
@@ -492,7 +524,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-checks.outputs.w4_uncredentialled) }}
-    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w4_uncredentialled != '[]') && ((needs.checks-w3.result == 'success') || (needs.plan-checks.outputs.w3_uncredentialled == '[]'))) && ((needs.credentialled-checks-w3.result == 'success') || (needs.plan-checks.outputs.w3_credentialled == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-checks.outputs.w4_uncredentialled != '[]')
     needs:
       - plan-checks
       - checks-w3
@@ -547,7 +579,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-checks.outputs.w4_credentialled) }}
-    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w4_credentialled != '[]') && ((needs.checks-w3.result == 'success') || (needs.plan-checks.outputs.w3_uncredentialled == '[]'))) && ((needs.credentialled-checks-w3.result == 'success') || (needs.plan-checks.outputs.w3_credentialled == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-checks.outputs.w4_credentialled != '[]')
     needs:
       - plan-checks
       - checks-w3
@@ -626,7 +658,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-checks.outputs.w5_uncredentialled) }}
-    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w5_uncredentialled != '[]') && ((needs.checks-w4.result == 'success') || (needs.plan-checks.outputs.w4_uncredentialled == '[]'))) && ((needs.credentialled-checks-w4.result == 'success') || (needs.plan-checks.outputs.w4_credentialled == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-checks.outputs.w5_uncredentialled != '[]')
     needs:
       - plan-checks
       - checks-w4
@@ -681,7 +713,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-checks.outputs.w5_credentialled) }}
-    if: ((always() && !cancelled()) && (needs.plan-checks.result == 'success')) && (((needs.plan-checks.outputs.w5_credentialled != '[]') && ((needs.checks-w4.result == 'success') || (needs.plan-checks.outputs.w4_uncredentialled == '[]'))) && ((needs.credentialled-checks-w4.result == 'success') || (needs.plan-checks.outputs.w4_credentialled == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-checks.outputs.w5_credentialled != '[]')
     needs:
       - plan-checks
       - checks-w4
@@ -885,7 +917,16 @@ jobs:
       - credentialled-checks-w5
       - atomaton-tools
     steps:
+      - name: Checkout the default branch, which holds the verdict
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
       - name: Report the verdict of every check job
+        id: verdict
         shell: bash
         env:
           PLAN_RESULT: ${{ needs.plan-checks.result }}
@@ -912,38 +953,4 @@ jobs:
           W5_PLAIN_RESULT: ${{ needs.checks-w5.result }}
           W5_SECRET_PLANNED: ${{ needs.plan-checks.outputs.w5_credentialled != '[]' }}
           W5_SECRET_RESULT: ${{ needs.credentialled-checks-w5.result }}
-        run: |
-          echo "reading the list of checks:      $PLAN_RESULT"
-          echo "Atomaton's own tool check:        $TOOLS_RESULT"
-          plans_degraded=0
-          if [ -n "$PLAN_DEGRADED" ]; then plans_degraded=1; fi
-          tools_degraded=0
-          if [ -n "$TOOLS_DEGRADED" ]; then tools_degraded=1; fi
-          echo "degraded plans:       $plans_degraded${PLAN_DEGRADED:+ ($PLAN_DEGRADED)}"
-          echo "degraded tool checks: $tools_degraded${TOOLS_DEGRADED:+ ($TOOLS_DEGRADED)}"
-          fail=0
-          for result in "$PLAN_RESULT" "$TOOLS_RESULT"; do
-            case "$result" in
-              success|skipped) ;;
-              *) echo "::error::a check job reported '$result'"; fail=1 ;;
-            esac
-          done
-          for slot in 1 2 3 4 5; do
-            for kind in PLAIN SECRET; do
-              name="W${slot}_${kind}_PLANNED"; planned="${!name}"
-              name="W${slot}_${kind}_RESULT"; result="${!name}"
-              echo "wave $slot ($kind): planned: $planned, reported: $result"
-              if [ "$planned" != "true" ]; then
-                case "$result" in
-                  skipped|success) ;;
-                  *) echo "::error::wave $slot ($kind) had nothing to run and reported '$result'"; fail=1 ;;
-                esac
-                continue
-              fi
-              if [ "$result" != "success" ]; then
-                echo "::error::wave $slot ($kind) had checks to run and reported '$result'"
-                fail=1
-              fi
-            done
-          done
-          exit "$fail"
+        run: bun run "./.github/atomaton-runtime/scripts/check-verdict.ts"

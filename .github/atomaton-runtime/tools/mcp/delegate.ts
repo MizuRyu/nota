@@ -17931,7 +17931,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -17978,6 +17978,7 @@ function capText(text, budget = TOOL_OUTPUT_BUDGET, keep = "head") {
   const tail = room - head;
   return { text: text.slice(0, head) + note("dropped from the middle", dropped) + text.slice(-tail), dropped };
 }
+var PER_ITEM_BUDGET = Math.floor(TOOL_OUTPUT_BUDGET / 5);
 
 // src/domain/machinery/untrusted-servers.ts
 import { isAbsolute, join, resolve } from "path";
@@ -18311,7 +18312,7 @@ var { values } = parseArgs({
 var DELEGATES_ROOT = values["delegates-dir"] ? machineryPath(values["delegates-dir"]) : defaultDelegatesDir();
 var ROSTER_KEY = values["roster"] ?? "";
 if (!ROSTER_KEY) {
-  console.error("[atomaton-delegate] no --roster given. Pass the roster key this server should offer, " + "which is its own name in `tools/defaults.yaml`: `delegate` offers the writing folders " + "and `delegate_readonly` the read-only ones. There is no default, because which entry is " + "wanted is what tells the two apart.");
+  console.error("[atomaton-delegate] no --roster given. Pass the roster key this server should offer, " + "which is its own name in `defaults.yaml`: `delegate` offers the writing folders " + "and `delegate_readonly` the read-only ones. There is no default, because which entry is " + "wanted is what tells the two apart.");
   process.exit(2);
 }
 var { defs, problems } = resolveRoster(join3(DELEGATES_ROOT, "delegates.yaml"), (path) => readFileSync(path, "utf8"), (path) => existsSync(path));
@@ -18322,7 +18323,7 @@ if (problems.length > 0) {
 }
 var MINE = defs.filter((def) => def.server === ROSTER_KEY);
 if (MINE.length === 0) {
-  console.error(`[atomaton-delegate] the roster declares no folders under \`${ROSTER_KEY}\`, so this server ` + `would offer no tools. Declared: ${[...new Set(defs.map((d) => d.server))].join(", ") || "(nothing)"}. ` + "Add the entry to delegates.yaml, or take the server out of tools/defaults.yaml.");
+  console.error(`[atomaton-delegate] the roster declares no folders under \`${ROSTER_KEY}\`, so this server ` + `would offer no tools. Declared: ${[...new Set(defs.map((d) => d.server))].join(", ") || "(nothing)"}. ` + "Add the entry to delegates.yaml, or take the server out of defaults.yaml.");
   process.exit(2);
 }
 var DEFAULTS = MINE.map((def) => {

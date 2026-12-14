@@ -59,6 +59,7 @@ jobs:
       w5: ${{ steps.plan.outputs.w5 }}
       tags_before: ${{ steps.plan.outputs.tags_before }}
       wait_minutes: ${{ steps.plan.outputs.wait_minutes }}
+      wait_attempts: ${{ steps.plan.outputs.wait_attempts }}
     steps:
       - name: Checkout the default branch, which decides what may be deployed
         uses: actions/checkout@v4
@@ -90,9 +91,36 @@ jobs:
             echo "w4=[]" >> "$GITHUB_OUTPUT"
             echo "w5=[]" >> "$GITHUB_OUTPUT"
             echo "wait_minutes=75" >> "$GITHUB_OUTPUT"
+            echo "wait_attempts=450" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          bun run "./.github/atomaton-runtime/scripts/plan-deploy.ts" --ref "${ATOMATON_DEPLOY_REF}" --default-branch "${ATOMATON_DEFAULT_BRANCH}" --trigger "${ATOMATON_DEPLOY_TRIGGER}" --target "${ATOMATON_DEPLOY_TARGET_INPUT}" --repo "${ATOMATON_REPO}" --before "${ATOMATON_PUSH_BEFORE}" --after "${ATOMATON_PUSH_AFTER}"
+          bun run "./.github/atomaton-runtime/scripts/plan-deploy.ts" --ref "${ATOMATON_DEPLOY_REF}" --default-branch "${ATOMATON_DEFAULT_BRANCH}" --trigger "${ATOMATON_DEPLOY_TRIGGER}" --target "${ATOMATON_DEPLOY_TARGET_INPUT}" \
+            --repo "${ATOMATON_REPO}" --before "${ATOMATON_PUSH_BEFORE}" --after "${ATOMATON_PUSH_AFTER}"
+          PLAN_OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
+          if ! grep -q "^w1=" "$PLAN_OUTPUT"; then
+            LEGACY="$(sed -n 's/^jobs=//p' "$PLAN_OUTPUT" | head -n 1)"
+            if printf '%s' "$LEGACY" | jq -e 'type == "array"' > /dev/null 2>&1; then
+              echo "::warning::The planner on the default branch predates the wave outputs; its one list was repacked as wave 1, so these deployments run at the same time in an order GitHub picks rather than one" \
+                "at a time as the previous release ran them, and one failing does not stop the others. This clears once the upgrade reaches the default branch."
+              echo "w1=$(printf '%s' "$LEGACY" | jq -c 'map(. + {timeout_minutes: (.timeout_minutes // 60)})')" >> "$PLAN_OUTPUT"
+              echo "w2=[]" >> "$PLAN_OUTPUT"
+              echo "w3=[]" >> "$PLAN_OUTPUT"
+              echo "w4=[]" >> "$PLAN_OUTPUT"
+              echo "w5=[]" >> "$PLAN_OUTPUT"
+              echo "wait_minutes=75" >> "$PLAN_OUTPUT"
+              echo "wait_attempts=450" >> "$PLAN_OUTPUT"
+            else
+              echo "::warning::The planner on the default branch predates the wave outputs and published no list to repack, so nothing could be planned and nothing was deployed. This clears once the upgrade" \
+                "reaches the default branch."
+              echo "w1=[]" >> "$PLAN_OUTPUT"
+              echo "w2=[]" >> "$PLAN_OUTPUT"
+              echo "w3=[]" >> "$PLAN_OUTPUT"
+              echo "w4=[]" >> "$PLAN_OUTPUT"
+              echo "w5=[]" >> "$PLAN_OUTPUT"
+              echo "wait_minutes=75" >> "$PLAN_OUTPUT"
+              echo "wait_attempts=450" >> "$PLAN_OUTPUT"
+            fi
+          fi
   deploy-w1:
     name: deploy-w1 (${{ matrix.name }})
     runs-on: ${{ fromJSON(matrix.runs_on) }}
@@ -177,7 +205,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-deploy.outputs.w2) }}
-    if: ((always() && !cancelled()) && (needs.plan-deploy.result == 'success')) && ((needs.plan-deploy.outputs.w2 != '[]') && ((needs.deploy-w1.result == 'success') || (needs.plan-deploy.outputs.w1 == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-deploy.outputs.w2 != '[]')
     needs:
       - plan-deploy
       - deploy-w1
@@ -251,7 +279,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-deploy.outputs.w3) }}
-    if: ((always() && !cancelled()) && (needs.plan-deploy.result == 'success')) && ((needs.plan-deploy.outputs.w3 != '[]') && ((needs.deploy-w2.result == 'success') || (needs.plan-deploy.outputs.w2 == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-deploy.outputs.w3 != '[]')
     needs:
       - plan-deploy
       - deploy-w2
@@ -325,7 +353,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-deploy.outputs.w4) }}
-    if: ((always() && !cancelled()) && (needs.plan-deploy.result == 'success')) && ((needs.plan-deploy.outputs.w4 != '[]') && ((needs.deploy-w3.result == 'success') || (needs.plan-deploy.outputs.w3 == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-deploy.outputs.w4 != '[]')
     needs:
       - plan-deploy
       - deploy-w3
@@ -399,7 +427,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan-deploy.outputs.w5) }}
-    if: ((always() && !cancelled()) && (needs.plan-deploy.result == 'success')) && ((needs.plan-deploy.outputs.w5 != '[]') && ((needs.deploy-w4.result == 'success') || (needs.plan-deploy.outputs.w4 == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-deploy.outputs.w5 != '[]')
     needs:
       - plan-deploy
       - deploy-w4
@@ -468,7 +496,7 @@ jobs:
     permissions:
       contents: read
       actions: write
-    if: (always() && !cancelled()) && ((((((needs.plan-deploy.outputs.tags_before != '') && ((needs.deploy-w1.result == 'success') || (needs.plan-deploy.outputs.w1 == '[]'))) && ((needs.deploy-w2.result == 'success') || (needs.plan-deploy.outputs.w2 == '[]'))) && ((needs.deploy-w3.result == 'success') || (needs.plan-deploy.outputs.w3 == '[]'))) && ((needs.deploy-w4.result == 'success') || (needs.plan-deploy.outputs.w4 == '[]'))) && ((needs.deploy-w5.result == 'success') || (needs.plan-deploy.outputs.w5 == '[]')))
+    if: (always() && !cancelled() && !failure()) && (needs.plan-deploy.outputs.tags_before != '')
     needs:
       - plan-deploy
       - deploy-w1
@@ -490,7 +518,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ATOMATON_REPO: ${{ github.repository }}
-          ATOMATON_RUN_WAIT_ATTEMPTS: ${{ fromJSON(needs.plan-deploy.outputs.wait_minutes) * 6 }}
+          ATOMATON_RUN_WAIT_ATTEMPTS: ${{ fromJSON(needs.plan-deploy.outputs.wait_attempts) }}
           ATOMATON_TAGS_BEFORE: ${{ needs.plan-deploy.outputs.tags_before }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/dispatch-new-tags.ts" --repo "${ATOMATON_REPO}"

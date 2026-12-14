@@ -111,8 +111,56 @@ var RESERVED_WORDS = new Set([
   "]]"
 ]);
 function segmentsOf(text) {
-  return text.split(/\s*(?:&&|\|\||[;|&\n])\s*/);
+  const segments = [];
+  let start = 0;
+  let quote = null;
+  let openAt = -1;
+  for (let index = 0;index < text.length; index += 1) {
+    const char = text[index];
+    if (quote === null) {
+      if (char === '"' || char === "'") {
+        quote = char;
+        openAt = index;
+        continue;
+      }
+      if (char === "\\") {
+        index += 1;
+        continue;
+      }
+      const width = separatorWidth(text, index);
+      if (width === 0)
+        continue;
+      segments.push(text.slice(start, index));
+      index += width - 1;
+      start = index + 1;
+      continue;
+    }
+    if (char === quote) {
+      quote = null;
+      continue;
+    }
+    if (quote === '"' && char === "\\" && DOUBLE_QUOTED_ESCAPABLE.has(text[index + 1] ?? "")) {
+      index += 1;
+    }
+  }
+  if (quote === null) {
+    segments.push(text.slice(start));
+  } else {
+    const [head = "", ...rest] = text.slice(openAt).split(ANY_SEPARATOR);
+    segments.push(text.slice(start, openAt) + head, ...rest);
+  }
+  return segments.map((segment) => segment.trim());
 }
+var DOUBLE_QUOTED_ESCAPABLE = new Set(["$", "`", '"', "\\", `
+`]);
+function separatorWidth(text, index) {
+  const char = text[index];
+  if (char === "&" || char === "|")
+    return text[index + 1] === char ? 2 : 1;
+  return char === ";" || char === `
+` ? 1 : 0;
+}
+var ANY_SEPARATOR = /\s*(?:&&|\|\||[;|&\n])\s*/;
 var HEREDOC = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/g;
 function withoutHeredocBodies(command) {
   const kept = [];

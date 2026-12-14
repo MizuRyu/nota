@@ -129,7 +129,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/validate-pull-request.ts" --repo "${{ github.repository }}" --number "${{ inputs.number }}" --branch "${{ inputs.branch }}" --def-dir "./.github/atomaton/agent-definitions" --asked-by-person "${{ inputs.asked_by_person }}" --ask "${{ inputs.ask }}" --deliverable-report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" --head-tree "pr-head"
+          bun run "./.github/atomaton-runtime/scripts/validate-pull-request.ts" --repo "${{ github.repository }}" --number "${{ inputs.number }}" --branch "${{ inputs.branch }}" --def-dir "./.github/atomaton/agent-definitions" \
+            --asked-by-person "${{ inputs.asked_by_person }}" --ask "${{ inputs.ask }}" --deliverable-report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" \
+            --head-tree "pr-head"
       - name: Dispatch the agent the result calls for
         shell: bash
         env:
@@ -144,7 +146,8 @@ jobs:
           CLAIM_ID: ${{ steps.validate.outputs.next_claim_id }}
         run: |
           mkdir -p "${{ runner.temp }}/atomaton-run"
-          bun run "./.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${AGENT}" --number "${NUMBER}" --type "pr" --repo "${REPO}" --claim-kind "${CLAIM_KIND}" --claim-id "${CLAIM_ID}" --run-id "${{ github.run_id }}" --verdict-passed "${VERDICT_PASSED}" --context "validation of #${NUMBER} finished: ${SUMMARY}"
+          bun run "./.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${AGENT}" --number "${NUMBER}" --type "pr" --repo "${REPO}" --claim-kind "${CLAIM_KIND}" --claim-id "${CLAIM_ID}" --run-id "${{ github.run_id }}" \
+            --verdict-passed "${VERDICT_PASSED}" --context "validation of #${NUMBER} finished: ${SUMMARY}"
         if: steps.validate.outputs.next_agent != ''
       - name: 'Move the turn labels: a green verdict with nobody to start hands the pull request to a person'
         shell: bash
@@ -153,8 +156,9 @@ jobs:
           NUMBER: ${{ inputs.number }}
           ASK: ${{ inputs.ask }}
           RUN_ID: ${{ github.run_id }}
+          PARK_RECORD: ${{ steps.validate.outputs.park_record }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "giving-back" --number "${NUMBER}" --repo "${{ github.repository }}" --ask "${ASK}" --run-id "${RUN_ID}"
+          bun run "./.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "giving-back" --number "${NUMBER}" --repo "${{ github.repository }}" --ask "${ASK}" --run-id "${RUN_ID}" --ending-comment-id "${PARK_RECORD}"
         if: steps.validate.outputs.next_agent == '' && steps.validate.outputs.hand_to_person == 'true'
       - name: 'Hand the node back: the checks this wait was for never concluded'
         shell: bash

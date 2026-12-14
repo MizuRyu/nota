@@ -9,7 +9,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -193,6 +193,10 @@ function waitFor(entries) {
 }
 var DEFAULT_CHECK_WAIT_MINUTES = DEFAULT_CHECK_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
 var DEFAULT_DEPLOY_WAIT_MINUTES = DEFAULT_DEPLOY_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
+var POLLS_PER_MINUTE = 6;
+function waitAttempts(totalMinutes) {
+  return totalMinutes * POLLS_PER_MINUTE;
+}
 function waitProblem(entries) {
   const waves = wavePlan(entries);
   const work = waveMinutes(waves);
@@ -1226,7 +1230,8 @@ function publishTagsBefore(jobs, selected, request, tagsNow) {
   console.error(`Watching for tags these deployments add; ${names.length} exist now.`);
 }
 function publishWait(all) {
-  writeStepOutput({ wait_minutes: String(waitFor(all)) }, { stdout: true });
+  const minutes = waitFor(all);
+  writeStepOutput({ wait_minutes: String(minutes), wait_attempts: String(waitAttempts(minutes)) }, { stdout: true });
 }
 function shaLookup(tags) {
   const byName = new Map(tags.map((tag) => [tag.name, tag.sha]));

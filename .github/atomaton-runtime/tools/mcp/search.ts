@@ -17914,8 +17914,17 @@ function cutToWidth(piece, limit) {
   if (piece.text.length <= limit)
     return [piece];
   const chunks = [];
-  for (let at = 0;at < piece.text.length; at += limit) {
-    chunks.push(trimmed({ text: piece.text.slice(at, at + limit), start: piece.start + at }));
+  for (let at = 0;at < piece.text.length; ) {
+    let end = at + limit;
+    if (end < piece.text.length) {
+      const last = piece.text.charCodeAt(end - 1);
+      if (last >= 55296 && last <= 56319)
+        end -= 1;
+    }
+    if (end <= at)
+      end = at + (piece.text.codePointAt(at) > 65535 ? 2 : 1);
+    chunks.push(trimmed({ text: piece.text.slice(at, end), start: piece.start + at }));
+    at = end;
   }
   return chunks;
 }
@@ -17930,8 +17939,17 @@ function lineAt(text, offset) {
 function tokenize(text) {
   const compact = text.toLowerCase().replace(/[\s\u3001\u3002\uFF08\uFF09()\uFF1A:,.\n\r\t`*#|[\]{}<>/\\"'-]+/g, "");
   const tokens = [];
-  for (let i = 0;i < compact.length - 1; i++)
-    tokens.push(compact.slice(i, i + 2));
+  for (let i = 0;i < compact.length; ) {
+    const step = compact.codePointAt(i) > 65535 ? 2 : 1;
+    const next = i + step;
+    if (next >= compact.length)
+      break;
+    let second = next + 1;
+    if (compact.charCodeAt(second) >= 56320 && compact.charCodeAt(second) <= 57343)
+      second += 1;
+    tokens.push(compact.slice(i, second));
+    i = next;
+  }
   for (const identifier of text.toLowerCase().match(/[a-z_][a-z0-9_]{2,}/g) ?? [])
     tokens.push(identifier);
   return tokens;
@@ -18004,7 +18022,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -19240,10 +19258,18 @@ function commentBodies(repo, number) {
   return listComments(repo, number).map((comment) => comment.body ?? "");
 }
 
+// src/shared/safe-end.ts
+function safeEnd(text, count) {
+  if (count >= text.length)
+    return text.length;
+  const last = text.charCodeAt(count - 1);
+  return count > 0 && last >= 55296 && last <= 56319 ? count - 1 : count;
+}
+
 // src/adapters/github/issue-index.ts
 var INDEX_BRANCH = "atomaton-index";
 var INDEX_PATH = "issue-index.json";
-var INDEX_VERSION = 3;
+var INDEX_VERSION = 4;
 function log(message) {
   console.error(`[atomaton-search] ${message}`);
 }
@@ -19273,7 +19299,7 @@ function fetchIssues(repo, since) {
     fresh.push({
       number: issue.number,
       title: issue.title,
-      body: (issue.body ?? "").slice(0, MAX_BODY),
+      body: (issue.body ?? "").slice(0, safeEnd(issue.body ?? "", MAX_BODY)),
       state: issue.state,
       updatedAt: issue.updated_at,
       comments: comments ?? []
@@ -19290,14 +19316,14 @@ function allComments(repo) {
       continue;
     const list = byIssue.get(number) ?? [];
     if (list.length < MAX_COMMENTS_PER_ISSUE)
-      list.push(comment.body.slice(0, MAX_COMMENT));
+      list.push(comment.body.slice(0, safeEnd(comment.body, MAX_COMMENT)));
     byIssue.set(number, list);
   }
   return byIssue;
 }
 function commentsOf(repo, issue) {
   try {
-    return commentBodies(repo, issue).filter((body) => body).slice(0, MAX_COMMENTS_PER_ISSUE).map((body) => body.slice(0, MAX_COMMENT));
+    return commentBodies(repo, issue).filter((body) => body).slice(0, MAX_COMMENTS_PER_ISSUE).map((body) => body.slice(0, safeEnd(body, MAX_COMMENT)));
   } catch (error) {
     log(`WARN could not read #${issue}'s comments: ${error.message}`);
     return null;
@@ -19315,7 +19341,7 @@ function fetchIssueBodies(repo) {
   return raw.filter((issue) => issue.pull_request === undefined).map((issue) => ({
     number: issue.number,
     title: issue.title,
-    body: (issue.body ?? "").slice(0, MAX_BODY),
+    body: (issue.body ?? "").slice(0, safeEnd(issue.body ?? "", MAX_BODY)),
     state: issue.state,
     updatedAt: issue.updated_at,
     comments: []

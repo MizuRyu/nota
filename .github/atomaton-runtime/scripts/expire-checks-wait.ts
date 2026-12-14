@@ -920,7 +920,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -2731,6 +2731,23 @@ function applyTurnLabels(phase, repo, number, options = {}) {
   throw new Error(`could not move the turn labels on #${number} to '${effective}': ${why}`);
 }
 
+// src/entrypoints/machinery/lib/park-handback.ts
+function claimAftermath(standing, anchor) {
+  const open = standing.readable ? standing.openClaim : undefined;
+  if (open === undefined)
+    return { state: "none" };
+  return anchor.ask === open.ask && anchor.run === open.run ? { state: "answered", ask: open.ask } : { state: "open" };
+}
+function endingAnchor(standing, ending) {
+  const entry = standingComments(standing).find((comment) => comment.id === ending);
+  const identity = entry === undefined ? undefined : ENDED_TAG.readProse(entry.body);
+  return {
+    newest: ending,
+    ...identity !== undefined && identity.answers > 0 ? { ask: identity.answers } : {},
+    ...identity !== undefined && identity.run > 0 ? { run: identity.run } : {}
+  };
+}
+
 // src/domain/work/turn-labels.ts
 function projectTurnLabels(standing, act) {
   switch (act) {
@@ -3249,23 +3266,11 @@ function waitAnswered(state) {
   }
   return node.live ? "a run for this node has not finished, so nothing here is a person's turn to take" : undefined;
 }
-function claimAftermath(standing, anchor) {
-  const open = standing.readable ? standing.openClaim : undefined;
-  if (open === undefined)
-    return { state: "none" };
-  return anchor.ask === open.ask && anchor.run === open.run ? { state: "answered", ask: open.ask } : { state: "open" };
-}
 function waitAnchor(standing, ask, why) {
   if (ask === undefined) {
     return why === "not-armed" && standing.readable && standing.newestTurnEvent !== undefined ? { newest: standing.newestTurnEvent.id } : {};
   }
-  const ending = standingComments(standing).find((entry) => entry.id === ask);
-  const identity = ending === undefined ? undefined : ENDED_TAG.readProse(ending.body);
-  return {
-    newest: ask,
-    ...identity !== undefined && identity.answers > 0 ? { ask: identity.answers } : {},
-    ...identity !== undefined && identity.run > 0 ? { run: identity.run } : {}
-  };
+  return endingAnchor(standing, ask);
 }
 function takenDownDuringParkLine(notify, takenDown) {
   const author = takenDown.author.trim();
