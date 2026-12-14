@@ -1,4 +1,5 @@
 import ImageIO
+import NotaModel
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -8,6 +9,8 @@ struct NoteText: View {
     let library: Library
     let session: EditSession
     let timestamp: String
+    let status: AgentStatus?
+    let sessionLink: String?
     let settings: AppSettings
     let quickCommandRequest: Int
     @State private var controller: EditorController?
@@ -44,6 +47,8 @@ struct NoteText: View {
                 NativeNoteText(
                     controller: controller,
                     timestamp: timestamp,
+                    status: status,
+                    sessionLink: sessionLink,
                     startStyle: settings.startStyle,
                     tabIndentSpaces: settings.tabIndentSpaces,
                     lineSpacing: settings.editorLineSpacing,
@@ -144,6 +149,8 @@ struct NoteText: View {
 private struct NativeNoteText: UIViewRepresentable {
     let controller: EditorController
     let timestamp: String
+    let status: AgentStatus?
+    let sessionLink: String?
     let startStyle: NoteStartStyle
     let tabIndentSpaces: Int
     let lineSpacing: EditorLineSpacing
@@ -165,15 +172,16 @@ private struct NativeNoteText: UIViewRepresentable {
         textView.smartQuotesType = .no
         textView.alwaysBounceVertical = true
         textView.keyboardDismissMode = .interactive
-        let header = textView.dateLabel
-        header.text = timestamp
-        header.font = .preferredFont(forTextStyle: .caption1)
-        header.textColor = .secondaryLabel
+        let header = textView.header
+        textView.dateLabel.text = timestamp
+        textView.dateLabel.font = .preferredFont(forTextStyle: .caption1)
+        textView.dateLabel.textColor = .secondaryLabel
+        textView.setStatus(status, link: sessionLink)
         header.translatesAutoresizingMaskIntoConstraints = false
         textView.addSubview(header)
         NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo: textView.contentLayoutGuide.topAnchor, constant: 16),
                                      header.centerXAnchor.constraint(equalTo: textView.frameLayoutGuide.centerXAnchor)])
-        textView.textContainerInset = UIEdgeInsets(top: 36 + header.font.lineHeight, left: 16, bottom: 88, right: 16)
+        textView.textContainerInset = UIEdgeInsets(top: 36 + textView.dateLabel.font.lineHeight, left: 16, bottom: 88, right: 16)
         textView.lastStartStyle = startStyle
         textView.lastTabIndentSpaces = tabIndentSpaces
         textView.lastLineSpacing = lineSpacing
@@ -185,6 +193,7 @@ private struct NativeNoteText: UIViewRepresentable {
     func updateUIView(_ textView: UITextView, context: Context) {
         guard let bodyView = textView as? BodyTextView else { return }
         bodyView.dateLabel.text = timestamp
+        bodyView.setStatus(status, link: sessionLink)
         if bodyView.lastStartStyle != startStyle
             || bodyView.lastTabIndentSpaces != tabIndentSpaces
             || bodyView.lastLineSpacing != lineSpacing
@@ -200,11 +209,30 @@ private struct NativeNoteText: UIViewRepresentable {
 
 private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
     let dateLabel = UILabel()
+    /// 日時の横の対応状況。リンクがあるときだけ押せる
+    private let statusButton = UIButton(type: .system)
+    private(set) lazy var header = UIStackView(arrangedSubviews: [dateLabel, statusButton])
+    private var statusURL: URL?
     var lastStartStyle: NoteStartStyle = .title
     var lastTabIndentSpaces = 2
     var lastLineSpacing: EditorLineSpacing = .standard
     var lastLetterSpacing: EditorLetterSpacing = .normal
     private var checkboxTap: UITapGestureRecognizer?
+
+    func setStatus(_ status: AgentStatus?, link: String?) {
+        statusURL = sessionURL(link)
+        statusButton.isHidden = status == nil
+        statusButton.isEnabled = statusURL != nil
+        statusButton.titleLabel?.font = .preferredFont(forTextStyle: .caption1)
+        statusButton.setTitle(status?.displayText, for: .normal)
+        statusButton.setTitleColor(.secondaryLabel, for: .normal)
+        statusButton.setTitleColor(.secondaryLabel, for: .disabled)
+        statusButton.removeTarget(nil, action: nil, for: .touchUpInside)
+        statusButton.addAction(UIAction { [weak self] _ in
+            if let url = self?.statusURL { UIApplication.shared.open(url) }
+        }, for: .touchUpInside)
+        header.spacing = 6
+    }
 
     func installCheckboxTap() {
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleCheckboxTap(_:)))
