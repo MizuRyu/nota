@@ -29,7 +29,10 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) 
 
 /// JSON の文字列リテラルは YAML でも文字列になる。改行や true 等の名前でも型や項目が変わらない。
 private func yamlString(_ value: String) -> String {
-    String(decoding: try! JSONEncoder().encode(value), as: UTF8.self)
+    // URL の `/` を `\/` にしない。読む側が見る値と同じにする
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .withoutEscapingSlashes
+    return String(decoding: try! encoder.encode(value), as: UTF8.self)
 }
 
 /// ISO8601FormatStyle は小数の秒を切り捨てるので、ミリ秒に切り捨て済みの時刻を浮動小数点の誤差で 1 ミリ秒小さく出力する。
