@@ -26,10 +26,13 @@ public struct Note: Equatable, Sendable, Identifiable {
     public var isPinned: Bool
     public var folder: String?
     public var agentFlag: String?
+    /// 切り出し元のメモ。切り出して作成する時に一度だけ設定し、以後は変更しない
+    public let parentID: NoteID?
 
     public init(id: NoteID, body: Body, revision: RevisionID, createdAt: Date, modifiedAt: Date,
                 deletedAt: Date? = nil, conflict: ConflictOrigin? = nil,
-                isPinned: Bool = false, folder: String? = nil, agentFlag: String? = nil) {
+                isPinned: Bool = false, folder: String? = nil, agentFlag: String? = nil,
+                parentID: NoteID? = nil) {
         self.id = id
         self.body = body
         self.revision = revision
@@ -40,6 +43,7 @@ public struct Note: Equatable, Sendable, Identifiable {
         self.isPinned = isPinned
         self.folder = folder
         self.agentFlag = agentFlag
+        self.parentID = parentID
     }
 }
 
