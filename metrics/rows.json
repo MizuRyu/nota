@@ -240,7 +240,7 @@
   {
     "path": "sessions/issue-16/engineer.json",
     "agent": "engineer",
-    "messages": 5,
+    "messages": 12,
     "calls": 0,
     "failed": 0,
     "refused": 0,
@@ -259,6 +259,17 @@
         "seconds": 41,
         "server_calls": {},
         "started": "2026-12-14T06:30:35Z"
+      },
+      {
+        "compactions": 0,
+        "ended": "2026-12-14T13:49:01Z",
+        "ended_because": "completed",
+        "iterations": 1,
+        "loop_recoveries": 0,
+        "messages": 12,
+        "seconds": 33,
+        "server_calls": {},
+        "started": "2026-12-14T13:48:28Z"
       }
     ]
   },
