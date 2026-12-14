@@ -137,7 +137,7 @@
       <h1>Issue trees</h1>
     </div>
     <div class="bar-meta">
-      Updated 13:50 UTC · run <b>#41</b><br>
+      Updated 13:50 UTC · run <b>#43</b><br>
       5 trees · 17 issues · 9 pull requests
     </div>
   </div>
@@ -208,8 +208,8 @@
         <summary class="row root">
           <span class="caret"></span>
           <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
-          <span class="issue"><span class="num">#12</span><span class="ttl">エージェントが対応状況とセッションのリンクをメモに書き戻す</span></span>
-          <span class="prog"><span class="meter"><i style="flex:1;background:var(--run-bar)"></i><i style="flex:1;background:var(--done-bar)"></i></span><span class="t">1/2</span></span>
+          <span class="issue"><span class="num">#11</span><span class="ttl">選択範囲を新しいメモに切り出し、元の場所に参照リンクを残す</span></span>
+          <span class="prog"><span class="meter"><i style="flex:2;background:var(--run-bar)"></i><i style="flex:2;background:var(--open-bar)"></i><i style="flex:2;background:var(--done-bar)"></i></span><span class="t">2/6</span></span>
           <span class="prs"><span class="none">—</span></span>
           <span class="age">1m</span>
         </summary>
@@ -217,45 +217,15 @@
           <div class="row">
             <span class="caret"></span>
             <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
-            <span class="issue"><span class="num">#14</span><span class="ttl">対応状況をメモ一覧の行とメモ上部に表示する(編集 UI なし)</span></span>
+            <span class="issue"><span class="num">#20</span><span class="ttl">アプリ UI: 切り出しコマンド・リンク描画/クリック・親へ戻る・一覧表示</span></span>
             <span class="prog"></span>
             <span class="prs"><span class="none">—</span></span>
             <span class="age">1m</span>
           </div>
-          <div class="row done">
-            <span class="caret"></span>
-            <span class="state done"><span class="pip" style="background:#A2AAB6"></span>done</span>
-            <span class="issue"><span class="num">#13</span><span class="ttl">メモに対応状況とセッションリンクを持たせる(モデル・ストア・CloudKit・エクスポート・MCP)</span></span>
-            <span class="prog"></span>
-            <span class="prs"><span class="prs"><span class="pr merged"><span class="mark">✓</span><span class="n">#15</span>merged</span></span></span>
-            <span class="age">1m</span>
-          </div>
-        </div>
-      </details>
-  </section>
-  <section class="tree">
-      <details class="node" open>
-        <summary class="row root">
-          <span class="caret"></span>
-          <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
-          <span class="issue"><span class="num">#11</span><span class="ttl">選択範囲を新しいメモに切り出し、元の場所に参照リンクを残す</span></span>
-          <span class="prog"><span class="meter"><i style="flex:1;background:var(--run-bar)"></i><i style="flex:3;background:var(--open-bar)"></i><i style="flex:2;background:var(--done-bar)"></i></span><span class="t">2/6</span></span>
-          <span class="prs"><span class="none">—</span></span>
-          <span class="age">1m</span>
-        </summary>
-        <div class="children">
           <div class="row">
             <span class="caret"></span>
             <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
             <span class="issue"><span class="num">#18</span><span class="ttl">同期: CKRecord に parentID を追加する</span></span>
-            <span class="prog"></span>
-            <span class="prs"><span class="none">—</span></span>
-            <span class="age">1m</span>
-          </div>
-          <div class="row">
-            <span class="caret"></span>
-            <span class="state open"><span class="pip" style="background:var(--open)"></span>open</span>
-            <span class="issue"><span class="num">#20</span><span class="ttl">アプリ UI: 切り出しコマンド・リンク描画/クリック・親へ戻る・一覧表示</span></span>
             <span class="prog"></span>
             <span class="prs"><span class="none">—</span></span>
             <span class="age">1m</span>
@@ -291,6 +261,36 @@
             <span class="prog"></span>
             <span class="prs"><span class="prs"><span class="pr merged"><span class="mark">✓</span><span class="n">#23</span>merged</span></span></span>
             <span class="age">3h</span>
+          </div>
+        </div>
+      </details>
+  </section>
+  <section class="tree">
+      <details class="node" open>
+        <summary class="row root">
+          <span class="caret"></span>
+          <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
+          <span class="issue"><span class="num">#12</span><span class="ttl">エージェントが対応状況とセッションのリンクをメモに書き戻す</span></span>
+          <span class="prog"><span class="meter"><i style="flex:1;background:var(--run-bar)"></i><i style="flex:1;background:var(--done-bar)"></i></span><span class="t">1/2</span></span>
+          <span class="prs"><span class="none">—</span></span>
+          <span class="age">1m</span>
+        </summary>
+        <div class="children">
+          <div class="row">
+            <span class="caret"></span>
+            <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
+            <span class="issue"><span class="num">#14</span><span class="ttl">対応状況をメモ一覧の行とメモ上部に表示する(編集 UI なし)</span></span>
+            <span class="prog"></span>
+            <span class="prs"><span class="none">—</span></span>
+            <span class="age">1m</span>
+          </div>
+          <div class="row done">
+            <span class="caret"></span>
+            <span class="state done"><span class="pip" style="background:#A2AAB6"></span>done</span>
+            <span class="issue"><span class="num">#13</span><span class="ttl">メモに対応状況とセッションリンクを持たせる(モデル・ストア・CloudKit・エクスポート・MCP)</span></span>
+            <span class="prog"></span>
+            <span class="prs"><span class="prs"><span class="pr merged"><span class="mark">✓</span><span class="n">#15</span>merged</span></span></span>
+            <span class="age">1m</span>
           </div>
         </div>
       </details>
