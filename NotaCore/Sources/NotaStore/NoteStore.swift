@@ -218,7 +218,7 @@ public actor NoteStore {
         let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
                         modifiedAt: date, conflict: existing?.conflict, isPinned: existing?.isPinned ?? false,
                         folder: existing?.folder, agentFlag: existing?.agentFlag,
-                        parentID: parentID ?? existing?.parentID)
+                        parentID: existing == nil ? parentID : existing?.parentID)
         try write(note)
         try markPending(note)
         return note.revision
