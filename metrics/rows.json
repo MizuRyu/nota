@@ -446,6 +446,31 @@
     ]
   },
   {
+    "path": "sessions/issue-28/atomaton.json",
+    "agent": "atomaton",
+    "messages": 7,
+    "calls": 0,
+    "failed": 0,
+    "refused": 0,
+    "skills": [],
+    "reported": true,
+    "tools": {},
+    "acts": {},
+    "runs": [
+      {
+        "compactions": 0,
+        "ended": "2026-12-14T13:10:10Z",
+        "ended_because": "completed",
+        "iterations": 1,
+        "loop_recoveries": 0,
+        "messages": 7,
+        "seconds": 14,
+        "server_calls": {},
+        "started": "2026-12-14T13:09:56Z"
+      }
+    ]
+  },
+  {
     "path": "sessions/issue-28/engineer.json",
     "agent": "engineer",
     "messages": 5,
