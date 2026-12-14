@@ -1,5 +1,30 @@
 [
   {
+    "path": "sessions/issue-11/architect.json",
+    "agent": "architect",
+    "messages": 5,
+    "calls": 0,
+    "failed": 0,
+    "refused": 0,
+    "skills": [],
+    "reported": true,
+    "tools": {},
+    "acts": {},
+    "runs": [
+      {
+        "compactions": 0,
+        "ended": "2026-12-14T06:27:16Z",
+        "ended_because": "completed",
+        "iterations": 1,
+        "loop_recoveries": 0,
+        "messages": 5,
+        "seconds": 127,
+        "server_calls": {},
+        "started": "2026-12-14T06:25:09Z"
+      }
+    ]
+  },
+  {
     "path": "sessions/issue-11/atomaton.json",
     "agent": "atomaton",
     "messages": 4,
