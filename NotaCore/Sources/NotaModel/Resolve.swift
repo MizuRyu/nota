@@ -37,6 +37,7 @@ private func conflictCopy(of local: LocalState, server: Note) -> Note {
         deletedAt: note.deletedAt,
         conflict: ConflictOrigin(originalID: note.id, baseRevision: local.baseRevision,
                                  serverRevision: server.revision, localRevision: note.revision),
-        isPinned: note.isPinned, folder: note.folder, agentFlag: note.agentFlag
+        isPinned: note.isPinned, folder: note.folder, agentFlag: note.agentFlag,
+        parentID: note.parentID
     )
 }
