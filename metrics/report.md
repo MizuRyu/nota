@@ -10,10 +10,10 @@ A session appears in a dated window only if it recorded when its runs ended. Ses
 
 | window | runs | gave up | median seconds | longest | median round trips | median seconds each |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Last 7 days | 63 | 0% | 26 | 230 | 1 | 26.0 |
-| Last 30 days | 63 | 0% | 26 | 230 | 1 | 26.0 |
-| Last year | 63 | 0% | 26 | 230 | 1 | 26.0 |
-| All time | 63 | 0% | 26 | 230 | 1 | 26.0 |
+| Last 7 days | 64 | 0% | 26 | 230 | 1 | 26.0 |
+| Last 30 days | 64 | 0% | 26 | 230 | 1 | 26.0 |
+| Last year | 64 | 0% | 26 | 230 | 1 | 26.0 |
+| All time | 64 | 0% | 26 | 230 | 1 | 26.0 |
 
 **Gave up** is every ending that is not `completed` — a ceiling reached, a person asking, a provider hanging up, a loop cut short. Each one is a mechanism deciding the run should not continue, which is worth watching whether or not it was right.
 
@@ -21,29 +21,29 @@ What is left over is not the same as work delivered. `completed` is the core say
 
 | ended because | runs |
 | --- | ---: |
-| `completed` | 63 |
+| `completed` | 64 |
 
 ## Last 7 days
 
-35 sessions.
+36 sessions.
 
-**Ran to an end without a report:** 0 of 35 sessions whose last run the core recorded as `completed` — 0%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
+**Ran to an end without a report:** 0 of 36 sessions whose last run the core recorded as `completed` — 0%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
 
-**21,073,369 tokens** over 55 runs that reported them, **99% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
+**21,167,765 tokens** over 56 runs that reported them, **99% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
 
-**92.1% of that prompt was served from cache**, over the runs whose provider reported it. A cached prompt token costs a fraction of a fresh one, so this is most of what separates the counts above from the bill — and it is the figure that moves when what gets resent changes.
+**92% of that prompt was served from cache**, over the runs whose provider reported it. A cached prompt token costs a fraction of a fresh one, so this is most of what separates the counts above from the bill — and it is the figure that moves when what gets resent changes.
 
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| tokens per run | 205,497 | 830,110 | 3,215,497 | 3,215,497 | 21,073,369 |
-| messages per session | 8 | 17 | 22 | 22 | 319 |
+| tokens per run | 205,497 | 830,110 | 3,215,497 | 3,215,497 | 21,167,765 |
+| messages per session | 8 | 17 | 22 | 22 | 326 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
-| `atomaton` | 14 | 40% |
-| `engineer` | 13 | 37.1% |
-| `reviewer` | 7 | 20% |
-| `architect` | 1 | 2.9% |
+| `atomaton` | 15 | 41.7% |
+| `engineer` | 13 | 36.1% |
+| `reviewer` | 7 | 19.4% |
+| `architect` | 1 | 2.8% |
 
 What the agents do when they reach for a shell. `search` without a matching `open` is the shape that produced this project's most expensive runs; `edit` against `verify` is the shape that turned out not to occur at all.
 
@@ -53,25 +53,25 @@ No skill recorded.
 
 ## Last 30 days
 
-35 sessions.
+36 sessions.
 
-**Ran to an end without a report:** 0 of 35 sessions whose last run the core recorded as `completed` — 0%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
+**Ran to an end without a report:** 0 of 36 sessions whose last run the core recorded as `completed` — 0%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
 
-**21,073,369 tokens** over 55 runs that reported them, **99% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
+**21,167,765 tokens** over 56 runs that reported them, **99% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
 
-**92.1% of that prompt was served from cache**, over the runs whose provider reported it. A cached prompt token costs a fraction of a fresh one, so this is most of what separates the counts above from the bill — and it is the figure that moves when what gets resent changes.
+**92% of that prompt was served from cache**, over the runs whose provider reported it. A cached prompt token costs a fraction of a fresh one, so this is most of what separates the counts above from the bill — and it is the figure that moves when what gets resent changes.
 
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| tokens per run | 205,497 | 830,110 | 3,215,497 | 3,215,497 | 21,073,369 |
-| messages per session | 8 | 17 | 22 | 22 | 319 |
+| tokens per run | 205,497 | 830,110 | 3,215,497 | 3,215,497 | 21,167,765 |
+| messages per session | 8 | 17 | 22 | 22 | 326 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
-| `atomaton` | 14 | 40% |
-| `engineer` | 13 | 37.1% |
-| `reviewer` | 7 | 20% |
-| `architect` | 1 | 2.9% |
+| `atomaton` | 15 | 41.7% |
+| `engineer` | 13 | 36.1% |
+| `reviewer` | 7 | 19.4% |
+| `architect` | 1 | 2.8% |
 
 What the agents do when they reach for a shell. `search` without a matching `open` is the shape that produced this project's most expensive runs; `edit` against `verify` is the shape that turned out not to occur at all.
 
@@ -81,25 +81,25 @@ No skill recorded.
 
 ## Last year
 
-35 sessions.
+36 sessions.
 
-**Ran to an end without a report:** 0 of 35 sessions whose last run the core recorded as `completed` — 0%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
+**Ran to an end without a report:** 0 of 36 sessions whose last run the core recorded as `completed` — 0%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
 
-**21,073,369 tokens** over 55 runs that reported them, **99% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
+**21,167,765 tokens** over 56 runs that reported them, **99% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
 
-**92.1% of that prompt was served from cache**, over the runs whose provider reported it. A cached prompt token costs a fraction of a fresh one, so this is most of what separates the counts above from the bill — and it is the figure that moves when what gets resent changes.
+**92% of that prompt was served from cache**, over the runs whose provider reported it. A cached prompt token costs a fraction of a fresh one, so this is most of what separates the counts above from the bill — and it is the figure that moves when what gets resent changes.
 
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| tokens per run | 205,497 | 830,110 | 3,215,497 | 3,215,497 | 21,073,369 |
-| messages per session | 8 | 17 | 22 | 22 | 319 |
+| tokens per run | 205,497 | 830,110 | 3,215,497 | 3,215,497 | 21,167,765 |
+| messages per session | 8 | 17 | 22 | 22 | 326 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
-| `atomaton` | 14 | 40% |
-| `engineer` | 13 | 37.1% |
-| `reviewer` | 7 | 20% |
-| `architect` | 1 | 2.9% |
+| `atomaton` | 15 | 41.7% |
+| `engineer` | 13 | 36.1% |
+| `reviewer` | 7 | 19.4% |
+| `architect` | 1 | 2.8% |
 
 What the agents do when they reach for a shell. `search` without a matching `open` is the shape that produced this project's most expensive runs; `edit` against `verify` is the shape that turned out not to occur at all.
 
@@ -109,25 +109,25 @@ No skill recorded.
 
 ## All time
 
-35 sessions.
+36 sessions.
 
-**Ran to an end without a report:** 0 of 35 sessions whose last run the core recorded as `completed` — 0%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
+**Ran to an end without a report:** 0 of 36 sessions whose last run the core recorded as `completed` — 0%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
 
-**21,073,369 tokens** over 55 runs that reported them, **99% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
+**21,167,765 tokens** over 56 runs that reported them, **99% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
 
-**92.1% of that prompt was served from cache**, over the runs whose provider reported it. A cached prompt token costs a fraction of a fresh one, so this is most of what separates the counts above from the bill — and it is the figure that moves when what gets resent changes.
+**92% of that prompt was served from cache**, over the runs whose provider reported it. A cached prompt token costs a fraction of a fresh one, so this is most of what separates the counts above from the bill — and it is the figure that moves when what gets resent changes.
 
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| tokens per run | 205,497 | 830,110 | 3,215,497 | 3,215,497 | 21,073,369 |
-| messages per session | 8 | 17 | 22 | 22 | 319 |
+| tokens per run | 205,497 | 830,110 | 3,215,497 | 3,215,497 | 21,167,765 |
+| messages per session | 8 | 17 | 22 | 22 | 326 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
-| `atomaton` | 14 | 40% |
-| `engineer` | 13 | 37.1% |
-| `reviewer` | 7 | 20% |
-| `architect` | 1 | 2.9% |
+| `atomaton` | 15 | 41.7% |
+| `engineer` | 13 | 36.1% |
+| `reviewer` | 7 | 19.4% |
+| `architect` | 1 | 2.8% |
 
 What the agents do when they reach for a shell. `search` without a matching `open` is the shape that produced this project's most expensive runs; `edit` against `verify` is the shape that turned out not to occur at all.
 
