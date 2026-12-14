@@ -137,15 +137,15 @@
       <h1>Issue trees</h1>
     </div>
     <div class="bar-meta">
-      Updated 06:28 UTC · run <b>#15</b><br>
-      5 trees · 8 issues · 4 pull requests
+      Updated 06:29 UTC · run <b>#13</b><br>
+      5 trees · 12 issues · 5 pull requests
     </div>
   </div>
 </header>
 
 <main class="wrap">
   <div class="summary">
-    <span class="count all">All <span class="n">8</span></span>
+    <span class="count all">All <span class="n">12</span></span>
     <span class="count"><span class="pip" style="background:var(--need)"></span>Needs you <span class="n">2</span></span>
     <span class="count"><span class="pip" style="background:var(--run)"></span>Running <span class="n">3</span></span>
     <span class="count"><span class="pip" style="background:var(--open)"></span>Open <span class="n">0</span></span>
@@ -174,14 +174,50 @@
       </div>
   </section>
   <section class="tree">
-      <div class="row root">
-        <span class="caret"></span>
-        <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
-        <span class="issue"><span class="num">#11</span><span class="ttl">選択範囲を新しいメモに切り出し、元の場所に参照リンクを残す</span></span>
-        <span class="prog"></span>
-        <span class="prs"><span class="none">—</span></span>
-        <span class="age">1m</span>
-      </div>
+      <details class="node" open>
+        <summary class="row root">
+          <span class="caret"></span>
+          <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
+          <span class="issue"><span class="num">#11</span><span class="ttl">選択範囲を新しいメモに切り出し、元の場所に参照リンクを残す</span></span>
+          <span class="prog"><span class="meter"><i style="flex:4;background:var(--open-bar)"></i></span><span class="t">0/4</span></span>
+          <span class="prs"><span class="none">—</span></span>
+          <span class="age">1m</span>
+        </summary>
+        <div class="children">
+          <div class="row">
+            <span class="caret"></span>
+            <span class="state open"><span class="pip" style="background:var(--open)"></span>open</span>
+            <span class="issue"><span class="num">#19</span><span class="ttl">書き出し・MCP: edge テーブル・parent_id・nota_list_backlinks</span></span>
+            <span class="prog"></span>
+            <span class="prs"><span class="none">—</span></span>
+            <span class="age">1m</span>
+          </div>
+          <div class="row">
+            <span class="caret"></span>
+            <span class="state open"><span class="pip" style="background:var(--open)"></span>open</span>
+            <span class="issue"><span class="num">#18</span><span class="ttl">同期: CKRecord に parentID を追加する</span></span>
+            <span class="prog"></span>
+            <span class="prs"><span class="none">—</span></span>
+            <span class="age">1m</span>
+          </div>
+          <div class="row">
+            <span class="caret"></span>
+            <span class="state open"><span class="pip" style="background:var(--open)"></span>open</span>
+            <span class="issue"><span class="num">#17</span><span class="ttl">コア: Note.parentID・parent_id 列と移行・Body.extract・リンクタイトル解決</span></span>
+            <span class="prog"></span>
+            <span class="prs"><span class="none">—</span></span>
+            <span class="age">1m</span>
+          </div>
+          <div class="row">
+            <span class="caret"></span>
+            <span class="state open"><span class="pip" style="background:var(--open)"></span>open</span>
+            <span class="issue"><span class="num">#16</span><span class="ttl">設計書 docs/design/extract.md を追加する（選択範囲の切り出し）</span></span>
+            <span class="prog"></span>
+            <span class="prs"><span class="none">—</span></span>
+            <span class="age">1m</span>
+          </div>
+        </div>
+      </details>
   </section>
   <section class="tree">
       <details class="node" open>
@@ -191,7 +227,7 @@
           <span class="issue"><span class="num">#12</span><span class="ttl">エージェントが対応状況とセッションのリンクをメモに書き戻す</span></span>
           <span class="prog"><span class="meter"><i style="flex:1;background:var(--run-bar)"></i><i style="flex:1;background:var(--open-bar)"></i></span><span class="t">0/2</span></span>
           <span class="prs"><span class="none">—</span></span>
-          <span class="age">3m</span>
+          <span class="age">4m</span>
         </summary>
         <div class="children">
           <div class="row">
@@ -199,8 +235,8 @@
             <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
             <span class="issue"><span class="num">#13</span><span class="ttl">メモに対応状況とセッションリンクを持たせる(モデル・ストア・CloudKit・エクスポート・MCP)</span></span>
             <span class="prog"></span>
-            <span class="prs"><span class="none">—</span></span>
-            <span class="age">3m</span>
+            <span class="prs"><span class="prs"><span class="pr failing"><span class="mark">✗</span><span class="n">#15</span>checks failing</span></span></span>
+            <span class="age">1m</span>
           </div>
           <div class="row">
             <span class="caret"></span>
@@ -208,7 +244,7 @@
             <span class="issue"><span class="num">#14</span><span class="ttl">対応状況をメモ一覧の行とメモ上部に表示する(編集 UI なし)</span></span>
             <span class="prog"></span>
             <span class="prs"><span class="none">—</span></span>
-            <span class="age">4m</span>
+            <span class="age">5m</span>
           </div>
         </div>
       </details>
@@ -219,7 +255,7 @@
         <span class="state running"><span class="pip" style="background:var(--run)"></span>running</span>
         <span class="issue"><span class="num">#6</span><span class="ttl">スレッドのD&amp;Dペースト</span></span>
         <span class="prog"></span>
-        <span class="prs"><span class="prs"><span class="pr failing"><span class="mark">✗</span><span class="n">#8</span>checks failing</span></span></span>
+        <span class="prs"><span class="prs"><span class="pr"><span class="mark">◷</span><span class="n">#8</span>review</span></span></span>
         <span class="age">15h</span>
       </div>
   </section>
@@ -235,7 +271,7 @@
       <span><i style="background:var(--open)"></i>open</span>
       <span><i style="background:#A2AAB6"></i>done</span>
     </div>
-    <span>Generated by Atomaton at the start and end of every run · issues and pull requests as of 06:28 UTC</span>
+    <span>Generated by Atomaton at the start and end of every run · issues and pull requests as of 06:29 UTC</span>
   </footer>
 </main>
 </body>
