@@ -20,6 +20,8 @@
 | アプリの起動 | `NoteStore.engineState()` からエンジンを作成し、ゾーンの保存と `pendingItems()` の登録を行う |
 | `Library` の保存、削除、画像の取り込み | `pendingItems()` を再登録する |
 | `CKSyncEngine` の事象 | core.md の表のとおりに核を呼ぶ |
+| 送信の batch の作成 | 添付の record をメモの record より前に並べる。1 回の送信の中の保存順は CloudKit が保証しないので、並びを整えるだけである |
+| 画像の取り込み | 保存・同期する画像は、取り込み前に JPEG へ変換して縮小する（core.md）。送信と受信の容量を抑えて、反映までの時間を短くするためで、元画像は保持しない |
 | `applyServer` の失敗 | `setEngineState(nil)` を呼び、そのエンジンを停止する。次の起動で全件を再取得する |
 | 受信の変更と削除 | `Notes` のゾーンの record だけを適用する。ほかのゾーンの同じ ID の record で本文を置換しないためである |
 | `applyServer` の `keptBoth` | `Library.syncDidKeepBoth` に渡し、編集中のセッションを複製に移す |

@@ -87,6 +87,7 @@ targets:
       - Shared/BodyText.swift
       - Shared/Demo.swift
       - Shared/EditorController.swift
+      - Shared/ImageOptimizer.swift
       - Shared/Library.swift
       - Shared/NewNoteIntent.swift
       - Shared/NoteGrouping.swift

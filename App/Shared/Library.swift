@@ -7,7 +7,7 @@ import NotaStore
 @MainActor @Observable
 final class Library {
     /// Instruments の Points of Interest で、画像の貼り付けから保存までの区間を測る
-    static let signposter = OSSignposter(subsystem: "nota", category: .pointsOfInterest)
+    nonisolated static let signposter = OSSignposter(subsystem: "nota", category: .pointsOfInterest)
     private(set) var notes: [Note] = []
     private(set) var folders: [String] = []
     var folderFilter = FolderFilter.all
@@ -254,14 +254,20 @@ final class Library {
     }
 
     /// 貼り付けた画像を書き込みの列で取り込み、insert が返す本文をセッションの下書きにする。
-    /// insert は取り込んだ添付を画面の本文に挿入した結果を返し、挿入できなければ nil を返す
+    /// 画像は JPEG への変換と縮小を MainActor の外で行ってから保存する。
+    /// insert は取り込んだ添付と保存した内容を画面の本文に挿入した結果を返し、挿入できなければ nil を返す
     func importAttachment(_ data: Data, typeIdentifier: String, in session: EditSession,
-                          insert: @escaping @MainActor (Attachment) -> Body?) {
+                          insert: @escaping @MainActor (Attachment, (data: Data, typeIdentifier: String)) -> Body?) {
         perform(in: session) { [self] store in
+            let optimizing = Self.signposter.beginInterval("optimizeImage")
+            let content = await Task.detached(priority: .userInitiated) {
+                ImageOptimizer.optimized(data, typeIdentifier: typeIdentifier)
+            }.value
+            Self.signposter.endInterval("optimizeImage", optimizing)
             let interval = Self.signposter.beginInterval("importAttachment")
-            let imported = await attempt({ try await store.importAttachment(data, typeIdentifier: typeIdentifier) })
+            let imported = await attempt({ try await store.importAttachment(content.data, typeIdentifier: content.typeIdentifier) })
             Self.signposter.endInterval("importAttachment", interval)
-            guard let attachment = imported, let body = insert(attachment) else { return }
+            guard let attachment = imported, let body = insert(attachment, content) else { return }
             edit(body, in: session)
             // why: 画像の挿入は、他の端末への反映を 1 秒待たせる理由がない。入力の連打ではないので、待たずに保存する
             if session.isOpen {
@@ -284,6 +290,8 @@ final class Library {
     }
 
     func syncDidApply() async {
+        let interval = Self.signposter.beginInterval("syncDidApply")
+        defer { Self.signposter.endInterval("syncDidApply", interval) }
         await reload()
         didWrite()
         await reloadOutdatedSessions()
