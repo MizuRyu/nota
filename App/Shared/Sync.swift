@@ -87,16 +87,30 @@ actor Sync: CKSyncEngineDelegate {
     func nextRecordZoneChangeBatch(_ context: CKSyncEngine.SendChangesContext,
                                    syncEngine: CKSyncEngine) async -> CKSyncEngine.RecordZoneChangeBatch? {
         guard syncEngine === engine else { return nil }
-        let changes = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
+        let interval = Library.signposter.beginInterval("nextRecordZoneChangeBatch")
+        defer { Library.signposter.endInterval("nextRecordZoneChangeBatch", interval) }
+        let changes = Self.attachmentsFirst(syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) })
         return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes) { recordID in
             await self.send(recordID, engine: syncEngine)
         }
+    }
+
+    /// 添付のレコードを、メモのレコードより前に並べる。メモが先に届いても画像の無い状態で表示されないための順序で、
+    /// 1 回の送信の中の保存順は CloudKit が保証しないため、送信の並びを整えるだけである
+    static func attachmentsFirst(_ changes: [CKSyncEngine.PendingRecordZoneChange]) -> [CKSyncEngine.PendingRecordZoneChange] {
+        func isAttachment(_ change: CKSyncEngine.PendingRecordZoneChange) -> Bool {
+            guard case .saveRecord(let id) = change, case .attachment? = item(of: id) else { return false }
+            return true
+        }
+        return changes.filter(isAttachment) + changes.filter { !isAttachment($0) }
     }
 
     // MARK: - 事象の適用。CKSyncEngine を作成せずに単体テストで呼ぶ
 
     /// fetchedRecordZoneChanges。受信した削除は、端末内のデータを再送信する
     func applyFetched(_ records: [CKRecord], deleted: [CKRecord.ID]) async throws {
+        let interval = Library.signposter.beginInterval("applyFetched")
+        defer { Library.signposter.endInterval("applyFetched", interval) }
         // why: 保存の層は record を名前だけで照合するので、別のゾーンに残った同じ名前の record が Notes の本文を置換する
         for record in records where record.recordID.zoneID == Self.zoneID { try await apply(record) }
         let items = deleted.filter { $0.zoneID == Self.zoneID }.compactMap(Self.item(of:))
@@ -125,6 +139,8 @@ actor Sync: CKSyncEngineDelegate {
     }
 
     func outgoingRecord(_ recordID: CKRecord.ID) async throws -> CKRecord? {
+        let interval = Library.signposter.beginInterval("outgoingRecord")
+        defer { Library.signposter.endInterval("outgoingRecord", interval) }
         guard let item = Self.item(of: recordID), let outgoing = try await store.beginSend(item) else { return nil }
         do {
             return try Self.record(of: outgoing)

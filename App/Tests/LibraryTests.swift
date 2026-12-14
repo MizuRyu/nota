@@ -48,12 +48,12 @@ struct LibraryTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, note) = try await acceptedNote()
         let (session, _, _) = await openEditor(of: note.id, in: library)
-        library.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier, in: session) { attachment in
+        library.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier, in: session) { attachment, _ in
             Body([.text("画像\n"), .image(attachment.id)])
         }
         await library.written()
         let saved = try #require(try await store.note(note.id))
-        #expect(saved.body.attachmentIDs == [AttachmentID(contentOf: SampleNote.image)])
+        #expect(saved.body.attachmentIDs.count == 1)
     }
 
     @Test func switchingAwayDiscardsAnUnopenedEmptyNote() async throws {

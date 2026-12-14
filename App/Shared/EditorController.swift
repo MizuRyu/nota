@@ -387,12 +387,12 @@ final class EditorController: NSObject {
     func insertPickedImage(_ data: Data, typeIdentifier: String) throws {
         guard let textView, textView.isEditable else { throw CocoaError(.userCancelled) }
         textView.unmarkText()
-        library.importAttachment(data, typeIdentifier: typeIdentifier, in: session) { attachment in
+        library.importAttachment(data, typeIdentifier: typeIdentifier, in: session) { attachment, content in
             let storage = textView.textStorage
             textView.unmarkText()
             // 非同期取り込み中の入力も残す。選択範囲は消さず、現在のカーソル位置に挿入する。
             let position = min(textView.selectedRange.location, storage.length)
-            let image = ImageAttachment(id: attachment.id, content: (data, typeIdentifier))
+            let image = ImageAttachment(id: attachment.id, content: content)
             let inserted = NSMutableAttributedString(attachment: image)
             inserted.append(NSAttributedString(string: "\n", attributes: BodyText.baseAttributes))
             storage.insert(inserted, at: position)
@@ -414,7 +414,7 @@ final class EditorController: NSObject {
             guard let content = importable else { return }
             // why: 取り込みの完了より先に画面を閉じても、この画面の本文に挿入してセッションの下書きにする。
             // 開き直した画面は、取り込みの完了を待ってから下書きを表示する
-            library.importAttachment(content.data, typeIdentifier: content.typeIdentifier, in: session) { [self] attachment in
+            library.importAttachment(content.data, typeIdentifier: content.typeIdentifier, in: session) { [self] attachment, content in
                 guard let range = range(of: pasted, in: storage) else { return nil }
                 guard !isComposing(textView) else {
                     seen.remove(pasted)

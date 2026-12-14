@@ -218,6 +218,8 @@ CREATE TABLE sent_revision (              -- 送信を開始し、結果が未�
 CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB) STRICT;  -- engine_state、engine_state_format
 ```
 
+取り込む前に、アプリは画像を JPEG（品質 0.85）に変換し、長辺を 2048 px までに縮小する。元の画像は保持しない。理由は、貼り付けた写真の PNG が数 MB から十数 MB になり、再エンコードと同期の待ちが長くなるためである。アルファのある画像、複数フレームの画像、変換後のほうが大きい画像は変換せず、上限以内の JPEG は元のまま取り込む。核は取り込まれたバイト列をそのまま保存し、変換を知らない。変換は `App/Shared/ImageOptimizer.swift` が行う。
+
 画像の取り込みは、`tmp/` への書き込み、`fsync`、`blobs/<ID>` への rename、`attachment` と `sync_record` の行の挿入の順で実行する。受信した `CKAsset` のファイルは、`applyServer` が `tmp/` に複製し、SHA-256 を ID と照合してから同じ手順で確定する。不一致は `attachmentHashMismatch` で拒否する。同じ ID の blob が既にあれば、複製を消去して成功を返す。
 
 検索は `instr(search_text, ?)` の全件走査で、空白で分割した語のすべてを含むメモを `modified_at` の降順で返す。削除済みのメモは返さない。2 文字の日本語の検索語も一致する。走査の時間が実測で 100 ms を超えた時点で FTS5 に変更する。
