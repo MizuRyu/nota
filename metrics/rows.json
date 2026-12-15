@@ -237,19 +237,21 @@
   {
     "path": "sessions/issue-14/engineer.json",
     "agent": "engineer",
-    "messages": 31,
-    "calls": 7,
+    "messages": 44,
+    "calls": 11,
     "failed": 0,
     "refused": 0,
     "skills": [],
     "reported": true,
     "tools": {
-      "grep": 1,
+      "grep": 2,
       "get_pr": 1,
       "edit": 2,
       "commit_and_push": 1,
-      "get_check_runs": 1,
-      "check_merge_readiness": 1
+      "get_check_runs": 2,
+      "check_merge_readiness": 1,
+      "get_branch": 1,
+      "search_remote_code": 1
     },
     "acts": {},
     "runs": [
@@ -306,6 +308,26 @@
         "compactions": 0,
         "iterations": 2,
         "server_calls": {},
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-15T12:08:07Z",
+        "ended": "2026-12-15T12:08:27Z",
+        "seconds": 20,
+        "ended_because": "completed",
+        "messages": 44,
+        "compactions": 0,
+        "iterations": 4,
+        "server_calls": {
+          "files": {
+            "grep": 1
+          },
+          "github": {
+            "get_branch": 1,
+            "get_check_runs": 1,
+            "search_remote_code": 1
+          }
+        },
         "loop_recoveries": 0
       }
     ]
