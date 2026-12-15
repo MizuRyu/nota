@@ -42,10 +42,10 @@ describe() {
   fi
 }
 
-# 標準入力の JSON の $1 のキーパスにある値を出力する（json）、または値があることを確かめる（has）。
-# 値が無いか、JSON として解析できなければ失敗する
+# 標準入力の JSON の $1 のキーパスにある $2 の型の値を出力する（json）、または値があることを確かめる（has）。
+# 値が無いか、型が違うか、JSON として解析できなければ失敗する
 json() {
-  plutil -extract "$1" raw -o - - 2>/dev/null
+  plutil -extract "$1" raw -expect "$2" -o - - 2>/dev/null
 }
 has() {
   plutil -extract "$1" json -o /dev/null - 2>/dev/null
@@ -67,26 +67,27 @@ probe() {
     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"nota_list_backlinks\",\"arguments\":{\"id\":\"$id\"}}}" \
     | NOTA_EXPORT_DIR="$export_dir" "$1" 2>/dev/null) || status=$?
   while IFS= read -r line; do
-    case $(json id <<<"$line" || true) in
+    case $(json id integer <<<"$line" || true) in
       1) has result.serverInfo <<<"$line" && initialized=true ;;
       2) reply=$line ;;
     esac
   done <<<"$response"
-  if ((status != 0)) || ! $initialized; then
+  if ((status != 0)); then
     echo "新しい nota-mcp が起動しません（終了コード $status）"
     return 2
   fi
-  if [[ -z $reply ]] || ! has result <<<"$reply"; then
+  if ! $initialized; then
+    echo "新しい nota-mcp が initialize に応答しません"
+    return 2
+  fi
+  # 存在しない ID への問い合わせなので、索引の判定を通ったことを示すのはツールの失敗 NOT_FOUND だけ。
+  # 成功の結果や空の result は確認として成り立たない。ツールの失敗は content の text に JSON で入る
+  if [[ -z $reply ]] || [[ $(json result.isError bool <<<"$reply" || true) != true ]] \
+    || ! text=$(json result.content.0.text string <<<"$reply") || ! code=$(json code string <<<"$text"); then
     echo "新しい nota-mcp の応答を解析できません"
     return 2
   fi
-  # 成功の結果は索引の判定を通ったことを示す。ツールの失敗は content の text に JSON で入る
-  [[ $(json result.isError <<<"$reply" || true) == true ]] || return 0
-  if ! text=$(json result.content.0.text <<<"$reply") || ! code=$(json code <<<"$text"); then
-    echo "新しい nota-mcp の応答を解析できません"
-    return 2
-  fi
-  message=$(json message <<<"$text" || true)
+  message=$(json message string <<<"$text" || true)
   case $code in
     NOT_FOUND) return 0 ;;
     EXPORT_UNAVAILABLE | UNSUPPORTED_EXPORT | EXPORT_INCONSISTENT | BUSY | PERMISSION_DENIED)
@@ -110,6 +111,8 @@ fi
 
 # why not 既定の .build: 配置先がその成果物へのリンクだと、確認の前にビルドが本番の実体を置き換える。一時の出力先なら配置先と無関係になる
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/nota-mcp-build.XXXXXX")
+# swift build は NotaCore を基準に相対パスを解決するため、TMPDIR が相対でも後始末と同じ場所を指すよう絶対パスにする
+scratch=$(cd "$scratch" && pwd -P)
 (cd "$root/NotaCore" && swift build -c release --product nota-mcp --scratch-path "$scratch")
 built=$(cd "$root/NotaCore" && swift build -c release --scratch-path "$scratch" --show-bin-path)/nota-mcp
 
