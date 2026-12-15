@@ -118,6 +118,16 @@ struct LinkEditingTests {
         withExtendedLifetime((controller, window)) {}
     }
 
+    @Test func shortMarkdownLinkPastedAfterALongOneIsConverted() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (_, textView) = try await open { _, _ in nil }
+        let long = URL(string: "https://example.com/a/very/long/path/that/shrinks/when/converted")!
+        let short = URL(string: "https://e.com/b")!
+        textView.insertText("[長い](\(long.absoluteString))", replacementRange: NSRange(location: NSNotFound, length: 0))
+        textView.insertText("[b](\(short.absoluteString))", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(runs(textView) == [.link(text: "長い", url: long), .link(text: "b", url: short)])
+    }
+
     @Test func editedAliasBecomesTheLinkText() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (controller, textView) = try await open { _, _ in nil }

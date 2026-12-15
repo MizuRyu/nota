@@ -180,9 +180,9 @@ final class EditorController: NSObject {
         defer { styling = false }
         let storage = storage(of: textView)
         // why: 取り消しや削除で再び `[別名](URL)` の形になった文字列を、ユーザーの意図に反して変換し直さない
-        let grew = storage.length > lastLength
+        if storage.length > lastLength { convertMarkdownLink(in: storage, textView: textView) }
+        // why: 変換で縮んだ後の長さを基準にする。変換前の長さが残ると、続けて貼った短いリンクを増加と見なさない
         lastLength = storage.length
-        if grew { convertMarkdownLink(in: storage, textView: textView) }
         let selection = selection(in: textView)
         activeLines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
         storage.beginEditing()
