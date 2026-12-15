@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# NotaCore から nota-mcp をビルドし、索引の形式が合うことを確かめてから配置先の実行ファイルを置き換える。
-#   scripts/install-nota-mcp.sh           確認、ビルド、退避、置き換え
-#   scripts/install-nota-mcp.sh --check   索引の形式の確認だけ（ビルドしない）
-#   scripts/install-nota-mcp.sh --force   形式が合わなくても置き換える
+# NotaCore から nota-mcp をビルドし、新しい版に書き出し済みの索引を読ませて通ったときだけ、配置先の実行ファイルを置き換える。
+#   scripts/install-nota-mcp.sh           ビルド、索引の確認、退避、置き換え
+#   scripts/install-nota-mcp.sh --check   ビルドと索引の確認だけ（置き換えない）
+#   scripts/install-nota-mcp.sh --force   索引が無い・読めない・形式が合わなくても置き換える。置き換えた nota-mcp の読み取りは
+#                                         EXPORT_UNAVAILABLE か UNSUPPORTED_EXPORT で失敗し得る。起動できない版は置き換えない
 # 配置先は NOTA_MCP_BIN_DIR（既定 ~/.local/bin）、索引は NOTA_EXPORT_DIR（既定 ~/.local/share/nota/export）。
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin_dir=${NOTA_MCP_BIN_DIR:-$HOME/.local/bin}
-index=${NOTA_EXPORT_DIR:-$HOME/.local/share/nota/export}/index.sqlite
+export_dir=${NOTA_EXPORT_DIR:-$HOME/.local/share/nota/export}
 target=$bin_dir/nota-mcp
 
 check_only=false
@@ -17,15 +18,10 @@ for arg in "$@"; do
   case $arg in
     --check) check_only=true ;;
     --force) force=true ;;
-    *) echo "usage: $0 [--check] [--force]" >&2; exit 2 ;;
+    -h | --help) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    *) echo "usage: $0 [--check] [--force] [--help]" >&2; exit 2 ;;
   esac
 done
-
-expected=$(sed -n 's/^private let schemaVersion = "\(.*\)"$/\1/p' "$root/NotaCore/Sources/NotaMCP/main.swift")
-if [[ -z $expected ]]; then
-  echo "NG: NotaMCP/main.swift から schemaVersion を読めません" >&2
-  exit 1
-fi
 
 describe() {
   if [[ -e $1 ]]; then
@@ -35,27 +31,56 @@ describe() {
   fi
 }
 
-echo "新しい版:   $(git -C "$root" describe --always --dirty)、索引の形式 $expected を読む"
-echo "配置先:     $target（$(describe "$target")）"
-
-if [[ -f $index ]]; then
-  actual=$(sqlite3 -readonly -cmd '.timeout 2000' "$index" "SELECT value FROM meta WHERE key = 'schema_version'" 2>/dev/null || true)
-  echo "索引:       $index（形式 ${actual:-不明}）"
-  if [[ $actual != "$expected" ]]; then
-    echo "NG: 索引の形式 ${actual:-不明} と新しい nota-mcp の形式 $expected が異なります。置き換えると読み取りが UNSUPPORTED_EXPORT になります。Nota アプリを同じ版に更新して書き出し直すか、--force で置き換えてください" >&2
-    if $check_only || ! $force; then exit 1; fi
+# 新しい nota-mcp を起動し、存在しない ID の被リンクを問い合わせる。索引が読み込みの判定（目印・形式・必須の列）を通れば NOT_FOUND が返る。
+# 起動できなければ 2、索引が判定を通らなければ 1 を返し、理由を出力する
+# why not nota_list_notes: メモの内容を読まずに、読み込みと同じ判定だけを確かめる
+probe() {
+  local id response status=0 code message
+  id=$(uuidgen | tr '[:upper:]' '[:lower:]')
+  response=$(printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"install-nota-mcp","version":"0"}}}' \
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"nota_list_backlinks\",\"arguments\":{\"id\":\"$id\"}}}" \
+    | NOTA_EXPORT_DIR="$export_dir" "$1" 2>&1) || status=$?
+  if ((status != 0)) || [[ $response != *'"serverInfo"'* ]]; then
+    echo "新しい nota-mcp が起動しません（終了コード $status）"
+    return 2
   fi
-else
-  echo "索引:       $index（なし。形式の確認を省略）"
-fi
+  # ツールの失敗は content の text に JSON 文字列として入るため、引用符がエスケープされている
+  local pattern='\\"code\\":\\"([A-Z_]+)\\",\\"message\\":\\"(.*)\\",\\"retryable'
+  if [[ $response =~ $pattern ]]; then
+    code=${BASH_REMATCH[1]}
+    message=${BASH_REMATCH[2]//\\/}
+  else
+    code=不明
+    message=$response
+  fi
+  if [[ $code != NOT_FOUND ]]; then
+    echo "索引を読めません（$code: $message）"
+    return 1
+  fi
+}
 
-if $check_only; then
-  echo "OK: 索引の形式の確認を通過しました"
-  exit 0
+expected=$(sed -n 's/^private let schemaVersion = "\(.*\)"$/\1/p' "$root/NotaCore/Sources/NotaMCP/main.swift")
+echo "新しい版:   $(git -C "$root" describe --always --dirty)、索引の形式 ${expected:-不明} を読む"
+echo "配置先:     $target（$(describe "$target")）"
+if [[ -f $export_dir/index.sqlite ]]; then
+  actual=$(sqlite3 -readonly -cmd '.timeout 2000' "$export_dir/index.sqlite" "SELECT value FROM meta WHERE key = 'schema_version'" 2>/dev/null || true)
+  echo "索引:       $export_dir/index.sqlite（形式 ${actual:-不明}）"
+else
+  echo "索引:       $export_dir/index.sqlite（なし）"
 fi
 
 (cd "$root/NotaCore" && swift build -c release --product nota-mcp)
 built=$(cd "$root/NotaCore" && swift build -c release --show-bin-path)/nota-mcp
+
+if $check_only; then
+  if reason=$(probe "$built"); then
+    echo "OK: 新しい nota-mcp が索引を読めます"
+    exit 0
+  fi
+  echo "NG: $reason。Nota アプリを同じ版に更新して書き出し直してください" >&2
+  exit 1
+fi
 
 if [[ -e $target ]] && cmp -s "$built" "$target"; then
   echo "OK: 配置先は新しい版と同一のため、置き換えません"
@@ -63,23 +88,30 @@ if [[ -e $target ]] && cmp -s "$built" "$target"; then
 fi
 
 mkdir -p "$bin_dir"
-if [[ -e $target ]]; then
-  backup=$target.bak-$(date +%Y%m%d-%H%M%S)
-  cp -p "$target" "$backup"
-  echo "退避:       $backup（戻す: mv -f '$backup' '$target'）"
-fi
-
-# why not cp で上書き: 同じ inode を書き換えると、書き込み途中に起動したクライアントが欠けた実行ファイルを読み、
-# 稼働中の nota-mcp も未読のページを新しい内容から読み得る。別ファイルから rename すれば、稼働中のプロセスは旧版のまま動く
 tmp=$(mktemp "$bin_dir/.nota-mcp.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 cp "$built" "$tmp"
 chmod 755 "$tmp"
-mv -f "$tmp" "$target"
 
-response=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"install-nota-mcp","version":"0"}}}' | "$target")
-if [[ $response != *'"serverInfo"'* ]]; then
-  echo "NG: 置き換えた nota-mcp が initialize に応答しません。退避した版へ戻してください" >&2
+# 置き換える実体そのものを配置の直前に確かめる。ビルド中に索引が書き出し直されても、この時点の索引で判定する
+status=0
+reason=$(probe "$tmp") || status=$?
+if ((status == 2)) || { ((status == 1)) && ! $force; }; then
+  echo "NG: $reason。配置先は変更していません" >&2
+  ((status == 2)) || echo "Nota アプリを同じ版に更新して書き出し直してください。索引を確かめずに置き換えるときは --force を付けます" >&2
   exit 1
 fi
+((status == 0)) || echo "注意: --force のため、$reason のまま置き換えます" >&2
+
+if [[ -e $target ]]; then
+  backup=$(mktemp "$target.bak-$(date +%Y%m%d-%H%M%S)-XXXXXX")
+  cp -p "$target" "$backup"
+  backups=("$target".bak-*)
+  echo "退避:       $backup（退避は計 ${#backups[@]} 件。古い退避は消さない）"
+  printf '戻す:       mv -f %q %q\n' "$backup" "$target"
+fi
+
+# why not cp で上書き: 同じ inode を書き換えると、書き込み途中に起動したクライアントが欠けた実行ファイルを読み、
+# 稼働中の nota-mcp も未読のページを新しい内容から読み得る。別ファイルから rename すれば、稼働中のプロセスは旧版のまま動く
+mv -f "$tmp" "$target"
 echo "OK: $target を置き換えました（$(describe "$target")）。稼働中の MCP クライアントは再接続後に新しい版を使います"
