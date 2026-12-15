@@ -174,6 +174,8 @@ enum QuickCommandAction: Codable, Hashable, Sendable {
     case setLabel(Int)
     case clearLabel
     case togglePin
+    /// 選択範囲を新規メモへ切り出し、元の場所にリンクを残す
+    case extractSelection
 
     var kindLabel: String {
         switch self {
@@ -183,6 +185,7 @@ enum QuickCommandAction: Codable, Hashable, Sendable {
         case .setLabel: "ラベル付与"
         case .clearLabel: "ラベル解除"
         case .togglePin: "ピン留め切替"
+        case .extractSelection: "選択を切り出し"
         }
     }
 }
@@ -213,6 +216,7 @@ struct QuickCommand: Codable, Hashable, Identifiable, Sendable {
         Self(keyword: "quote", title: "引用", symbol: "text.quote", action: .linePrefix("> ")),
         Self(keyword: "code", title: "コードブロック", symbol: "chevron.left.forwardslash.chevron.right", action: .insertText("```\n\n```")),
         Self(keyword: "hr", title: "区切り線", symbol: "minus", action: .insertText("---\n")),
+        Self(keyword: "extract", title: "新規メモへ切り出す", symbol: "arrow.up.right.square", action: .extractSelection),
         Self(keyword: "label1", title: "ラベル 1 を切替", symbol: "sparkles", action: .setLabel(0)),
         Self(keyword: "label2", title: "ラベル 2 を切替", symbol: "bolt.fill", action: .setLabel(1)),
         Self(keyword: "label3", title: "ラベル 3 を切替", symbol: "tag.fill", action: .setLabel(2)),
@@ -716,7 +720,13 @@ final class AppSettings {
 
     private static func decodeCommands(_ data: Data?) -> [QuickCommand]? {
         guard let data, let commands = try? JSONDecoder().decode([QuickCommand].self, from: data) else { return nil }
-        return commands.filter(QuickCommand.valid)
+        var valid = commands.filter(QuickCommand.valid)
+        // why: 切り出しの追加前に保存した一覧には無いので補う。削除しても次の読み込みで戻る
+        if !valid.contains(where: { $0.action == .extractSelection }),
+           let extract = QuickCommand.defaults.first(where: { $0.action == .extractSelection }) {
+            valid.append(extract)
+        }
+        return valid
     }
 
     private static func decodeShortcuts(_ data: Data?) -> [AppShortcutAction: ShortcutBinding]? {

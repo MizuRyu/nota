@@ -413,7 +413,12 @@ extension EditorController: UITextViewDelegate {
         if text == "\n", range.length == 0, handleReturn(in: textView) {
             return false
         }
-        return true
+        return !interceptsTrigger(replacing: range, with: text, in: textView)
+    }
+
+    func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange,
+                  interaction: UITextItemInteraction) -> Bool {
+        !openLink(URL)
     }
 
     func textViewDidChange(_ textView: UITextView) {

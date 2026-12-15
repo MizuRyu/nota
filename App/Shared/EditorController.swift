@@ -1,5 +1,6 @@
 import Foundation
 import NotaModel
+import Observation
 #if os(macOS)
 import AppKit
 typealias PlatformTextView = NSTextView
@@ -84,9 +85,57 @@ final class EditorController: NSObject {
         #endif
     }
 
+    /// 他のメモへのリンクを開く。開けるメモがあれば true
+    func openLink(_ url: URL) -> Bool {
+        guard let id = NoteLink.noteID(from: url) else { return false }
+        // why: 開けないメモ（削除済み・未同期）のリンクも true を返し、OS の URL 起動に渡さない
+        if library.linkTargets[id] != nil { library.selection = id }
+        return true
+    }
+
+    /// リンク先のタイトルが変わったとき、開いている本文のリンクの表示名を差し替える。
+    /// 保存はしない。表示名は次の編集で本文と一緒に保存する
+    private func refreshLinkTitles() {
+        guard let textView, !styling, !isComposing(textView) else { return }
+        let storage = storage(of: textView)
+        var changes: [(range: NSRange, title: String)] = []
+        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let url = value as? URL, NoteLink.noteID(from: url) != nil else { return }
+            let shown = (storage.string as NSString).substring(with: range)
+            let title = NoteLink.displayTitle(of: url, storedText: shown) { [library] in library.linkTargets[$0] }
+            if title != shown { changes.append((range, title)) }
+        }
+        guard !changes.isEmpty else { return }
+        styling = true
+        defer { styling = false }
+        var selected = currentSelection(in: textView)
+        storage.beginEditing()
+        for change in changes.reversed() {
+            let attributes = storage.attributes(at: change.range.location, effectiveRange: nil)
+            storage.replaceCharacters(in: change.range, with: NSAttributedString(string: change.title, attributes: attributes))
+            let delta = change.title.utf16.count - change.range.length
+            if selected.location >= NSMaxRange(change.range) { selected.location += delta }
+        }
+        storage.endEditing()
+        textView.selectedRange = selected
+    }
+
+    private func observeLinkTargets() {
+        withObservationTracking {
+            _ = library.linkTargets
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.refreshLinkTitles()
+                self.observeLinkTargets()
+            }
+        }
+    }
+
     /// 最初の表示で呼ぶ。セッションの下書きか本文を表示する
     func load(into textView: PlatformTextView) async {
         self.textView = textView
+        observeLinkTargets()
         session.hasUncommittedInput = { [weak self, weak textView] in
             guard let self, let textView else { return false }
             return self.isComposing(textView)
@@ -220,7 +269,7 @@ final class EditorController: NSObject {
 
     func openQuickCommandPalette() {
         guard let textView, !isComposing(textView) else { return }
-        let commands = settings?.quickCommands ?? QuickCommand.defaults
+        let commands = availableCommands(in: textView, settings?.quickCommands ?? QuickCommand.defaults)
         guard !commands.isEmpty else { return }
         let current = currentSelection(in: textView)
         quickCommandState = QuickCommandMenuState(
@@ -259,6 +308,10 @@ final class EditorController: NSObject {
         }
         let command = state.commands[targetIndex]
         quickCommandState = nil
+        if command.action == .extractSelection {
+            Task { await extractSelection() }
+            return true
+        }
         let storage = storage(of: textView)
         guard NSMaxRange(state.triggerRange) <= storage.length else { return false }
         let edit = BodyText.applyQuickCommand(command, in: storage.string as NSString, triggerRange: state.triggerRange)
@@ -287,9 +340,84 @@ final class EditorController: NSObject {
                     library.updateMetadata(for: noteID, isPinned: !note.isPinned)
                 }
             }
-        case .insertText, .linePrefix, .toggleDone:
+        case .insertText, .linePrefix, .toggleDone, .extractSelection:
             break
         }
+    }
+
+    // MARK: - 選択範囲の切り出し
+
+    /// 切り出しは、空白だけでない選択があるときだけ候補に出す
+    private func availableCommands(in textView: PlatformTextView, _ commands: [QuickCommand]) -> [QuickCommand] {
+        canExtractSelection(in: textView) ? commands : commands.filter { $0.action != .extractSelection }
+    }
+
+    func canExtractSelection(in textView: PlatformTextView) -> Bool {
+        guard !isComposing(textView) else { return false }
+        let range = currentSelection(in: textView)
+        guard range.length > 0, NSMaxRange(range) <= storage(of: textView).length else { return false }
+        let found = extraction(of: range, in: textView)
+        return !found.body.isBlank(range: found.display)
+    }
+
+    /// 非空の選択に `;` を打つと選択が置換されるので、置換させずにパレットを開く。選択は保持する。
+    /// 切り出せない選択（空白だけ）と通常の `;` は、そのまま入力する
+    func interceptsTrigger(replacing range: NSRange, with text: String, in textView: PlatformTextView) -> Bool {
+        guard text == (settings?.commandTrigger ?? ";"), range.length > 0,
+              range == currentSelection(in: textView), canExtractSelection(in: textView) else { return false }
+        openQuickCommandPalette()
+        return true
+    }
+
+    /// 端がリンクの内側なら、リンク全体まで広げる。リンクは原子的で、`Body.extract` も全体を切り出すので、範囲もそろえる
+    private func extraction(of range: NSRange, in textView: PlatformTextView) -> (range: NSRange, body: Body, display: Range<Int>) {
+        let storage = storage(of: textView)
+        var expanded = range
+        let whole = NSRange(location: 0, length: storage.length)
+        for index in [range.location, NSMaxRange(range) - 1] where index >= 0 && index < storage.length {
+            var found = NSRange()
+            if storage.attribute(.link, at: index, longestEffectiveRange: &found, in: whole) != nil {
+                expanded = NSUnionRange(expanded, found)
+            }
+        }
+        return (expanded, BodyText.body(from: storage), BodyText.displayRange(of: expanded, in: storage))
+    }
+
+    /// 選択範囲を新規メモへ移し、元の場所にそのメモへのリンクを残す。
+    /// 子メモの保存の完了後に、親の本文を `shouldChangeText` を通す 1 回の編集で置換する。
+    /// 保存の間に選択範囲の文字が変わったときは、親を変えない（子メモは残る）
+    func extractSelection() async {
+        guard let textView, canExtractSelection(in: textView) else { return }
+        let storage = storage(of: textView)
+        let (range, body, display) = extraction(of: currentSelection(in: textView), in: textView)
+        let selected = storage.attributedSubstring(from: range)
+        let extracted = body.extract(range: display).extracted
+        let title = String(extracted.title.prefix(NoteLink.maxTitleLength))
+        let child: NoteID
+        do {
+            child = try await library.newChildNote(of: session.note, body: extracted)
+        } catch {
+            library.failure = String(describing: error)
+            return
+        }
+        guard !isComposing(textView), NSMaxRange(range) <= storage.length,
+              storage.attributedSubstring(from: range).isEqual(to: selected) else { return }
+        let link = BodyText.noteLink(to: child, title: title.isEmpty ? "新規メモ" : title)
+        replace(range, with: link, in: textView)
+    }
+
+    private func replace(_ range: NSRange, with text: NSAttributedString, in textView: PlatformTextView) {
+        let storage = storage(of: textView)
+        #if os(macOS)
+        guard textView.shouldChangeText(in: range, replacementString: text.string) else { return }
+        storage.replaceCharacters(in: range, with: text)
+        textView.setSelectedRange(NSRange(location: range.location + text.length, length: 0))
+        textView.didChangeText()
+        #else
+        storage.replaceCharacters(in: range, with: text)
+        textView.selectedRange = NSRange(location: range.location + text.length, length: 0)
+        didEdit(textView)
+        #endif
     }
 
     private func updateQuickCommandState(in textView: PlatformTextView) {
@@ -308,7 +436,7 @@ final class EditorController: NSObject {
             quickCommandState = nil
             return
         }
-        let allCommands = settings?.quickCommands ?? QuickCommand.defaults
+        let allCommands = availableCommands(in: textView, settings?.quickCommands ?? QuickCommand.defaults)
         let labels = settings?.automationLabels ?? AutomationLabel.presets
         let filtered = allCommands.filter { $0.matches(detected.query, labels: labels) }
         guard !filtered.isEmpty else {
@@ -437,7 +565,8 @@ final class EditorController: NSObject {
                       in textView: PlatformTextView) {
         styling = true
         storage(of: textView).setAttributedString(BodyText.attributedString(for: body, startStyle: startStyle, indentSpaces: indentSpaces,
-                                                                            lineSpacing: lineSpacing, letterSpacing: letterSpacing) { contents[$0] })
+                                                                            lineSpacing: lineSpacing, letterSpacing: letterSpacing,
+                                                                            linkTarget: { [library] in library.linkTargets[$0] }) { contents[$0] })
         styling = false
         activeLines = nil
         didChangeSelection(textView)

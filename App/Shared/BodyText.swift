@@ -372,6 +372,7 @@ enum BodyText {
                                  indentSpaces: Int = 2,
                                  lineSpacing: EditorLineSpacing = .standard,
                                  letterSpacing: EditorLetterSpacing = .normal,
+                                 linkTarget: (NoteID) -> Body? = { _ in nil },
                                  content: (AttachmentID) -> (data: Data, typeIdentifier: String)?)
         -> NSMutableAttributedString {
         let base = baseAttributes
@@ -380,9 +381,11 @@ enum BodyText {
             switch run {
             case .text(let text):
                 result.append(NSAttributedString(string: text, attributes: base))
-            case .link(let text, let url):
+            case .link(let stored, let url):
                 var attributes = base
                 attributes[.link] = url
+                // why: 他のメモへのリンクは保存した表示名ではなく現在のタイトルで描画する。保存し直すと解決後の表示名になる
+                let text = NoteLink.displayTitle(of: url, storedText: stored, body: linkTarget)
                 if URL(string: text)?.absoluteString == url.absoluteString { attributes[detectedLink] = true }
                 result.append(NSAttributedString(string: text, attributes: attributes))
             case .image(let id):
@@ -393,6 +396,27 @@ enum BodyText {
         }
         decorate(result, startStyle: startStyle, indentSpaces: indentSpaces, lineSpacing: lineSpacing, letterSpacing: letterSpacing)
         return result
+    }
+
+    /// テキストビューの範囲を、`Body` の表示文字の範囲にする。画像は表示文字では長さ 0 だが、
+    /// テキストビューでは 1 文字の添付なので、手前にある添付の数だけ引く
+    static func displayRange(of range: NSRange, in text: NSAttributedString) -> Range<Int> {
+        func attachments(before location: Int) -> Int {
+            var count = 0
+            text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: location)) { value, found, _ in
+                if value != nil { count += found.length }
+            }
+            return count
+        }
+        let end = NSMaxRange(range)
+        return (range.location - attachments(before: range.location))..<(end - attachments(before: end))
+    }
+
+    /// 切り出し先のメモへのリンク。保存する本文では `.link(text:, url:)` になる
+    static func noteLink(to id: NoteID, title: String) -> NSAttributedString {
+        var attributes = baseAttributes
+        attributes[.link] = NoteLink.url(for: id)
+        return NSAttributedString(string: title, attributes: attributes)
     }
 
     /// 取り込み前の添付は本文に含めない
@@ -911,7 +935,7 @@ enum BodyText {
                 patches.append(TextPatch(range: union, text: newPrefix))
                 return TextEditResult(patches: patches, newSelection: NSRange(location: union.location + newPrefix.utf16.count, length: 0))
             }
-        case .setLabel, .clearLabel, .togglePin:
+        case .setLabel, .clearLabel, .togglePin, .extractSelection:
             return TextEditResult(
                 replacementRange: triggerRange,
                 replacementText: "",

@@ -26,6 +26,7 @@ struct NoteEditor: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(8)
                         }
+                        ParentBackButton(library: library, child: session.note)
                         let date = currentNote?.modifiedAt ?? session.modifiedAt
                         NoteText(library: library, session: session, timestamp: date?.formatted(
                             .dateTime.year().month(.wide).day().hour().minute().locale(Locale(identifier: "ja_JP"))) ?? "",
@@ -69,6 +70,50 @@ struct NoteEditor: View {
                 if let session { library.close(session) }
                 session = nil
             }
+    }
+}
+
+/// 子メモの編集画面の上部に出す「親へ戻る」ボタン。親を持たないメモには何も出さない。
+/// 親が削除済み・不在のときは押せない表示にする
+private struct ParentBackButton: View {
+    let library: Library
+    let child: NoteID
+    @State private var parent: ParentLink?
+
+    var body: some View {
+        Group {
+            if let parent {
+                Button {
+                    if let id = parent.target { library.selection = id }
+                } label: {
+                    Text(parent.buttonLabel)
+                        .font(.footnote)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(parent.target == nil ? .tertiary : .secondary)
+                .disabled(parent.target == nil)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+            }
+        }
+        // why: 親の削除・タイトル変更・同期での到着は一覧の再取得で現れるので、その度に読み直す
+        .task(id: Reload(count: library.linkTargets.count, parentTitle: parentTitle)) { await refresh() }
+    }
+
+    private struct Reload: Equatable {
+        let count: Int
+        let parentTitle: String?
+    }
+
+    private var parentTitle: String? {
+        library.notes.first(where: { $0.id == child })?.parentID.flatMap { library.linkTargets[$0]?.title }
+    }
+
+    private func refresh() async {
+        guard let note = await library.note(child), let parentID = note.parentID else { parent = nil; return }
+        parent = ParentLink.resolve(parentID, note: await library.note(parentID))
     }
 }
 
