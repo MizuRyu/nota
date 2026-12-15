@@ -10,10 +10,10 @@ A session appears in a dated window only if it recorded when its runs ended. Ses
 
 | window | runs | gave up | median seconds | longest | median round trips | median seconds each |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Last 7 days | 76 | 0% | 26 | 230 | 1 | 26.0 |
-| Last 30 days | 76 | 0% | 26 | 230 | 1 | 26.0 |
-| Last year | 76 | 0% | 26 | 230 | 1 | 26.0 |
-| All time | 76 | 0% | 26 | 230 | 1 | 26.0 |
+| Last 7 days | 75 | 0% | 26 | 230 | 1 | 26.0 |
+| Last 30 days | 75 | 0% | 26 | 230 | 1 | 26.0 |
+| Last year | 75 | 0% | 26 | 230 | 1 | 26.0 |
+| All time | 75 | 0% | 26 | 230 | 1 | 26.0 |
 
 **Gave up** is every ending that is not `completed` — a ceiling reached, a person asking, a provider hanging up, a loop cut short. Each one is a mechanism deciding the run should not continue, which is worth watching whether or not it was right.
 
@@ -21,7 +21,7 @@ What is left over is not the same as work delivered. `completed` is the core say
 
 | ended because | runs |
 | --- | ---: |
-| `completed` | 76 |
+| `completed` | 75 |
 
 ## Last 7 days
 
@@ -36,7 +36,7 @@ What is left over is not the same as work delivered. `completed` is the core say
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 205,497 | 696,668 | 3,215,497 | 3,215,497 | 23,973,348 |
-| messages per session | 8 | 15 | 22 | 22 | 407 |
+| messages per session | 8 | 15 | 22 | 22 | 400 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -64,7 +64,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 205,497 | 696,668 | 3,215,497 | 3,215,497 | 23,973,348 |
-| messages per session | 8 | 15 | 22 | 22 | 407 |
+| messages per session | 8 | 15 | 22 | 22 | 400 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -92,7 +92,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 205,497 | 696,668 | 3,215,497 | 3,215,497 | 23,973,348 |
-| messages per session | 8 | 15 | 22 | 22 | 407 |
+| messages per session | 8 | 15 | 22 | 22 | 400 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -120,7 +120,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 205,497 | 696,668 | 3,215,497 | 3,215,497 | 23,973,348 |
-| messages per session | 8 | 15 | 22 | 22 | 407 |
+| messages per session | 8 | 15 | 22 | 22 | 400 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
