@@ -1,6 +1,6 @@
 # The tool servers a delegated sub-run starts with.
 #
-# NOT `tools/defaults.yaml`. That file is the servers every agent run starts with,
+# NOT `defaults.yaml`. That file is the servers every agent run starts with,
 # and this is the surface of a run that is not an agent: no `github`, no `web`, no
 # `atomaton`, no `delegate`.
 #
@@ -27,12 +27,12 @@
 #
 # None of that is inherited: this file is the whole surface of a sub-run. It is also
 # why this is a separate file — a sub-run whose servers were selected out of
-# `tools/defaults.yaml` would inherit whatever hooks that file gained, and the first
+# `defaults.yaml` would inherit whatever hooks that file gained, and the first
 # one to gain a rule would reach every delegate.
 #
 # ## How it is read
 #
-# Same schema as `tools/defaults.yaml`. `mcp/delegate.ts` reads this file, resolves its
+# Same schema as `defaults.yaml`. `mcp/delegate.ts` reads this file, resolves its
 # hook paths against the tools directory the machinery ships (the file handed to the
 # sub-run is written into a temp directory, so a path relative to it would point at
 # nothing), adds the core's output cap from the module that owns it, and hands the
@@ -40,7 +40,7 @@
 watch: {}
 servers:
   # Every server here is `unprefixed`, for the same reason as every entry in
-  # `tools/defaults.yaml`: a tool is called by its own name — `read`, `bash` — which
+  # `defaults.yaml`: a tool is called by its own name — `read`, `bash` — which
   # is what this server's own tool description promises its caller. Without it a tool
   # arrives as `files__read`, and a caller told "its own `grep`, `glob` and `read`"
   # would find no tool by those names.

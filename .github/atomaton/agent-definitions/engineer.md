@@ -12,6 +12,13 @@ mcp_servers:
   - files
   - shell
   - github
+  # Somebody else's repository, for the work this issue is usually solved by reading:
+  # how the project upstream of this one fixed the same thing, what a library's
+  # maintainers said about the behaviour being relied on. `search` and `github` answer
+  # for THIS repository only, so without this line the only external thread reachable
+  # is one fetched as a web page. It reads and cannot write, and a server nobody names
+  # is never started, so this line is what makes the two tools callable at all.
+  - github_public
   - web
   - search
   # Where a document a person attached to an issue comes in, and where one this run

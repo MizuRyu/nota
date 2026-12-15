@@ -40,18 +40,16 @@ permissions:
   contents: write
   checks: write
 jobs:
-  validate:
+  machinery:
     runs-on: ubuntu-latest
-    timeout-minutes: 345
-    concurrency:
-      group: atomaton-validate-${{ inputs.number }}
-      cancel-in-progress: true
+    timeout-minutes: 15
     permissions:
-      actions: write
-      issues: write
-      pull-requests: write
-      contents: write
-      checks: write
+      contents: read
+      pull-requests: read
+    outputs:
+      exempt: ${{ steps.entry.outputs.exempt }}
+      entry: ${{ steps.entry.outputs.entry }}
+      overwrite: ${{ steps.entry.outputs.overwrite }}
     steps:
       - name: Checkout the default branch, whose machinery this is
         uses: actions/checkout@v4
@@ -62,6 +60,65 @@ jobs:
         with:
           ref: ${{ inputs.branch }}
           path: pr-head
+          fetch-depth: 0
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Check an update pull request's machinery against the release it overwrote from
+        id: overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATUS=0
+          bun run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" \
+            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --commit "${RUNNER_TEMP}/atomaton-overwrite-commit.txt" || STATUS=$?
+          if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
+            echo "::error::the update overwrite check did not run and gave no reason; see the log above"
+            exit 1
+          fi
+          if [ -s "${RUNNER_TEMP}/atomaton-update-exempt.txt" ] || [ -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
+            echo "deliverable=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deliverable=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Read which program the release names to judge these definitions
+        id: entry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTE="$(tr '\n' ' ' < "${RUNNER_TEMP}/atomaton-update-exempt.txt")"
+          echo "exempt=${NOTE}" >> "$GITHUB_OUTPUT"
+          echo "overwrite=$(cat "${RUNNER_TEMP}/atomaton-overwrite-commit.txt")" >> "$GITHUB_OUTPUT"
+          if [ -z "${NOTE}" ]; then
+            echo "entry=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bun run "./.github/atomaton-runtime/scripts/release-verify-entry.ts" --root "pr-head" --entry "${RUNNER_TEMP}/atomaton-verify-entry.txt"
+          echo "entry=$(cat "${RUNNER_TEMP}/atomaton-verify-entry.txt")" >> "$GITHUB_OUTPUT"
+  definitions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      problems: ${{ steps.definitions.outputs.problems }}
+    if: needs.machinery.outputs.exempt != ''
+    needs:
+      - machinery
+    steps:
+      - name: Checkout the default branch, whose machinery this is
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Checkout the pull request's own tree, as data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          path: pr-head
+          fetch-depth: 0
       - name: Setup Bun
         with:
           bun-version: 1.4.2
@@ -69,7 +126,7 @@ jobs:
       - name: Install Atoma CLI
         shell: bash
         run: |
-          VERSION="v0.10.1"
+          VERSION="v0.11.0"
           if [ "$VERSION" = "source" ]; then
             echo "Building Atoma from source (atoma-src/) ..."
             cargo install --path atoma-src --force --locked
@@ -112,6 +169,113 @@ jobs:
             chmod +x /usr/local/bin/atoma
           fi
           atoma --version
+      - name: Judge this tree's definitions with the release's own verifier
+        id: definitions
+        shell: bash
+        run: |
+          STATUS=0
+          bun run "./.github/atomaton-runtime/scripts/verify-followed-definitions.ts" --root "pr-head" --entry "${{ needs.machinery.outputs.entry }}" --overwrite "${{ needs.machinery.outputs.overwrite }}" \
+            --report "${RUNNER_TEMP}/atomaton-definitions-problems.txt" || STATUS=$?
+          if [ ! -s "${RUNNER_TEMP}/atomaton-definitions-problems.txt" ] && [ "$STATUS" -ne 0 ]; then
+            printf '%s\n' "the release's own check did not run: see the log above" > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
+          fi
+          echo "problems=$(base64 -w0 < "${RUNNER_TEMP}/atomaton-definitions-problems.txt")" >> "$GITHUB_OUTPUT"
+          exit $STATUS
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    concurrency:
+      group: atomaton-validate-${{ inputs.number }}
+      cancel-in-progress: true
+    permissions:
+      actions: write
+      issues: write
+      pull-requests: write
+      contents: write
+      checks: write
+    if: always()
+    needs:
+      - machinery
+      - definitions
+    steps:
+      - name: Checkout the default branch, whose machinery this is
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Checkout the pull request's own tree, as data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          path: pr-head
+          fetch-depth: 0
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Install Atoma CLI
+        shell: bash
+        run: |
+          VERSION="v0.11.0"
+          if [ "$VERSION" = "source" ]; then
+            echo "Building Atoma from source (atoma-src/) ..."
+            cargo install --path atoma-src --force --locked
+          else
+            if [ "$VERSION" = "latest" ]; then
+              URL="https://github.com/yuma-seno/atoma/releases/latest/download/atoma-linux-x86_64"
+            else
+              URL="https://github.com/yuma-seno/atoma/releases/download/${VERSION}/atoma-linux-x86_64"
+            fi
+            echo "Downloading Atoma ${VERSION} ..."
+            waits=(15 60 180)
+            attempt=1
+            while :; do
+              rc=0
+              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o /usr/local/bin/atoma -w '%{http_code}' "$URL") || rc=$?
+              if [ "$rc" -eq 0 ] && [ "$status" = "200" ]; then
+                break
+              fi
+              if [ "$rc" -eq 0 ]; then
+                reason="$URL answered $status"
+              else
+                reason="curl exited $rc after answering $status"
+              fi
+              case "$status" in
+                408|429) ;;
+                4??)
+                  echo "::error::$reason, and no retry changes a $status."
+                  exit 1
+                  ;;
+              esac
+              if [ "$attempt" -gt ${#waits[@]} ]; then
+                echo "::error::$reason on all $(( ${#waits[@]} + 1 )) attempts."
+                exit 1
+              fi
+              wait=${waits[$((attempt - 1))]}
+              echo "::warning::$reason; retrying in ${wait}s."
+              sleep "$wait"
+              attempt=$((attempt + 1))
+            done
+            chmod +x /usr/local/bin/atoma
+          fi
+          atoma --version
+      - name: Check an update pull request's machinery against the release it overwrote from
+        id: overwrite
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATUS=0
+          bun run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" \
+            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --commit "${RUNNER_TEMP}/atomaton-overwrite-commit.txt" || STATUS=$?
+          if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
+            echo "::error::the update overwrite check did not run and gave no reason; see the log above"
+            exit 1
+          fi
+          if [ -s "${RUNNER_TEMP}/atomaton-update-exempt.txt" ] || [ -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
+            echo "deliverable=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deliverable=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Validate the deliverable this pull request would merge
         shell: bash
         env:
@@ -123,13 +287,27 @@ jobs:
             echo "::error::the deliverable could not be validated and gave no reason; see the log above"
             exit 1
           fi
+        if: steps.overwrite.outputs.deliverable == 'true'
       - name: Run CI and write its result where the ruleset looks
         id: validate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          MACHINERY_RESULT: ${{ needs.machinery.result }}
+          DEFINITIONS_RESULT: ${{ needs.definitions.result }}
+          DEFINITIONS_PROBLEMS: ${{ needs.definitions.outputs.problems }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/validate-pull-request.ts" --repo "${{ github.repository }}" --number "${{ inputs.number }}" --branch "${{ inputs.branch }}" --def-dir "./.github/atomaton/agent-definitions" --asked-by-person "${{ inputs.asked_by_person }}" --ask "${{ inputs.ask }}" --deliverable-report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" --head-tree "pr-head"
+          if [ "$MACHINERY_RESULT" != "success" ]; then
+            printf '%s\n' "the release's definitions were not judged: the step that establishes which program judges them did not finish ($MACHINERY_RESULT)" > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
+          else
+            printf '%s' "$DEFINITIONS_PROBLEMS" | base64 -d > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
+            if [ ! -s "${RUNNER_TEMP}/atomaton-definitions-problems.txt" ] && [ "$DEFINITIONS_RESULT" != "success" ] && [ "$DEFINITIONS_RESULT" != "skipped" ]; then
+              printf '%s\n' "the release's own check did not complete ($DEFINITIONS_RESULT): see the run's log" > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
+            fi
+          fi
+          bun run "./.github/atomaton-runtime/scripts/validate-pull-request.ts" --repo "${{ github.repository }}" --number "${{ inputs.number }}" --branch "${{ inputs.branch }}" --def-dir "./.github/atomaton/agent-definitions" \
+            --asked-by-person "${{ inputs.asked_by_person }}" --ask "${{ inputs.ask }}" --deliverable-report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" \
+            --head-tree "pr-head" --definitions-report "${RUNNER_TEMP}/atomaton-definitions-problems.txt" --update-report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" --update-exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt"
       - name: Dispatch the agent the result calls for
         shell: bash
         env:
@@ -144,7 +322,8 @@ jobs:
           CLAIM_ID: ${{ steps.validate.outputs.next_claim_id }}
         run: |
           mkdir -p "${{ runner.temp }}/atomaton-run"
-          bun run "./.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${AGENT}" --number "${NUMBER}" --type "pr" --repo "${REPO}" --claim-kind "${CLAIM_KIND}" --claim-id "${CLAIM_ID}" --run-id "${{ github.run_id }}" --verdict-passed "${VERDICT_PASSED}" --context "validation of #${NUMBER} finished: ${SUMMARY}"
+          bun run "./.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${AGENT}" --number "${NUMBER}" --type "pr" --repo "${REPO}" --claim-kind "${CLAIM_KIND}" --claim-id "${CLAIM_ID}" --run-id "${{ github.run_id }}" \
+            --verdict-passed "${VERDICT_PASSED}" --context "validation of #${NUMBER} finished: ${SUMMARY}"
         if: steps.validate.outputs.next_agent != ''
       - name: 'Move the turn labels: a green verdict with nobody to start hands the pull request to a person'
         shell: bash
@@ -153,8 +332,9 @@ jobs:
           NUMBER: ${{ inputs.number }}
           ASK: ${{ inputs.ask }}
           RUN_ID: ${{ github.run_id }}
+          PARK_RECORD: ${{ steps.validate.outputs.park_record }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "giving-back" --number "${NUMBER}" --repo "${{ github.repository }}" --ask "${ASK}" --run-id "${RUN_ID}"
+          bun run "./.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "giving-back" --number "${NUMBER}" --repo "${{ github.repository }}" --ask "${ASK}" --run-id "${RUN_ID}" --ending-comment-id "${PARK_RECORD}"
         if: steps.validate.outputs.next_agent == '' && steps.validate.outputs.hand_to_person == 'true'
       - name: 'Hand the node back: the checks this wait was for never concluded'
         shell: bash
