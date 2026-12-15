@@ -457,15 +457,26 @@ extension EditorController: UITextViewDelegate {
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        UIMenu(children: extraMenuActions(forTextIn: range, in: textView) + suggestedActions)
+    }
+
+    /// 編集メニューの先頭に足す項目。切り出し（切り出せる選択のときだけ）、リンクの表示名の編集の順
+    func extraMenuActions(forTextIn range: NSRange, in textView: UITextView) -> [UIAction] {
+        var actions: [UIAction] = []
+        if canExtractSelection(in: textView) {
+            actions.append(UIAction(title: "新規メモへ切り出す", image: UIImage(systemName: "arrow.up.right.square")) { [weak self] _ in
+                guard let self else { return }
+                Task { await self.extractSelection() }
+            })
+        }
         let index = range.location
-        guard let target = linkTarget(at: index, in: textView) ?? (range.length == 0 ? linkTarget(at: index - 1, in: textView) : nil) else {
-            return UIMenu(children: suggestedActions)
+        if let target = linkTarget(at: index, in: textView) ?? (range.length == 0 ? linkTarget(at: index - 1, in: textView) : nil) {
+            actions.append(UIAction(title: "リンクの表示名を編集", image: UIImage(systemName: "pencil")) { [weak self, weak textView] _ in
+                guard let self, let textView else { return }
+                self.promptLinkTitle(for: target, in: textView)
+            })
         }
-        let edit = UIAction(title: "リンクの表示名を編集", image: UIImage(systemName: "pencil")) { [weak self, weak textView] _ in
-            guard let self, let textView else { return }
-            self.promptLinkTitle(for: target, in: textView)
-        }
-        return UIMenu(children: [edit] + suggestedActions)
+        return actions
     }
 
     private func promptLinkTitle(for target: (range: NSRange, text: String, url: URL), in textView: UITextView) {

@@ -197,6 +197,7 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
     override func resignFirstResponder() -> Bool {
         let accepted = super.resignFirstResponder()
         if accepted {
+            hideExtractButton()
             Task { @MainActor in
                 // ポップオーバー表示直後にフォーカスを戻した場合は閉じない
                 guard self.window?.firstResponder !== self else { return }
@@ -255,6 +256,7 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
             case #selector(moveDown(_:)):
                 if controller.moveQuickCommandSelection(delta: 1) { return }
             case #selector(cancelOperation(_:)):
+                if hideExtractButton() { return }
                 if controller.dismissQuickCommand() { return }
             default:
                 break
@@ -292,7 +294,71 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
                 return
             }
         }
+        hideExtractButton()
+        // why: super.mouseDown はマウスを離すまで戻らない。選択が確定してから出す（キーボード選択では mouseDown を通らないので出ない）
         super.mouseDown(with: event)
+        if event.modifierFlags.intersection(.control).isEmpty { showExtractButton() }
+    }
+
+    // MARK: - 選択直後の「切り出す」ボタン
+
+    /// 選択範囲の末尾の行の下に出す小さなボタン。選択を変える操作・スクロール・Esc・フォーカス喪失で消える
+    private(set) var extractButton: NSButton?
+
+    func showExtractButton() {
+        hideExtractButton()
+        guard let controller = delegate as? EditorController, controller.canExtractSelection(in: self),
+              let layoutManager, let textContainer else { return }
+        let range = selectedRange()
+        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: NSMaxRange(range) - 1, length: 1),
+                                              actualCharacterRange: nil)
+        let line = layoutManager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        let end = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+        let button = NSButton(title: "切り出す", target: self, action: #selector(extractFromButton(_:)))
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.font = .preferredFont(forTextStyle: .caption1)
+        button.refusesFirstResponder = true
+        button.setAccessibilityIdentifier("extract-selection-button")
+        button.sizeToFit()
+        let origin = textContainerOrigin
+        // 選択に重ならないよう、末尾の行の下に置く。横は画面内に収める
+        let x = min(max(origin.x + end.maxX - button.frame.width, 8), max(bounds.width - button.frame.width - 8, 8))
+        button.setFrameOrigin(NSPoint(x: x, y: origin.y + line.maxY + 4))
+        addSubview(button)
+        extractButton = button
+    }
+
+    @discardableResult
+    func hideExtractButton() -> Bool {
+        guard let button = extractButton else { return false }
+        button.removeFromSuperview()
+        extractButton = nil
+        return true
+    }
+
+    @objc private func extractFromButton(_ sender: Any?) {
+        hideExtractButton()
+        guard let controller = delegate as? EditorController else { return }
+        Task { await controller.extractSelection() }
+    }
+
+    // why: 文字入力・選択解除・キーボードでの選択変更は、どれも選択範囲の更新を通る
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        hideExtractButton()
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        guard let clip = superview as? NSClipView else { return }
+        clip.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled(_:)),
+                                               name: NSView.boundsDidChangeNotification, object: clip)
+    }
+
+    @objc private func scrolled(_ notification: Notification) {
+        hideExtractButton()
     }
 
     func imageCharacterIndex(at point: NSPoint) -> Int? {
