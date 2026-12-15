@@ -12,20 +12,50 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) 
     if let link = note.sessionLink { document += "session_link: \(yamlString(link))\n" }
     if let parent = note.parentID { document += "parent: \(NoteLink.url(for: parent).absoluteString)\n" }
     document += "---\n"
+    var body = ""
     for run in note.body.runs {
         switch run {
         case .text(let text):
-            document += escaped(text, atLineStart: document.hasSuffix("\n"))
+            body += escaped(text, atLineStart: body.isEmpty || body.hasSuffix("\n"))
         case .image(let id):
-            document += attachmentPath(id).map { "![](\($0))" } ?? "<!-- missing-attachment: \(id) -->"
+            body += attachmentPath(id).map { "![](\($0))" } ?? "<!-- missing-attachment: \(id) -->"
         case .link(let text, let url):
             // 山括弧で囲む宛先は文字参照を解釈するので、& を文字参照にする。URL の型が空白と山括弧を符号化済みである
             let destination = url.absoluteString.replacing("&", with: "&amp;")
-            document += "[\(escaped(text, atLineStart: false))](<\(destination)>)"
+            body += "[\(escaped(text, atLineStart: false))](<\(destination)>)"
         }
     }
-    return document
+    return document + unindented(body)
+}
 
+/// 行の先頭の 4 桁以上の字下げは、段落の外でコードブロックになる。字下げの後の文字は複数の run にまたがるので、本文の全体で判定する。
+/// 先頭の空白を文字参照にして、字下げにせず空白の文字を残す。空白だけの行は空行のままにする
+private func unindented(_ body: String) -> String {
+    var result = String.UnicodeScalarView()
+    var indentation = String.UnicodeScalarView()
+    var columns = 0
+    var atLineStart = true
+    for scalar in body.unicodeScalars {
+        if atLineStart, scalar == " " || scalar == "\t" {
+            indentation.append(scalar)
+            // タブは次の 4 の倍数の桁まで進める
+            columns = scalar == "\t" ? (columns / 4 + 1) * 4 : columns + 1
+            continue
+        }
+        let lineEnd = scalar == "\n" || scalar == "\r"
+        if atLineStart, columns >= 4, !lineEnd, let first = indentation.first {
+            result.append(contentsOf: "&#\(first.value);".unicodeScalars)
+            result.append(contentsOf: indentation.dropFirst())
+        } else {
+            result.append(contentsOf: indentation)
+        }
+        result.append(scalar)
+        indentation = String.UnicodeScalarView()
+        columns = 0
+        atLineStart = lineEnd
+    }
+    result.append(contentsOf: indentation)
+    return String(result)
 }
 
 /// JSON の文字列リテラルは YAML でも文字列になる。改行や true 等の名前でも型や項目が変わらない。
