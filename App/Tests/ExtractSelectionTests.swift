@@ -128,8 +128,15 @@ struct ExtractSelectionTests {
         let scrollView = BodyTextView.scrollableTextView()
         let textView = try #require(scrollView.documentView as? BodyTextView)
         textView.frame = NSRect(x: 0, y: 0, width: 320, height: 200)
+        // ウィンドウが無いので、文字の位置を測れるよう、コンテナの幅と余白を決めて、レイアウトを済ませる
+        textView.textContainer?.containerSize = NSSize(width: 288, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainerInset = NSSize(width: 16, height: 16)
+        textView.isRichText = true
         textView.delegate = controller
         await controller.load(into: textView)
+        if let layoutManager = textView.layoutManager, let textContainer = textView.textContainer {
+            layoutManager.ensureLayout(for: textContainer)
+        }
         return (controller, textView)
     }
 
