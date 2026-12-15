@@ -55,9 +55,9 @@ scripts/install-nota-mcp.sh --check   # ビルドし、新しい nota-mcp が書
 scripts/install-nota-mcp.sh           # 確かめた後、既存を退避して ~/.local/bin/nota-mcp を置き換える
 ```
 
-スクリプトは `NotaCore` で `swift build -c release --product nota-mcp` を実行し、新旧の版と、書き出し済みの索引（`~/.local/share/nota/export/index.sqlite`）の `schema_version` を表示します。置き換える直前に、新しい `nota-mcp` 自身を起動して索引を読ませます。起動できないとき、または索引が無い・目印や必須の列が欠けている・形式が異なるときは置き換えずに止まります。索引の問題なら、先に Nota アプリを同じ版に更新して書き出し直してください。
+スクリプトは `NotaCore` の `swift build -c release --product nota-mcp` を毎回一時ディレクトリへ出力し（`NotaCore/.build` は使わない）、新旧の版と、書き出し済みの索引（`~/.local/share/nota/export/index.sqlite`）の `schema_version` を表示します。置き換える直前に、新しい `nota-mcp` 自身を起動して索引を読ませます。起動できないとき、または索引が無い・目印や必須の列が欠けている・形式が異なるときは置き換えずに止まります。索引の問題なら、先に Nota アプリを同じ版に更新して書き出し直してください。
 
-`--force` は索引の確認に通らなくても置き換えます。置き換えた `nota-mcp` の読み取りは `EXPORT_UNAVAILABLE` か `UNSUPPORTED_EXPORT` で失敗し得るため、まだ書き出していない初回の配置などに限って使います。起動できない版や、確認自体が成り立たないとき（`uuidgen` の失敗、応答を解析できない）は `--force` でも置き換えません。配置先が `NotaCore/.build` の成果物へのリンクのときは、ビルドで確認の前に実体が置き換わるため、ビルドせずに止まります。
+`--force` は索引の確認に通らなくても置き換えます。置き換えた `nota-mcp` の読み取りは `EXPORT_UNAVAILABLE` か `UNSUPPORTED_EXPORT` で失敗し得るため、まだ書き出していない初回の配置などに限って使います。起動できない版や、確認自体が成り立たないとき（`uuidgen` の失敗、応答を解析できない）は `--force` でも置き換えません。
 
 既存の実行ファイルは `nota-mcp.bak-<日時>-<識別子>` として残り、表示される `mv -f` のコマンドで戻せます。古い退避は自動で消しません。稼働中の MCP クライアントは再接続するまで旧版を使います。配置先は `NOTA_MCP_BIN_DIR`、索引の場所は `NOTA_EXPORT_DIR` で変えられます。
 
