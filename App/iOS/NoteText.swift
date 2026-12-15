@@ -210,7 +210,14 @@ private struct NativeNoteText: UIViewRepresentable {
 private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
     let dateLabel = UILabel()
     /// 日時の横の対応状況。リンクがあるときだけ押せる
-    private let statusButton = UIButton(type: .system)
+    private lazy var statusButton: UIButton = {
+        let button = UIButton(type: .system)
+        // 登録は 1 回だけ。setStatus のたびに足すと、再描画の回数ぶんリンクが開く
+        button.addAction(UIAction { [weak self] _ in
+            if let url = self?.statusURL { UIApplication.shared.open(url) }
+        }, for: .touchUpInside)
+        return button
+    }()
     private(set) lazy var header = UIStackView(arrangedSubviews: [dateLabel, statusButton])
     private var statusURL: URL?
     var lastStartStyle: NoteStartStyle = .title
@@ -227,10 +234,6 @@ private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
         statusButton.setTitle(status?.displayText, for: .normal)
         statusButton.setTitleColor(.secondaryLabel, for: .normal)
         statusButton.setTitleColor(.secondaryLabel, for: .disabled)
-        statusButton.removeTarget(nil, action: nil, for: .touchUpInside)
-        statusButton.addAction(UIAction { [weak self] _ in
-            if let url = self?.statusURL { UIApplication.shared.open(url) }
-        }, for: .touchUpInside)
         header.spacing = 6
     }
 
