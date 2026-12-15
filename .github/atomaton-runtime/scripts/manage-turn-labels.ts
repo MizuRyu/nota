@@ -224,13 +224,14 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
 
@@ -277,7 +278,12 @@ var AGENT_ENV_NAMES = [
   "CARGO_HOME",
   "OPENAI_BASE_URL",
   "ATOMA_PROVIDER",
-  "ATOMA_CODEX_BIN"
+  "ATOMA_CLAUDE_BIN",
+  "ATOMA_CLAUDE_ACP_BIN",
+  "ATOMA_ANTIGRAVITY_BIN",
+  "ATOMA_ANTIGRAVITY_EFFORT",
+  "ATOMA_CODEX_BIN",
+  "ATOMA_CODEX_ACP_BIN"
 ];
 var RUN_STEP_NAMES = [
   "OPENROUTER_BASE_URL",
@@ -286,7 +292,12 @@ var RUN_STEP_NAMES = [
   "COPILOT_BASE_URL",
   "ATOMA_PROVIDER_IN",
   "OPENAI_BASE_URL_IN",
-  "ATOMA_CODEX_BIN_IN"
+  "ATOMA_CLAUDE_BIN_IN",
+  "ATOMA_CLAUDE_ACP_BIN_IN",
+  "ATOMA_ANTIGRAVITY_BIN_IN",
+  "ATOMA_ANTIGRAVITY_EFFORT_IN",
+  "ATOMA_CODEX_BIN_IN",
+  "ATOMA_CODEX_ACP_BIN_IN"
 ];
 var TOOL_SECRETS = {
   field: "tools.secrets",
@@ -993,7 +1004,7 @@ function configProblems(facts) {
   const mode = valueAt(config, "update.on_new_release");
   const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
   if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "to start on an update pull request that stops on a conflict.");
+    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
   }
   if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
     problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
@@ -1066,6 +1077,9 @@ function readConfigFile(path) {
       return { status: "missing", path };
     return { status: "broken", path, reason: error.message };
   }
+  return readConfigText(text, path);
+}
+function readConfigText(text, path) {
   try {
     return { status: "read", path, config: parseConfig(text) };
   } catch (error) {
@@ -2074,15 +2088,34 @@ function parentIssueOf(repo, issue) {
     return { known: false, why };
   }
 }
+var MAX_PARENT_HOPS = 6;
+function* parentChain(start, read, maxHops = MAX_PARENT_HOPS) {
+  const visited = new Set;
+  let current = start;
+  for (let hop = 0;hop < maxHops; hop++) {
+    if (visited.has(current))
+      return;
+    visited.add(current);
+    const { data, parent } = read(current);
+    yield { number: current, data, parent };
+    if (!parent.known || parent.parent === 0)
+      return;
+    current = parent.parent;
+  }
+}
 
 // src/adapters/github/branch-names.ts
 var BRANCH_PREFIX = "atomaton/issue-";
-function branchNameFor(issue, ordinal) {
+var OWNED_SUFFIX = /^-(\d+)$/;
+function ordinalOfBranch(name, issue) {
   const base = `${BRANCH_PREFIX}${issue}`;
-  return ordinal <= 1 ? base : `${base}-${ordinal}`;
-}
-function branchOfIssue(issue) {
-  return branchNameFor(issue, 1);
+  if (!name.startsWith(base))
+    return 0;
+  const rest = name.slice(base.length);
+  if (rest === "")
+    return 1;
+  const match = OWNED_SUFFIX.exec(rest);
+  return match ? Number(match[1]) : 0;
 }
 // src/adapters/github/branch-placement.ts
 var NO_BRANCH_MESSAGE = "This run is on a detached checkout with no local branch, so there is no branch to push: " + "commit_and_push and create_pr cannot publish this run's work. Report the work on the issue instead.";
@@ -2664,12 +2697,18 @@ function stackedMergeOf(repo, body, baseRefName) {
   const deliveryIssue = PARENT_ISSUE_TAG.readProse(body);
   if (deliveryIssue === undefined)
     return null;
-  const parent = parentIssueOf(repo, deliveryIssue);
-  if (!parent.known || parent.parent === 0)
-    return null;
-  if (branchOfIssue(parent.parent) !== baseRefName)
-    return null;
-  return { deliveryIssue, parentIssue: parent.parent, baseRefName };
+  const above = parentChain(deliveryIssue, (current) => ({
+    data: current,
+    parent: parentIssueOf(repo, current)
+  }));
+  for (const hop of above) {
+    if (!hop.parent.known || hop.parent.parent === 0)
+      return null;
+    if (ordinalOfBranch(baseRefName, hop.parent.parent) > 0) {
+      return { deliveryIssue, baseBranchOwner: hop.parent.parent, baseRefName };
+    }
+  }
+  return null;
 }
 var VALIDATION_IN_FLIGHT_MS = 20 * 60000;
 function readValidationInFlight(repo, number) {

@@ -15,7 +15,7 @@ mcp_servers:
   # caller's. The reviewer holds `files_readonly` and nothing that writes; if it
   # could delegate to a sub-run holding `files`, the read-only promise would be one
   # tool call away from being false. So the pair is two entries in
-  # `tools/defaults.yaml` — `delegate` and `delegate_readonly` — and the caller is
+  # `defaults.yaml` — `delegate` and `delegate_readonly` — and the caller is
   # given the one that matches what it already holds. The server checks that subset
   # when the delegate is called, so this folder growing a server the caller does not
   # hold is a refusal rather than a wider sub-run.
