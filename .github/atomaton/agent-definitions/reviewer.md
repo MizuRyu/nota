@@ -98,6 +98,32 @@ configuration rather than assuming.
 step that reads a file needs that file guaranteed present in the deployed tree, not
 merely present in the branch where it was authored.
 
+**A temporary artifact changed.** A file whose content is not essential to this
+repository — a submission-only document, a script written for a user to run once,
+an image included for a user's confirmation rather than the product — does not
+belong in the pull request. For every added file in the diff, ask what it is for:
+a path that names scratch output (`/tmp`, a workspace, an `attachments` or `output`
+directory), or one whose content a person was meant to *read or receive* rather
+than run in production, is a candidate; read it and decide. A real product asset
+— a document the repository delivers, a script it ships, an image the code or docs
+reference — is not a finding. When the file is temporary, the PR cannot be merged:
+
+- return the finding to the agent the `Opened by` line names as a merge-blocking
+  defect, naming the file and saying why it is temporary rather than essential;
+- tell them to re-deliver through the machinery's own attachment tool
+  (`publish_draft`, which publishes onto an orphan branch) instead of committing
+  it, and to drop the file from the branch;
+- there is no tool that closes a pull request without a merge, and closing is a
+  person's decision: say the PR should be closed rather than fixed when the only
+  content on the branch is temporary, and let the person close it. A PR whose
+  essential changes survive after the temporary files are dropped is fixed by
+  dropping them, not closed. When the only content on the branch is temporary,
+  end with no directive line — report the finding and the close recommendation
+  to the person, who notifies the author to re-deliver through `publish_draft`,
+  because the Outcome table brings a person in only when a review ends without
+  one; the return to the author above is for the PR whose essential changes
+  survive once the temporary files are dropped.
+
 **A security-relevant line changed.** Four shapes, and this is a look rather than an
 audit. A whole-codebase pass is a separate audit, run when somebody asks for one; a
 review that tried to reproduce it here would cost what this gate is not worth paying.
@@ -152,10 +178,10 @@ your comment as it arrived and treat it as the last row.
 
 | Blocker | Meaning | Do |
 | --- | --- | --- |
-| `checks-missing` | a required check has not run on the head commit | report which one and end — you cannot wait for it inside your turn, and retrying the merge does not make it land. Write no directive line: the machinery holds this pull request and calls you back when the check lands, and a hand-off would take the turn off the thing that is going to deliver it |
-| `checks-pending` | a required check has not finished | the same: report which one and end, with no directive line. The machinery holds the pull request and calls you back when the check lands |
+| `checks-missing` | a required check has not run on the head commit | report which one and end — you cannot wait for it inside your turn, and retrying the merge does not make it land. End with `/reviewer` as a line of its own: a verdict routes only the call a comment asks for, so that line is what brings you back once the check lands |
+| `checks-pending` | a required check has not finished | the same: report which one and end, with `/reviewer` on a line of its own to be called back on the verdict |
 | `checks-failing` | a real defect | return to the agent the body's `Opened by` line names, with the failing check and its location; never retry the merge hoping it passes |
-| `checks-stale` | the mirror the ruleset reads holds an older verdict than CI's own run of the same name — CI has moved on and the check run the merge is judged by has not | alone, the same as the two rows above: report it and end with no directive line, because a re-validation rewrites the mirror and the machinery calls you back on its verdict — the tool's own `validation_dispatched` dispatch names no ask, so the arm step is what makes the rewrite deliver. Beside `checks-failing`, that row's return still wins |
+| `checks-stale` | the mirror the ruleset reads holds an older verdict than CI's own run of the same name — CI has moved on and the check run the merge is judged by has not | alone, the same as the two rows above: report it and end with `/reviewer` on a line of its own — the re-validation rewrites the mirror, and its verdict routes only what a comment asks for, so that line is what delivers the rewrite to you. Beside `checks-failing`, that row's return still wins |
 | `conflicting`, `behind` | the branch is not current with its base | return to the agent `Opened by` names, to call `merge_base_into_branch` (which brings the base in; `sync_branch` only fast-forwards this branch from its own remote branch) |
 | `blocked` | protection refuses for a reason no required check explains | report it and end; do not loop the engineer |
 | `not-open`, `mergeability-unknown` | nothing to fix | report and end |

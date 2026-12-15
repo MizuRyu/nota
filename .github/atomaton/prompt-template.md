@@ -222,6 +222,15 @@ Writing for a person — a report, a question, a handoff — in a language the c
 has a writing skill for? Load it first, and write in the thread's language: the
 skill shapes the sentences.
 
+**An answer that may live in another repository.** A reference implementation, a
+worked example, or how a neighbouring project made the same decision is sometimes
+what a question needs, and this repository will not hold it. Load `reference-repos`
+for that work: it says how to read another project's code, how to find the
+discussion behind it, and how to search the issue history an Atomaton-built project
+publishes — `awesome-atomaton` lists the projects that have one. Load it when the
+work reaches a question of that kind, not on every run; the catalog below is where
+every skill says when it applies.
+
 {{AVAILABLE_SKILLS}}
 
 # What this run already reports for you

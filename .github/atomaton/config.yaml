@@ -138,11 +138,18 @@ merge:
 #   issue    the notice and nothing else: taking the release is your decision, with
 #            `!upgrade` or the Actions button. Also what an unset key means.
 #   pr       the release is taken without a notice: the update starts as soon as the
-#            release is noticed -- it applies it, opens its pull request, and merges it
-#            itself when nothing collided. A collision stops at that pull request for you.
-#   pr-agent the same, and an agent is started on the pull request that stopped. It
-#            needs `agents.on_update_conflict` to name that agent, which this template
-#            ships below.
+#            release is noticed -- it overwrites the delivery tree with the release's
+#            own files and opens its pull request. A path you had written yourself is
+#            overwritten like the rest, and it is not lost: the first-stage check on
+#            that pull request reads the paths back out of the branch's own history and
+#            opens one follow-up issue naming each of them, with its old content and
+#            where it still is. That pull request does not merge itself while the work
+#            is outstanding, so the restoring commits land on it before it lands.
+#   pr-agent the same, and `agents.on_update_conflict` names the agent the follow-up is
+#            started on -- on the update pull request, because that is the branch those
+#            commits go on. This template ships that mode and that name together, and
+#            they are read as a pair; `pr` and `issue` start nobody and leave the issue
+#            for a person.
 #
 # `pr` and `pr-agent` need the ATOMATON_UPDATE_TOKEN secret, which the update itself
 # needs anyway. Without it nothing is started and the machinery writes the notice
@@ -235,9 +242,10 @@ agents:
   # whether to act on; the rest name a run that always happens.
   on_agent_issue: atomaton
 
-  # Started on an update pull request that stopped on a conflict. Required when
-  # `update.on_new_release` is `pr-agent` -- the shipped value above is that mode,
-  # so the name ships beside it: the two are checked as a pair.
+  # Started on the update pull request whose overwrite replaced paths this repository
+  # had written, with the follow-up issue that names them. Required when
+  # `update.on_new_release` is `pr-agent` -- the shipped value above is that mode, so
+  # the name ships beside it: the two are checked as a pair.
   on_update_conflict: engineer
 
 
