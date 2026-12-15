@@ -337,8 +337,13 @@ final class EditorController: NSObject {
               let link = LinkText.markdownLink(String(line[open.lowerBound...])) else { return }
         let start = lineStart + (String(line[..<open.lowerBound]) as NSString).length
         let linked = BodyText.linkString(text: link.text, url: link.url)
-        storage.replaceCharacters(in: NSRange(location: start, length: caret.location - start), with: linked)
-        setSelection(NSRange(location: start + linked.length, length: 0), in: textView)
+        #if os(macOS)
+        // why: 取り消しの記録を通さずに置換すると、記録の範囲が本文とずれ、取り消しとやり直しが例外で失敗する。
+        // 閉じ括弧の打鍵がまとめ中の入力の記録に入る前に変換を記録してもずれるので、入力の記録を確定してから置換する
+        textView.breakUndoCoalescing()
+        #endif
+        replace(NSRange(location: start, length: caret.location - start), with: linked,
+                selection: NSRange(location: start + linked.length, length: 0), in: textView)
     }
 
     private func shifted(_ selection: NSRange, replacing range: NSRange, withLength length: Int) -> NSRange {

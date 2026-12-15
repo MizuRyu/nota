@@ -82,6 +82,42 @@ struct LinkEditingTests {
         #expect(runs(textView) == [.link(text: "別名", url: URL(string: "https://example.com/a")!), .text("続き")])
     }
 
+    @Test func undoAndRedoStepThroughTheMarkdownLinkConversion() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (controller, textView) = try await open { _, _ in nil }
+        // 取り消しの記録はウィンドウの UndoManager に入る。画面に出さず、前面にもしない
+        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 320, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = textView
+        textView.allowsUndo = true
+        let undo = try #require(textView.undoManager)
+        undo.groupsByEvent = false
+        let link = Run.link(text: "別名", url: URL(string: "https://example.com/a")!)
+        // 閉じ括弧の打鍵は別のイベントなので、別の取り消しの単位にする
+        for typed in ["[別名](https://example.com/a", ")"] {
+            undo.beginUndoGrouping()
+            textView.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+            undo.endUndoGrouping()
+        }
+        #expect(runs(textView) == [link])
+
+        var undone: [String] = []
+        while undo.canUndo {
+            undo.undo()
+            undone.append(textView.string)
+        }
+        #expect(undone.first?.hasPrefix("[別名](https://example.com/a") == true, "取り消した変換を変換し直さない")
+        #expect(textView.string.isEmpty)
+        var redone: [String] = []
+        while undo.canRedo {
+            undo.redo()
+            redone.append(textView.string)
+        }
+        #expect(redone.dropLast() == undone.dropLast().reversed())
+        #expect(runs(textView) == [link])
+        withExtendedLifetime((controller, window)) {}
+    }
+
     @Test func editedAliasBecomesTheLinkText() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (controller, textView) = try await open { _, _ in nil }
