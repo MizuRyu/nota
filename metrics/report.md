@@ -2,7 +2,7 @@
 
 Read from the sessions stored on this branch. Nothing here is recorded specially: every number is something the agents already wrote down while working.
 
-Generated 2026-12-14.
+Generated 2026-12-15.
 
 A session appears in a dated window only if it recorded when its runs ended. Sessions from before run recording existed are counted under All time alone, so the dated windows are thinner than the project was — that gap closes as new sessions arrive, not by anything changing here.
 
@@ -36,7 +36,7 @@ What is left over is not the same as work delivered. `completed` is the core say
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 202,201 | 696,668 | 3,215,497 | 3,215,497 | 23,332,151 |
-| messages per session | 8 | 15 | 22 | 22 | 387 |
+| messages per session | 8 | 15 | 22 | 22 | 390 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -64,7 +64,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 202,201 | 696,668 | 3,215,497 | 3,215,497 | 23,332,151 |
-| messages per session | 8 | 15 | 22 | 22 | 387 |
+| messages per session | 8 | 15 | 22 | 22 | 390 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -92,7 +92,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 202,201 | 696,668 | 3,215,497 | 3,215,497 | 23,332,151 |
-| messages per session | 8 | 15 | 22 | 22 | 387 |
+| messages per session | 8 | 15 | 22 | 22 | 390 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -120,7 +120,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 202,201 | 696,668 | 3,215,497 | 3,215,497 | 23,332,151 |
-| messages per session | 8 | 15 | 22 | 22 | 387 |
+| messages per session | 8 | 15 | 22 | 22 | 390 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -157,6 +157,7 @@ Skills never loaded:
 - `japanese`
 - `on-demand-audit`
 - `pipeline-setup`
+- `reference-repos`
 - `secrets-in-a-check`
 - `vector-design`
 - `visual-design`
