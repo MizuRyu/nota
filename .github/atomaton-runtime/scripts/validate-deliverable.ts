@@ -77,7 +77,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -85,12 +85,14 @@ var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
 var RELEASE_MANIFEST = ".github/atomaton-release.json";
+var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
 var BUILT_FROM = [
   [USER_ROOT, "content"],
   [SCRIPTS_DIR, "entrypoints/machinery"],
-  [TOOLS_DIR, "entrypoints/tools"]
+  [TOOLS_DIR, "entrypoints/tools"],
+  [DEFAULTS_FILE, "entrypoints/defaults.yaml"]
 ];
 function sourceOf(deployed) {
   const found = BUILT_FROM.find(([target]) => target === deployed);
@@ -142,7 +144,12 @@ var AGENT_ENV_NAMES = [
   "CARGO_HOME",
   "OPENAI_BASE_URL",
   "ATOMA_PROVIDER",
-  "ATOMA_CODEX_BIN"
+  "ATOMA_CLAUDE_BIN",
+  "ATOMA_CLAUDE_ACP_BIN",
+  "ATOMA_ANTIGRAVITY_BIN",
+  "ATOMA_ANTIGRAVITY_EFFORT",
+  "ATOMA_CODEX_BIN",
+  "ATOMA_CODEX_ACP_BIN"
 ];
 var RUN_STEP_NAMES = [
   "OPENROUTER_BASE_URL",
@@ -151,7 +158,12 @@ var RUN_STEP_NAMES = [
   "COPILOT_BASE_URL",
   "ATOMA_PROVIDER_IN",
   "OPENAI_BASE_URL_IN",
-  "ATOMA_CODEX_BIN_IN"
+  "ATOMA_CLAUDE_BIN_IN",
+  "ATOMA_CLAUDE_ACP_BIN_IN",
+  "ATOMA_ANTIGRAVITY_BIN_IN",
+  "ATOMA_ANTIGRAVITY_EFFORT_IN",
+  "ATOMA_CODEX_BIN_IN",
+  "ATOMA_CODEX_ACP_BIN_IN"
 ];
 var TOOL_SECRETS = {
   field: "tools.secrets",
@@ -911,7 +923,7 @@ function configProblems(facts) {
   const mode = valueAt(config, "update.on_new_release");
   const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
   if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "to start on an update pull request that stops on a conflict.");
+    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
   }
   if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
     problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
@@ -971,6 +983,9 @@ function readConfigFile(path) {
       return { status: "missing", path };
     return { status: "broken", path, reason: error.message };
   }
+  return readConfigText(text, path);
+}
+function readConfigText(text, path) {
   try {
     return { status: "read", path, config: parseConfig(text) };
   } catch (error) {
@@ -1149,6 +1164,8 @@ function releaseFiles(tag) {
         return { why: `${RELEASE_MANIFEST} in ${tag}'s ${ASSET_NAME} holds no file list` };
       }
       manifest = { version: String(parsed.version ?? tag), files: parsed.files.map(String) };
+      if (typeof parsed.verify === "string" && parsed.verify !== "")
+        manifest.verify = parsed.verify;
     } catch (error) {
       return { why: `could not parse the ${RELEASE_MANIFEST} inside ${tag}'s ${ASSET_NAME}: ${error.message}` };
     }
@@ -1184,21 +1201,21 @@ import { isAbsolute as isAbsolute2, join as join4, resolve as resolve2 } from "p
 // src/shared/tool-output.ts
 var TOOL_OUTPUT_BUDGET = 8000;
 var TOOL_OUTPUT_BACKSTOP = TOOL_OUTPUT_BUDGET * 2;
+var PER_ITEM_BUDGET = Math.floor(TOOL_OUTPUT_BUDGET / 5);
 
 // src/domain/machinery/shipped-servers.ts
 import { readFileSync as readFileSync4 } from "fs";
-import { basename, dirname, join as join2 } from "path";
+import { dirname, join as join2 } from "path";
 import { fileURLToPath } from "url";
 function defaultPath() {
-  const belowSrc = sourceOf(TOOLS_DIR).split("/");
-  return join2(dirname(fileURLToPath(import.meta.url)), "..", "..", ...belowSrc, basename(TOOL_DEFAULTS_FILE));
+  return join2(dirname(fileURLToPath(import.meta.url)), "..", "..", ...sourceOf(DEFAULTS_FILE).split("/"));
 }
 var cached;
 function toolDefaults(path = defaultPath()) {
   if (cached)
     return cached;
   const parsed = Bun.YAML.parse(readFileSync4(path, "utf8"));
-  cached = { watch: parsed.watch ?? {}, servers: parsed.servers ?? {} };
+  cached = { watch: parsed.tools?.watch ?? {}, servers: parsed.tools?.servers ?? {} };
   return cached;
 }
 
@@ -1293,10 +1310,10 @@ function reservedServerNames(tools) {
 }
 
 // src/entrypoints/machinery/lib/script-ref.ts
-import { basename as basename2 } from "path";
+import { basename } from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
 function defineScript(importMetaUrl) {
-  return { runtimePath: `${SCRIPTS_DIR}/${basename2(fileURLToPath2(importMetaUrl))}` };
+  return { runtimePath: `${SCRIPTS_DIR}/${basename(fileURLToPath2(importMetaUrl))}` };
 }
 
 // src/entrypoints/machinery/validate-deliverable.ts
@@ -1328,7 +1345,8 @@ ${stderr}`);
 }
 function writeToolsFileFor(root) {
   const atomaDir = join5(root, ".github", "atomaton");
-  const runtimeTools = join5(root, ".github", "atomaton-runtime", "tools");
+  const runtime = join5(root, ".github", "atomaton-runtime");
+  const runtimeTools = join5(runtime, "tools");
   const config = readConfigFile(join5(atomaDir, "config.yaml"));
   if (config.status !== "read") {
     throw new Error(config.status === "missing" ? `${config.path} is missing` : `${config.path} is not valid YAML: ${config.reason}`);
@@ -1339,7 +1357,7 @@ function writeToolsFileFor(root) {
     throw new Error(`\`tools.servers\` may not be named ${collisions.join(", ")} \u2014 reserved by the core`);
   }
   const out = join5(mkdtempSync2(join5(tmpdir2(), "atomaton-validate-")), "tools.yaml");
-  writeFileSync(out, Bun.YAML.stringify(toolsFileFrom(tools, runtimeTools, join5(runtimeTools, "defaults.yaml")), null, 2));
+  writeFileSync(out, Bun.YAML.stringify(toolsFileFrom(tools, runtimeTools, join5(runtime, "defaults.yaml")), null, 2));
   return out;
 }
 var MANIFEST = [".github", "atomaton-release.json"];

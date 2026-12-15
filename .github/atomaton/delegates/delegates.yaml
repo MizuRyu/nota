@@ -1,6 +1,6 @@
 # Which delegate each server offers.
 #
-# A server in `tools/defaults.yaml` names ONE key here, and that key is the list
+# A server in `defaults.yaml` names ONE key here, and that key is the list
 # of folders under this directory whose `agent.md` becomes a tool. The key is the
 # server, not the folder, because a server is what an agent's `mcp_servers` names —
 # so `delegate` and `delegate_readonly` stay two entries there, and this file says
