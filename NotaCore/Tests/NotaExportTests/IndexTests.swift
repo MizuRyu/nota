@@ -16,7 +16,7 @@ struct IndexTests {
         _ = try await workspace.export(from: store)
         let saved = try #require(try await store.note(id))
         #expect(try workspace.query(sql) == [["1", folder, "memo-night", saved.revision.description]])
-        #expect(try workspace.query("SELECT value FROM meta WHERE key = 'schema_version'") == [["4"]])
+        #expect(try workspace.query("SELECT value FROM meta WHERE key = 'schema_version'") == [["5"]])
         let path = "notes/\(id).md"
         #expect(try workspace.contents(of: path).contains("revision: \(saved.revision)\n"))
         #expect(try workspace.contents(of: path).contains("pinned: true\nfolder: \"仕事: #1\\n別部署\"\nagent_flag: \"memo-night\"\n"))
@@ -117,5 +117,37 @@ struct IndexTests {
         _ = try await workspace.export(from: store)
 
         #expect(body() == "編集の後の本文")
+    }
+
+    private func link(_ id: NoteID, _ stored: String = "旧") -> Run { .link(text: stored, url: NoteLink.url(for: id)) }
+
+    @Test func edgesForLinksParentsBothAndDeletedNotes() async throws {
+        let store = try workspace.open()
+        let target = NoteID(), linker = NoteID(), child = NoteID(), both = NoteID(), gone = NoteID()
+        _ = try await store.save(text("対象メモ"), for: target, basedOn: nil)
+        _ = try await store.save(Body([.text("参照 "), link(target), .text(" と "), link(target)]), for: linker, basedOn: nil)
+        _ = try await store.save(text("子"), for: child, basedOn: nil, parentID: target)
+        _ = try await store.save(Body([link(target)]), for: both, basedOn: nil, parentID: target)
+        _ = try await store.save(Body([link(target)]), for: gone, basedOn: nil, parentID: target)
+        try await store.delete(gone)
+        _ = try await workspace.export(from: store)
+
+        let rows = try workspace.query("SELECT src_id, kind FROM edge WHERE dst_id = ?", target.description)
+        let expected: Set<[String?]> = [[linker.description, "link"], [child.description, "parent"],
+                                        [both.description, "link"], [both.description, "parent"]]
+        #expect(rows.count == expected.count && Set(rows) == expected)
+        #expect(try workspace.query("SELECT parent_id FROM note WHERE id = ?", child.description) == [[target.description]])
+        #expect(try workspace.query("SELECT parent_id FROM note WHERE id = ?", target.description) == [[nil]])
+    }
+
+    @Test func linkTitlesAreResolvedInMarkdownAndIndex() async throws {
+        let store = try workspace.open()
+        let target = NoteID(), linker = NoteID()
+        _ = try await store.save(text("現在のタイトル\n本文"), for: target, basedOn: nil)
+        _ = try await store.save(Body([.text("見出し "), link(target, "古い名前")]), for: linker, basedOn: nil)
+        _ = try await workspace.export(from: store)
+
+        #expect(try workspace.contents(of: "notes/\(linker).md").contains("[現在のタイトル](<nota://notes/\(target)>)"))
+        #expect(try workspace.query("SELECT title FROM note WHERE id = ?", linker.description) == [["見出し 現在のタイトル"]])
     }
 }

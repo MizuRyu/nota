@@ -7,6 +7,8 @@ struct NoteRow: View {
     let showsFolder: Bool
     var isSelected: Bool = false
     var isEditorFocused: Bool = false
+    /// 切り出し元がある行の「<親のタイトル>から」。親を持たないときは nil
+    var origin: String?
     @Environment(AppSettings.self) private var settings
 
     private var isActiveYellowSelection: Bool {
@@ -63,6 +65,16 @@ struct NoteRow: View {
             }
             .font(.subheadline)
             .lineLimit(1)
+            if let origin {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.caption2)
+                    Text(origin)
+                        .font(.caption)
+                }
+                .foregroundStyle(isActiveYellowSelection ? Color.white.opacity(0.82) : .secondary) // ui-lint-allow:[raw-color] アンバーの選択背景に重ねる副題色
+                .lineLimit(1)
+            }
             if showsFolder {
                 HStack(spacing: 4) {
                     Image(systemName: "folder")

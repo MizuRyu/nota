@@ -36,6 +36,23 @@ struct RecordTests {
         #expect(try NoteRecord.note(from: record).agentStatus == nil)
     }
 
+    @Test func parentIDRoundTripsAndLegacyRecordReadsAsNil() throws {
+        let parent = NoteID()
+        let base = note()
+        let child = Note(id: base.id, body: base.body, revision: base.revision, createdAt: base.createdAt,
+                         modifiedAt: base.modifiedAt, parentID: parent)
+        let record = try NoteRecord.record(for: child, systemFields: nil, zoneID: zoneID)
+        #expect(record["parentID"] as? String == parent.description)
+        #expect(try NoteRecord.note(from: record).parentID == parent)
+
+        record["parentID"] = nil
+        #expect(try NoteRecord.note(from: record).parentID == nil)
+
+        let root = try NoteRecord.record(for: note(), systemFields: nil, zoneID: zoneID)
+        #expect(root["parentID"] == nil)
+        #expect(try NoteRecord.note(from: root).parentID == nil)
+    }
+
     @Test("T27 複製と削除済みを含むメモが CKRecord と往復し、body が encryptedValues にだけ存在する")
     func noteRoundTrip() throws {
         let notes = [

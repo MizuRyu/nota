@@ -39,6 +39,7 @@ private func conflictCopy(of local: LocalState, server: Note) -> Note {
         conflict: ConflictOrigin(originalID: note.id, baseRevision: local.baseRevision,
                                  serverRevision: server.revision, localRevision: note.revision),
         isPinned: note.isPinned, folder: note.folder, agentFlag: note.agentFlag,
-        agentStatus: note.agentStatus, sessionLink: note.sessionLink
+        agentStatus: note.agentStatus, sessionLink: note.sessionLink,
+        parentID: note.parentID
     )
 }

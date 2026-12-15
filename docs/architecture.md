@@ -94,3 +94,4 @@ flowchart TB
 - [iCloud 同期の設計](design/sync.md)
 - [エクスポート形式の設計](design/export.md)
 - [Nota MCP Server の設計](design/mcp.md)
+- [選択範囲の切り出しの設計](design/extract.md)

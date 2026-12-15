@@ -45,6 +45,10 @@ let migrations = [
     ) STRICT;
     """,
     """
+    ALTER TABLE note ADD COLUMN parent_id TEXT;  -- 切り出し元のメモ。外部キーは置かない
+    CREATE INDEX note_parent_id ON note (parent_id);
+    """,
+    """
     ALTER TABLE note ADD COLUMN agent_status TEXT;
     ALTER TABLE note ADD COLUMN session_link TEXT;
     """,

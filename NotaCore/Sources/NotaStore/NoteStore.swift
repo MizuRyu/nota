@@ -55,9 +55,11 @@ public actor NoteStore {
         self.temporary = temporary
     }
 
-    public func save(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, at date: Date = .now) throws -> Saved {
+    /// `parentID` は、メモを新規に作成する保存でだけ使う。既存のメモの親は変更しない
+    public func save(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, parentID: NoteID? = nil,
+                     at date: Date = .now) throws -> Saved {
         guard body.json().count <= Body.maxEncodedBytes else { throw StoreError.bodyTooLarge }
-        return try database.transaction { try applySave(body, for: id, basedOn: revision, at: date) }
+        return try database.transaction { try applySave(body, for: id, basedOn: revision, parentID: parentID, at: date) }
     }
 
     /// 外側の nil は変更なし、.some(nil) は値を消去する。編集画面が版を照合できるよう更新前の版も返す。
@@ -163,7 +165,7 @@ public actor NoteStore {
     }
 
     func write(_ note: Note) throws {
-        try database.run("INSERT OR REPLACE INTO note (\(noteColumns), search_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        try database.run("INSERT OR REPLACE INTO note (\(noteColumns), search_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             .text(note.id.description),
             .text(String(decoding: note.body.json(), as: UTF8.self)),
             .text(note.revision.description),
@@ -175,18 +177,18 @@ public actor NoteStore {
             .optional(note.conflict?.serverRevision),
             .optional(note.conflict?.localRevision),
             .integer(note.isPinned ? 1 : 0), .optional(note.folder), .optional(note.agentFlag),
-            .optional(note.agentStatus?.rawValue), .optional(note.sessionLink),
+            .optional(note.agentStatus?.rawValue), .optional(note.sessionLink), .optional(note.parentID),
             .text(searchKey(note.body.searchText)),
         ])
     }
 
     /// 呼び出し元のトランザクションの内側で、save の判定に従って保存する
-    func applySave(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, at date: Date) throws -> Saved {
+    func applySave(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, parentID: NoteID? = nil, at date: Date) throws -> Saved {
         let existing = try note(id)
         // 自動保存が送信待ちを増加させないように、同じ本文の保存は何も変更しない
         if let existing, existing.deletedAt == nil, existing.body == body { return .unchanged(existing.revision) }
         guard let existing, existing.revision != revision else {
-            return .saved(try replace(existing, id: id, with: body, at: date))
+            return .saved(try replace(existing, id: id, with: body, parentID: parentID, at: date))
         }
         // why: 同期の keepBoth は、端末の版を同じ版のままの複製に移し、元の ID をサーバーの版にする。
         // その版を読み込んだ編集画面への通知より先に届いた保存を、同じ衝突の 2 件目の複製にしない
@@ -217,11 +219,12 @@ public actor NoteStore {
     }
 
     /// 行の本文を置換して送信待ちにし、新しい版を返す。行が無ければ作成する
-    func replace(_ existing: Note?, id: NoteID, with body: Body, at date: Date) throws -> RevisionID {
+    func replace(_ existing: Note?, id: NoteID, with body: Body, parentID: NoteID? = nil, at date: Date) throws -> RevisionID {
         let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
                         modifiedAt: date, conflict: existing?.conflict, isPinned: existing?.isPinned ?? false,
                         folder: existing?.folder, agentFlag: existing?.agentFlag,
-                        agentStatus: existing?.agentStatus, sessionLink: existing?.sessionLink)
+                        agentStatus: existing?.agentStatus, sessionLink: existing?.sessionLink,
+                        parentID: existing == nil ? parentID : existing?.parentID)
         try write(note)
         try markPending(note)
         return note.revision
@@ -235,7 +238,8 @@ public actor NoteStore {
                         conflict: ConflictOrigin(originalID: original.id, baseRevision: revision,
                                                  serverRevision: original.revision, localRevision: local),
                         isPinned: original.isPinned, folder: original.folder, agentFlag: original.agentFlag,
-                        agentStatus: original.agentStatus, sessionLink: original.sessionLink)
+                        agentStatus: original.agentStatus, sessionLink: original.sessionLink,
+                        parentID: original.parentID)
         try write(copy)
         try markPending(copy)
         return copy.id
@@ -262,14 +266,15 @@ public actor NoteStore {
                     modifiedAt: date(milliseconds: try required(row[4].integer)),
                     deletedAt: row[5].integer.map(date(milliseconds:)),
                     conflict: conflict, isPinned: row[10].integer == 1, folder: row[11].text, agentFlag: row[12].text,
-                    agentStatus: row[13].text.flatMap(AgentStatus.init(rawValue:)), sessionLink: row[14].text)
+                    agentStatus: row[13].text.flatMap(AgentStatus.init(rawValue:)), sessionLink: row[14].text,
+                    parentID: row[15].text.flatMap(NoteID.init))
     }
 }
 
 private let noteColumns = """
     id, body, revision, created_at, modified_at, deleted_at,
     conflict_original_id, conflict_base_revision, conflict_server_revision, conflict_local_revision,
-    is_pinned, folder, agent_flag, agent_status, session_link
+    is_pinned, folder, agent_flag, agent_status, session_link, parent_id
     """
 
 /// 大文字と小文字、全角と半角を統一する。半角の濁点は結合文字に分解されるので、NFC で合成し直す

@@ -10,6 +10,7 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) 
     if let flag = note.agentFlag { document += "agent_flag: \(yamlString(flag))\n" }
     if let status = note.agentStatus { document += "agent_status: \(status.rawValue)\n" }
     if let link = note.sessionLink { document += "session_link: \(yamlString(link))\n" }
+    if let parent = note.parentID { document += "parent: \(NoteLink.url(for: parent).absoluteString)\n" }
     document += "---\n"
     for run in note.body.runs {
         switch run {
