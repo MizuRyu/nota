@@ -16,11 +16,12 @@ private struct MCPErrorPayload: Error {
 }
 
 /// 索引の形式。読み取りに必要な `note` の列
-private let schemaVersion = "3"
+private let schemaVersion = "4"
 private let requiredColumns: Set<String> = [
-    "id", "path", "title", "body", "created", "modified", "conflict_of", "is_pinned", "folder", "agent_flag", "revision",
+    "id", "path", "title", "body", "created", "modified", "conflict_of", "is_pinned", "folder", "agent_flag", "revision", "parent_id",
 ]
-private let summaryColumns = "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, revision"
+private let requiredEdgeColumns: Set<String> = ["src_id", "dst_id", "kind"]
+private let summaryColumns = "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, revision, parent_id"
 
 private enum Binding {
     case text(String)
@@ -140,7 +141,7 @@ private final class ExportReader {
         }
     }
 
-    /// v3 の索引であることを確認し、書き出しの時刻を返す
+    /// v4 の索引であることを確認し、書き出しの時刻を返す
     private func validate(_ db: OpaquePointer) throws -> String {
         var meta: [String: String] = [:]
         do {
@@ -153,12 +154,16 @@ private final class ExportReader {
         guard meta["schema_version"] == schemaVersion else {
             throw unsupported("非対応の索引の形式（schema_version=\(meta["schema_version"] ?? "なし")）です。")
         }
-        var columns: Set<String> = []
-        try query(db, "PRAGMA table_info(note)", []) { stmt in
-            if let name = text(stmt, 1) { columns.insert(name) }
+        for (table, required) in [("note", requiredColumns), ("edge", requiredEdgeColumns)] {
+            var columns: Set<String> = []
+            try query(db, "PRAGMA table_info(\(table))", []) { stmt in
+                if let name = text(stmt, 1) { columns.insert(name) }
+            }
+            let missing = required.subtracting(columns)
+            guard missing.isEmpty else {
+                throw unsupported("索引の \(table) に必須の列（\(missing.sorted().joined(separator: ", "))）がありません。")
+            }
         }
-        let missing = requiredColumns.subtracting(columns)
-        guard missing.isEmpty else { throw unsupported("索引の note に必須の列（\(missing.sorted().joined(separator: ", "))）がありません。") }
         return meta["exported_at"] ?? ""
     }
 
@@ -208,6 +213,7 @@ private final class ExportReader {
             "is_pinned": sqlite3_column_int64(stmt, 5) != 0,
             "folder": text(stmt, 6) ?? NSNull(),
             "agent_flag": text(stmt, 7) ?? NSNull(),
+            "parent_id": text(stmt, 9) ?? NSNull(),
             "uri": "nota://notes/\(id)",
         ]
     }
@@ -230,10 +236,12 @@ private final class ExportReader {
 
     /// 1 件多く取得して、次のページの有無を判定する
     private func page(_ sql: String, _ bindings: [Binding], args: [String: Any],
+                      precondition: ((OpaquePointer) throws -> Void)? = nil,
                       item: @escaping (OpaquePointer) -> [String: Any]?) throws -> [String: Any] {
         let limit = try clampLimit(args["limit"])
         let offset = try clampOffset(args["offset"])
         return try withIndex { db, exportedAt, _ in
+            try precondition?(db)
             var items: [[String: Any]] = []
             try query(db, sql + " LIMIT ? OFFSET ?", bindings + [.integer(limit + 1), .integer(offset)]) { stmt in
                 if let value = item(stmt) { items.append(value) }
@@ -303,6 +311,31 @@ private final class ExportReader {
             """, [.text(rawQuery), .text(rawQuery)], args: args, item: summary)
     }
 
+    /// `id` のメモへ辺を持つメモ。同じメモからの複数の種別の辺は 1 件にまとめ、`relations` に並べる
+    func listBacklinks(args: [String: Any]) throws -> [String: Any] {
+        guard let rawID = args["id"] as? String, let noteID = NoteID(rawID) else {
+            throw MCPErrorPayload(code: "INVALID_ARGUMENT", message: "id は小文字の UUID で指定してください。", retryable: false)
+        }
+        let id = noteID.description
+        let columns = summaryColumns.split(separator: ", ").map { "n.\($0)" }.joined(separator: ", ")
+        // why: relations の位置は summaryColumns の直後。group_concat の順序は保証されないので、取り出した後に並べる
+        return try page("""
+            SELECT \(columns), group_concat(e.kind) FROM edge e
+            JOIN note n ON n.id = e.src_id
+            WHERE e.dst_id = ?
+            GROUP BY n.id
+            ORDER BY n.modified DESC, n.id ASC
+            """, [.text(id)], args: args, precondition: { db in
+            var exists = false
+            try self.query(db, "SELECT 1 FROM note WHERE id = ?", [.text(id)]) { _ in exists = true }
+            guard exists else { throw MCPErrorPayload(code: "NOT_FOUND", message: "指定されたメモが見つかりません。", retryable: false) }
+        }) { stmt in
+            var item = self.summary(from: stmt)
+            item["relations"] = (text(stmt, 10) ?? "").split(separator: ",").map(String.init).sorted()
+            return item
+        }
+    }
+
     private enum Lookup {
         case found([String: Any])
         case missing
@@ -330,7 +363,7 @@ private final class ExportReader {
         try withIndex { db, exportedAt, rootDescriptor in
             var row: (summary: [String: Any], path: String?)?
             try query(db, "SELECT \(summaryColumns), path FROM note WHERE id = ?", [.text(id)]) { stmt in
-                row = (summary(from: stmt), text(stmt, 9))
+                row = (summary(from: stmt), text(stmt, 10))
             }
             guard let row else { return .missing }
             guard row.path == "notes/\(id).md" else { throw denied("不正なパス参照を拒否しました。") }
@@ -375,7 +408,7 @@ private let nullableStringSchema: [String: Any] = ["type": ["string", "null"]]
 private let noteSummarySchema: [String: Any] = [
     "type": "object",
     "additionalProperties": false,
-    "required": ["id", "revision", "title", "created", "modified", "conflict_of", "is_pinned", "folder", "agent_flag", "uri"],
+    "required": ["id", "revision", "title", "created", "modified", "conflict_of", "is_pinned", "folder", "agent_flag", "parent_id", "uri"],
     "properties": [
         "id": uuidSchema,
         "revision": uuidSchema,
@@ -386,6 +419,10 @@ private let noteSummarySchema: [String: Any] = [
         "is_pinned": ["type": "boolean"],
         "folder": nullableStringSchema,
         "agent_flag": nullableStringSchema,
+        "parent_id": [
+            "type": ["string", "null"], "format": "uuid",
+            "description": "切り出し元のメモの ID。切り出されたメモでなければ null。",
+        ] as [String: Any],
         "uri": ["type": "string"],
     ] as [String: Any],
 ]
@@ -402,6 +439,17 @@ private func pageSchema(of item: [String: Any]) -> [String: Any] {
         ] as [String: Any],
     ]
 }
+
+private let backlinkSchema: [String: Any] = {
+    var schema = noteSummarySchema
+    schema["required"] = (noteSummarySchema["required"] as! [String]) + ["relations"]
+    var properties = noteSummarySchema["properties"] as! [String: Any]
+    properties["relations"] = [
+        "type": "array", "items": ["enum": ["link", "parent"]] as [String: Any], "minItems": 1, "uniqueItems": true,
+    ] as [String: Any]
+    schema["properties"] = properties
+    return schema
+}()
 
 private let folderSchema: [String: Any] = [
     "type": "object",
@@ -461,6 +509,21 @@ private let toolDefinitions: [[String: Any]] = [
             ],
         ],
         "outputSchema": readNoteOutputSchema,
+    ],
+    [
+        "name": "nota_list_backlinks",
+        "description": "指定した UUID のメモへ本文の nota://notes/<id> のリンクを持つメモ、または parent_id でそのメモを切り出し元とするメモ（子）を取得する。各項目の relations に \"link\" と \"parent\" の両方または片方が入る。子は relations に \"parent\" を含む項目。",
+        "inputSchema": [
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": [
+                "id": ["type": "string", "description": "小文字の UUID"],
+                "limit": ["type": "integer", "minimum": 1, "maximum": 100],
+                "offset": ["type": "integer", "minimum": 0],
+            ],
+        ],
+        "outputSchema": pageSchema(of: backlinkSchema),
     ],
     [
         "name": "nota_list_folders",
@@ -729,6 +792,8 @@ private func handleRequest(_ request: [String: Any], reader: ExportReader, allow
                     throw MCPErrorPayload(code: "INVALID_ARGUMENT", message: "id を指定してください。", retryable: false)
                 }
                 output = try reader.readNote(id: noteID)
+            case "nota_list_backlinks":
+                output = try reader.listBacklinks(args: args)
             case "nota_list_folders":
                 output = try reader.listFolders(args: args)
             case "nota_list_agent_queue":

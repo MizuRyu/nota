@@ -184,6 +184,34 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
         _ = (delegate as? EditorController)?.dismissQuickCommand()
     }
 
+    // why: 右クリックの項目は、切り出せる選択やリンクの上で開いたときだけ表示する
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        guard let menu, let controller = delegate as? EditorController else { return menu }
+        var items: [NSMenuItem] = []
+        if controller.canExtractSelection(in: self) {
+            let item = NSMenuItem(title: "新規メモへ切り出す", action: #selector(extractSelectionToNewNote(_:)), keyEquivalent: "")
+            item.target = self
+            items.append(item)
+        }
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        if let target = controller.linkTarget(at: index, in: self) {
+            let item = NSMenuItem(title: "リンクの表示名を編集…", action: #selector(editLinkTitle(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSValue(range: target.range)
+            items.append(item)
+        }
+        guard !items.isEmpty else { return menu }
+        menu.insertItem(.separator(), at: 0)
+        for item in items.reversed() { menu.insertItem(item, at: 0) }
+        return menu
+    }
+
+    @objc private func extractSelectionToNewNote(_ sender: Any?) {
+        guard let controller = delegate as? EditorController else { return }
+        Task { await controller.extractSelection() }
+    }
+
     override func doCommand(by selector: Selector) {
         if !hasMarkedText(), let controller = delegate as? EditorController {
             switch selector {
@@ -435,19 +463,6 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
         super.paste(sender)
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = super.menu(for: event)
-        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-        guard let controller = delegate as? EditorController,
-              let target = controller.linkTarget(at: index, in: self) else { return menu }
-        let item = NSMenuItem(title: "リンクの表示名を編集…", action: #selector(editLinkTitle(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = NSValue(range: target.range)
-        menu?.insertItem(item, at: 0)
-        menu?.insertItem(.separator(), at: 1)
-        return menu
-    }
-
     @objc private func editLinkTitle(_ sender: NSMenuItem) {
         guard let range = (sender.representedObject as? NSValue)?.rangeValue,
               let controller = delegate as? EditorController,
@@ -531,6 +546,11 @@ private struct QuickCommandPaletteView: View {
 }
 
 extension EditorController: NSTextViewDelegate {
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        guard let url = link as? URL ?? (link as? String).flatMap(URL.init(string:)) else { return false }
+        return openLink(url)
+    }
+
     func textDidChange(_ notification: Notification) {
         guard let textView = notification.object as? NSTextView else { return }
         didEdit(textView)
@@ -539,5 +559,10 @@ extension EditorController: NSTextViewDelegate {
     func textViewDidChangeSelection(_ notification: Notification) {
         guard let textView = notification.object as? NSTextView else { return }
         didChangeSelection(textView)
+    }
+
+    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+        guard let replacementString else { return true }
+        return !interceptsTrigger(replacing: range, with: replacementString, in: textView)
     }
 }

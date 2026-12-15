@@ -24,8 +24,18 @@ private let schema = """
       is_pinned   INTEGER NOT NULL,
       folder      TEXT,
       agent_flag  TEXT,
-      revision    TEXT NOT NULL
+      revision    TEXT NOT NULL,
+      parent_id   TEXT                -- 切り出し元のメモの ID
     ) STRICT;
+    -- 書き出したメモ同士の関係。kind は link（本文の nota://notes/<id>）か parent（parent_id）。src_id から dst_id への向き
+    DROP TABLE IF EXISTS edge;
+    CREATE TABLE edge (
+      src_id TEXT NOT NULL,
+      dst_id TEXT NOT NULL,
+      kind   TEXT NOT NULL,
+      PRIMARY KEY (src_id, dst_id, kind)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX edge_dst ON edge (dst_id);
     CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     """
@@ -38,20 +48,30 @@ func writeIndex(of notes: [Note], to root: URL) throws {
     // 旧版の索引も同じ接続で再利用できるよう、派生テーブルをトランザクション内で再作成する。
     try database.execute(schema)
     try database.execute("DELETE FROM note_fts; DELETE FROM meta;")
+    let exported = Set(notes.map(\.id))
     for note in notes {
         let id = note.id.description
         try database.run("""
-            INSERT INTO note (id, path, title, body, created, modified, conflict_of, is_pinned, folder, agent_flag, revision)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO note (id, path, title, body, created, modified, conflict_of, is_pinned, folder, agent_flag, revision, parent_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
             id, "notes/\(id).md", note.body.title, note.body.searchText,
             iso8601(note.createdAt), iso8601(note.modifiedAt), note.conflict?.originalID.description,
             note.isPinned ? "1" : "0", note.folder, note.agentFlag, note.revision.description,
+            note.parentID?.description,
         ])
         try database.run("INSERT INTO note_fts (id, title, body) VALUES (?, ?, ?)",
                          [id, note.body.title, note.body.searchText])
+        // 出力に含まれないメモ（削除済みなど）への辺は作らない。自己リンクも作らない
+        var edges = note.body.runs.compactMap { run -> (NoteID, String)? in
+            if case .link(_, let url) = run, let target = NoteLink.noteID(from: url) { (target, "link") } else { nil }
+        }
+        if let parent = note.parentID { edges.append((parent, "parent")) }
+        for (target, kind) in edges where target != note.id && exported.contains(target) {
+            try database.run("INSERT OR IGNORE INTO edge (src_id, dst_id, kind) VALUES (?, ?, ?)", [id, target.description, kind])
+        }
     }
-    for (key, value) in [("schema_version", "3"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
+    for (key, value) in [("schema_version", "4"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
         try database.run("INSERT INTO meta (key, value) VALUES (?, ?)", [key, value])
     }
     try database.execute("COMMIT")

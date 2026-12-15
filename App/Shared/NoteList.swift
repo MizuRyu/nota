@@ -131,7 +131,8 @@ struct NoteSections: View {
         Button {
             library.selection = note.id
         } label: {
-            NoteRow(note: note, dateFormat: dateFormat, showsFolder: library.folderFilter == .all)
+            NoteRow(note: note, dateFormat: dateFormat, showsFolder: library.folderFilter == .all,
+                    origin: ParentLink.originLabel(for: note, targets: library.linkTargets))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -143,7 +144,8 @@ struct NoteSections: View {
                 dateFormat: dateFormat,
                 showsFolder: false,
                 isSelected: selected,
-                isEditorFocused: library.isEditorFocused
+                isEditorFocused: library.isEditorFocused,
+                origin: ParentLink.originLabel(for: note, targets: library.linkTargets)
             )
             if !selected {
                 Divider()

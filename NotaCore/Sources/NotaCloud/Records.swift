@@ -16,6 +16,8 @@ public enum NoteRecord {
         record["isPinned"] = Int64(note.isPinned ? 1 : 0)
         record["folder"] = note.folder
         record["agentFlag"] = note.agentFlag
+        // CKReference にしない。参照にすると親の削除が子の record に連鎖する
+        record["parentID"] = note.parentID?.description
         record["conflictOriginalID"] = note.conflict?.originalID.description
         record["conflictBaseRevision"] = note.conflict?.baseRevision?.description
         record["conflictServerRevision"] = note.conflict?.serverRevision.description
@@ -45,7 +47,8 @@ public enum NoteRecord {
                     modifiedAt: modifiedAt,
                     deletedAt: record["deletedAt"] as? Date,
                     conflict: conflict, isPinned: (record["isPinned"] as? NSNumber)?.boolValue ?? false,
-                    folder: record["folder"] as? String, agentFlag: record["agentFlag"] as? String)
+                    folder: record["folder"] as? String, agentFlag: record["agentFlag"] as? String,
+                    parentID: try identifier("parentID", in: record))
     }
 }
 

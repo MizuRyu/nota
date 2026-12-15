@@ -175,4 +175,15 @@ struct ExportTests {
             #expect(try permissions(file) == 0o600)
         }
     }
+
+    @Test func frontMatterHasParentOnlyForExtractedNotes() async throws {
+        let store = try workspace.open()
+        let parent = NoteID(), child = NoteID()
+        _ = try await store.save(text("親"), for: parent, basedOn: nil)
+        _ = try await store.save(text("子"), for: child, basedOn: nil, parentID: parent)
+        _ = try await workspace.export(from: store)
+
+        #expect(try workspace.contents(of: "notes/\(child).md").contains("\nparent: nota://notes/\(parent)\n"))
+        #expect(try !workspace.contents(of: "notes/\(parent).md").contains("parent:"))
+    }
 }

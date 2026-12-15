@@ -190,18 +190,46 @@ struct SyncStateTests {
         _ = try workspace.open()
         do {
             let database = try Database(path: workspace.database.path)
-            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 3)
+            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 4)
             let tables = try database.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
             #expect(tables.compactMap(\.first?.text) == ["agent_request", "attachment", "meta", "note", "sent_revision", "sync_record"])
-            try database.execute("PRAGMA user_version = 4")
+            try database.execute("PRAGMA user_version = 5")
         }
         let before = try Data(contentsOf: workspace.database)
 
         let error = #expect(throws: StoreError.self) { try workspace.open() }
-        guard case .newerSchema(found: 4)? = error else {
+        guard case .newerSchema(found: 5)? = error else {
             Issue.record("newerSchema にならない: \(String(describing: error))")
             return
         }
         #expect(try Data(contentsOf: workspace.database) == before)
+    }
+
+    @Test("旧い DB に parent_id 列と索引が追加され、既存の行は parent_id が NULL のまま読める")
+    func migratesParentID() async throws {
+        let id = NoteID()
+        try FileManager.default.createDirectory(at: workspace.directory, withIntermediateDirectories: true)
+        do {
+            let db = try Database(path: workspace.database.path)
+            try db.execute(migrations[0] + migrations[1] + migrations[2] + " PRAGMA user_version = 3;")
+            try db.run("INSERT INTO note (id, body, search_text, revision, created_at, modified_at) VALUES (?, ?, '', ?, 0, 0)",
+                       [.text(id.description), .text(String(decoding: Body.empty.json(), as: UTF8.self)),
+                        .text(RevisionID().description)])
+        }
+        let store = try workspace.open()
+        #expect(try await savedNote(id, in: store).parentID == nil)
+        let db = try Database(path: workspace.database.path)
+        #expect(try db.rows("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'note_parent_id'").count == 1)
+    }
+
+    @Test("親を付けて作成したメモは、取得でも親の ID を持ち、以後の保存で親は変わらない")
+    func createsWithParent() async throws {
+        let store = try workspace.open()
+        let parent = NoteID(), id = NoteID(), other = NoteID()
+        _ = try await store.save(text("切り出し"), for: id, basedOn: nil, parentID: parent, at: date)
+        let created = try await savedNote(id, in: store)
+        #expect(created.parentID == parent)
+        _ = try await store.save(text("編集"), for: id, basedOn: created.revision, parentID: other, at: date)
+        #expect(try await savedNote(id, in: workspace.open()).parentID == parent)
     }
 }

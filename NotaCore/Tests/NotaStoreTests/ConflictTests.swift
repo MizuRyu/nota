@@ -46,6 +46,36 @@ struct ConflictTests {
         #expect(try await store.pendingItems() == [.note(copyID)])
     }
 
+    @Test("リモート由来のメモは parent_id を保存する")
+    func serverNoteKeepsParent() async throws {
+        let store = try workspace.open()
+        let parent = NoteID()
+        let server = Note(id: id, body: text("サーバー"), revision: RevisionID(), createdAt: date, modifiedAt: date,
+                          parentID: parent)
+        #expect(try await store.applyServer(server, systemFields: systemFields) == .tookServer)
+        #expect(try await store.note(id)?.parentID == parent)
+    }
+
+    @Test("衝突の複製は、元のメモの parent_id を引き継ぐ")
+    func copyKeepsParent() async throws {
+        let store = try workspace.open()
+        let parent = NoteID()
+        _ = try await store.save(text("分岐の元"), for: id, basedOn: nil, parentID: parent, at: date)
+        let base = try await acceptSend(of: id, in: store)
+        _ = try await store.save(text("端末の編集"), for: id, basedOn: base.revision, at: date.addingTimeInterval(10))
+        let server = Note(id: id, body: text("サーバーの編集"), revision: RevisionID(), createdAt: base.createdAt,
+                          modifiedAt: base.modifiedAt.addingTimeInterval(60), parentID: parent)
+        guard case .keptBoth(let copyID) = try await store.applyServer(server, systemFields: systemFields) else {
+            Issue.record("複製が作成されない")
+            return
+        }
+        #expect(try await savedNote(copyID, in: store).parentID == parent)
+        // 見ていない版に基づく保存の分岐（forked）でも同じ
+        let forked = try await store.save(text("別の編集"), for: id, basedOn: RevisionID(), at: date.addingTimeInterval(20))
+        guard case .forked(let forkID) = forked else { Issue.record("forked にならない: \(forked)"); return }
+        #expect(try await savedNote(forkID, in: store).parentID == parent)
+    }
+
     @Test("T49 keepBoth が端末の版を複製に移した後に、元の ID と端末の版で save すると、既存の複製に保存して redirected を返し、メモは 2 件のままである")
     func saveAfterKeepBoth() async throws {
         let store = try workspace.open()

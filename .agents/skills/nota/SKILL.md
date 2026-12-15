@@ -15,6 +15,7 @@ Nota のメモ操作は MCP サーバー `nota`（`nota-mcp`、stdio）を使う
 | 話題・キーワードでメモを探す | `nota_search_notes(query)` → 候補の `id` を `nota_read_note(id)` で読む |
 | フォルダ・ピン留め・ラベルで一覧する | `nota_list_notes(folder?, is_pinned?, agent_flag?, limit?, offset?)` |
 | フォルダ一覧と件数を見る | `nota_list_folders()` |
+| あるメモを参照しているメモ・切り出された子メモを探す | `nota_list_backlinks(id, limit?, offset?)`。各項目の `relations` が `link`（本文のリンク）か `parent`（切り出し元）。子は `relations` に `parent` を含む項目。メモの `parent_id` は切り出し元 |
 | オートメーションラベル付きの未処理メモを見る | `nota_list_agent_queue(agent_flag?)`（省略時はラベル付き全件） |
 | 新しいメモを作る | `nota_create_note(request_id, text, is_pinned?, folder?, agent_flag?)` |
 | メモの本文全体を置き換える | `nota_update_note(request_id, id, base_revision, text)`（画像・リンクの run も置換される） |

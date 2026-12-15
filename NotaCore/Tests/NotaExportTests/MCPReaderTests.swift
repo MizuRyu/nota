@@ -68,7 +68,54 @@ struct MCPReaderTests {
 
         let list = try #require(try exchange([["jsonrpc": "2.0", "id": 1, "method": "tools/list"]]).first)
         let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.count == 5 && tools.allSatisfy { $0["outputSchema"] is [String: Any] })
+        #expect(tools.count == 6 && tools.allSatisfy { $0["outputSchema"] is [String: Any] })
+    }
+
+    private func content(_ result: [String: Any]) throws -> [String: Any] {
+        try #require(result["structuredContent"] as? [String: Any])
+    }
+
+    @Test func backlinksMergeRelationsPageAndRejectUnknownIDs() async throws {
+        let store = try workspace.open()
+        let target = NoteID(), linker = NoteID(), child = NoteID(), both = NoteID()
+        let url = NoteLink.url(for: target)
+        _ = try await store.save(text("対象"), for: target, basedOn: nil)
+        _ = try await store.save(Body([.link(text: "x", url: url)]), for: linker, basedOn: nil)
+        _ = try await store.save(text("子"), for: child, basedOn: nil, parentID: target)
+        _ = try await store.save(Body([.link(text: "x", url: url)]), for: both, basedOn: nil, parentID: target)
+        _ = try await workspace.export(from: store)
+
+        let all = try content(call("nota_list_backlinks", ["id": target.description]))
+        let items = try #require(all["items"] as? [[String: Any]])
+        let relations = Dictionary(uniqueKeysWithValues: items.map { ($0["id"] as! String, $0["relations"] as! [String]) })
+        #expect(relations == [linker.description: ["link"], child.description: ["parent"], both.description: ["link", "parent"]])
+        #expect(items.first { $0["id"] as? String == child.description }?["parent_id"] as? String == target.description)
+
+        let first = try content(call("nota_list_backlinks", ["id": target.description, "limit": 2]))
+        #expect((first["items"] as? [Any])?.count == 2 && first["next_offset"] as? Int == 2)
+        let second = try content(call("nota_list_backlinks", ["id": target.description, "limit": 2, "offset": 2]))
+        #expect((second["items"] as? [Any])?.count == 1 && second["next_offset"] is NSNull)
+
+        let none = try content(call("nota_list_backlinks", ["id": linker.description]))
+        #expect((none["items"] as? [Any])?.isEmpty == true)
+        #expect(try errorCode(call("nota_list_backlinks", ["id": NoteID().description])) == "NOT_FOUND")
+        #expect(try errorCode(call("nota_list_backlinks", ["id": "x"])) == "INVALID_ARGUMENT")
+    }
+
+    @Test func parentIDIsInSummariesAndReadNote() async throws {
+        let store = try workspace.open()
+        let parent = NoteID(), child = NoteID()
+        _ = try await store.save(text("親"), for: parent, basedOn: nil)
+        _ = try await store.save(text("子"), for: child, basedOn: nil, parentID: parent)
+        _ = try await workspace.export(from: store)
+
+        let read = try content(call("nota_read_note", ["id": child.description]))
+        #expect((read["note"] as? [String: Any])?["parent_id"] as? String == parent.description)
+        #expect((read["markdown"] as? String)?.contains("parent: nota://notes/\(parent)") == true)
+        let root = try content(call("nota_read_note", ["id": parent.description]))
+        #expect((root["note"] as? [String: Any])?["parent_id"] is NSNull)
+        let list = try content(call("nota_list_notes", [:]))
+        #expect((list["items"] as? [[String: Any]])?.allSatisfy { $0["parent_id"] != nil } == true)
     }
 
     @Test func largeOffsetReturnsAnEmptyPage() async throws {
@@ -80,11 +127,11 @@ struct MCPReaderTests {
         }
     }
 
-    @Test func rejectsIndexesOtherThanVersion3() async throws {
+    @Test func rejectsIndexesOtherThanVersion4() async throws {
         let (_, note) = try await exported()
         try execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
         #expect(try errorCode(call("nota_list_notes", [:])) == "UNSUPPORTED_EXPORT")
-        try execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'; ALTER TABLE note DROP COLUMN revision")
+        try execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'; ALTER TABLE note DROP COLUMN revision")
         #expect(try errorCode(call("nota_read_note", ["id": note.id.description])) == "UNSUPPORTED_EXPORT")
     }
 
