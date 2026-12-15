@@ -416,6 +416,11 @@ extension EditorController: UITextViewDelegate {
         return true
     }
 
+    func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange,
+                  interaction: UITextItemInteraction) -> Bool {
+        !openLink(URL)
+    }
+
     func textViewDidChange(_ textView: UITextView) {
         didEdit(textView)
     }
