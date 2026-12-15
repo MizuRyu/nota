@@ -6,14 +6,14 @@
     },
     {
       "role": "user",
-      "content": "Issue #31: UI (A): 切り出しコマンドと実行（QuickCommand・EditorController・; トリガー・右クリック）\n**Labels:** atomaton/sub-issue, atomaton/launched\n**Sub-issue of:** #20\n\n親: #20（さらに上は #11）。前提: コア #17 が親ブランチにある（Note.parentID、Body.extract、リンクタイトル解決関数）。兄弟 (B) とは独立で並行可。(A) と (B) が触るファイルが重なる場合（EditorController/BodyText 等）は、(B) のリンク描画 API を前提にせず、(A) はリンクの attributedString 生成に既存/コアの関数を使うこと。\n\n## 先に読む\n`App/Shared/EditorController.swift`、`AppSettings.swift`（QuickCommand 既定）、`Library.swift`、`App/macOS/NoteText.swift`、`App/iOS/NoteText.swift`、`App/Tests/BodyTextTests.swift`、`docs/design/extract.md`、`docs/design/ui-verification.md`。\n\n## スコープ（決定済み）\n- `QuickCommandAction.extractSelection` を追加し既定コマンドに登録。選択が空（空白のみ含む）のとき一覧から隠す／無効。保存済み JSON に既定が無い場合は `AppSettings` の既存読み込みで補完されるか確認し、されなければ補う。\n- 実行順: `EditorController` が (a) `library` で子メモを作成・保存（親 ID 設定、本文は `Body.extract` の extracted。画像も移動）、(b) 親テキストビューの選択範囲を `applyEdit` でリンク（`nota://notes/<childID>`、表示名はタイトル無ければ本文先頭 20 文字）の attributedString に置換。(b) は `shouldChangeText` を通す 1 回の編集で Undo 1 手。ストア跨ぎの単一トランザクション API は作らない。Undo は親の文章だけ戻し子メモは残す（意図通り）。\n- `;` トリガー: 非空の選択で `;` を打つと選択が置換されるため、変更判定で入力を握りつぶし、選択を保持したままパレットを開く。通常の `;` は不変。⌘K も同じ `openQuickCommandPalette()` なので選択保持のみ。\n- macOS 右クリック: `NoteText` の `menu(for:)` で選択が非空のときだけ「新規メモへ切り出す」を追加。iOS は初版ではパレットのみ。\n- README の機能説明に切り出しを追記。\n\n## 受け入れ条件\n- `App/Tests` に、切り出しの実行（本文・リンク・親 ID・画像移動）と `;` 握りつぶしの条件分岐のテスト（既存テスト手法に従う）。\n- macOS の xcodebuild ビルド・テストが通る（`scripts/ci-macos.sh` 相当）。\n\n## この issue を閉じる条件\nこの issue の PR が親ブランチ（#20 のブランチ）へ merge され、その head で上記テストを含む macOS ビルド・テストが CI で通っていること。",
+      "content": "Issue #31: UI (A): 切り出しコマンドと実行（QuickCommand・EditorController・; トリガー・右クリック）\n**Labels:** atomaton/waiting-for-person, atomaton/sub-issue, atomaton/launched\n**Sub-issue of:** #20\n\n親: #20（さらに上は #11）。前提: コア #17 が親ブランチにある（Note.parentID、Body.extract、リンクタイトル解決関数）。兄弟 (B) とは独立で並行可。(A) と (B) が触るファイルが重なる場合（EditorController/BodyText 等）は、(B) のリンク描画 API を前提にせず、(A) はリンクの attributedString 生成に既存/コアの関数を使うこと。\n\n## 先に読む\n`App/Shared/EditorController.swift`、`AppSettings.swift`（QuickCommand 既定）、`Library.swift`、`App/macOS/NoteText.swift`、`App/iOS/NoteText.swift`、`App/Tests/BodyTextTests.swift`、`docs/design/extract.md`、`docs/design/ui-verification.md`。\n\n## スコープ（決定済み）\n- `QuickCommandAction.extractSelection` を追加し既定コマンドに登録。選択が空（空白のみ含む）のとき一覧から隠す／無効。保存済み JSON に既定が無い場合は `AppSettings` の既存読み込みで補完されるか確認し、されなければ補う。\n- 実行順: `EditorController` が (a) `library` で子メモを作成・保存（親 ID 設定、本文は `Body.extract` の extracted。画像も移動）、(b) 親テキストビューの選択範囲を `applyEdit` でリンク（`nota://notes/<childID>`、表示名はタイトル無ければ本文先頭 20 文字）の attributedString に置換。(b) は `shouldChangeText` を通す 1 回の編集で Undo 1 手。ストア跨ぎの単一トランザクション API は作らない。Undo は親の文章だけ戻し子メモは残す（意図通り）。\n- `;` トリガー: 非空の選択で `;` を打つと選択が置換されるため、変更判定で入力を握りつぶし、選択を保持したままパレットを開く。通常の `;` は不変。⌘K も同じ `openQuickCommandPalette()` なので選択保持のみ。\n- macOS 右クリック: `NoteText` の `menu(for:)` で選択が非空のときだけ「新規メモへ切り出す」を追加。iOS は初版ではパレットのみ。\n- README の機能説明に切り出しを追記。\n\n## 受け入れ条件\n- `App/Tests` に、切り出しの実行（本文・リンク・親 ID・画像移動）と `;` 握りつぶしの条件分岐のテスト（既存テスト手法に従う）。\n- macOS の xcodebuild ビルド・テストが通る（`scripts/ci-macos.sh` 相当）。\n\n## この issue を閉じる条件\nこの issue の PR が親ブランチ（#20 のブランチ）へ merge され、その head で上記テストを含む macOS ビルド・テストが CI で通っていること。",
       "atoma_metadata": {
-        "author": "github-actions[bot]",
-        "created_at": "2026-12-14T13:50:57Z",
+        "source": "github",
+        "layer": "github-context",
         "event_type": "issue_opened",
         "id": "issue-31",
-        "layer": "github-context",
-        "source": "github"
+        "author": "github-actions[bot]",
+        "created_at": "2026-12-14T13:50:57Z"
       }
     },
     {
@@ -32,13 +32,41 @@
         "github_comment_id": 7701196696,
         "agent": "engineer"
       }
+    },
+    {
+      "role": "user",
+      "content": "#31 is still blocked. `atomaton/issue-20` still doesn't exist, so a branch for #31 would be cut from `main`, which has none of #17's core API. I haven't changed anything.\n\nThe tools I have can't create a branch or retarget #20 and #31. That decision is yours.\n\n- **Preferred fix:** create `atomaton/issue-20` from `atomaton/issue-11`. That branch holds #23's core (`Body.extract`, `NoteLink`, `Note.parentID`). Then re-dispatch #31, and the scope stays unchanged.\n- **Alternative:** retarget #20 and #31 onto `atomaton/issue-11`. #32 has the same missing base, so it needs the same fix.\n\n@MizuRyu\n\n\n---\n_Tokens: 76629 total (76055 prompt + 574 completion, 71333 of the prompt cached)_\n_run by [atomaton](https://github.com/MizuRyu/nota/actions/runs/49302091479) · [metrics](https://github.com/MizuRyu/nota/blob/atomaton-data/metrics/report.md) · [dashboard](https://github.com/MizuRyu/nota/blob/atomaton-dashboard/index.html)_",
+      "atoma_metadata": {
+        "source": "github",
+        "layer": "github-context",
+        "event_type": "issue_comment",
+        "id": 7701237134,
+        "author": "github-actions[bot]",
+        "created_at": "2026-12-14T13:54:04Z"
+      }
+    },
+    {
+      "role": "user",
+      "content": "/engineer\n土台ブランチ `atomaton/issue-20` を `atomaton/issue-11`（#23 のコア・#35 の書き出し/MCP・#36 の同期を含む、head `548e868`）から作成しました。このブランチを基点に作業を再開してください。",
+      "atoma_metadata": {
+        "source": "github",
+        "layer": "github-context",
+        "event_type": "issue_comment",
+        "id": 7732092072,
+        "author": "MizuRyu",
+        "created_at": "2026-12-15T10:42:15Z"
+      }
+    },
+    {
+      "role": "user",
+      "content": "The people you may call in your closing message: @MizuRyu. @MizuRyu is the one this work belongs to.\n\nA closing message calls at most one thing: one agent, as a line holding nothing but `/name`; or one of those people, as a single `@login`; or nobody, and the machinery tells the person this work belongs to. A mention of one of them is a call — write one only when you are handing the work to them. Two calls, an agent and a person or two of either, are refused: the message is posted with its mentions left as text, nothing in it is started, and the machinery makes the call itself."
     }
   ],
   "metadata": {
     "github_context": {
       "agent": "engineer",
-      "event_count": 1,
-      "snapshot_hash": "2070108a4490257a632b277ef2257f90bb1f18acc725314a4bd2ed4d78c7f41f",
+      "event_count": 3,
+      "snapshot_hash": "a582a86516beb8da9d93e25046adeaaa1c5d45efe0a3f5771d037dbf9edbd536",
       "version": 1,
       "type": "issue",
       "session_number": "31"
