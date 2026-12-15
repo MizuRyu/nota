@@ -3,7 +3,7 @@
 #   scripts/install-nota-mcp.sh           ビルド、索引の確認、退避、置き換え
 #   scripts/install-nota-mcp.sh --check   ビルドと索引の確認だけ（置き換えない）
 #   scripts/install-nota-mcp.sh --force   索引が無い・読めない・形式が合わなくても置き換える。置き換えた nota-mcp の読み取りは
-#                                         EXPORT_UNAVAILABLE か UNSUPPORTED_EXPORT で失敗し得る。起動できない版は置き換えない
+#                                         EXPORT_UNAVAILABLE か UNSUPPORTED_EXPORT で失敗し得る。起動できない版や、確認自体に失敗した版は置き換えない
 # 配置先は NOTA_MCP_BIN_DIR（既定 ~/.local/bin）、索引は NOTA_EXPORT_DIR（既定 ~/.local/share/nota/export）。
 set -euo pipefail
 
@@ -11,6 +11,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 bin_dir=${NOTA_MCP_BIN_DIR:-$HOME/.local/bin}
 export_dir=${NOTA_EXPORT_DIR:-$HOME/.local/share/nota/export}
 target=$bin_dir/nota-mcp
+build_dir=$root/NotaCore/.build
 
 check_only=false
 force=false
@@ -23,6 +24,12 @@ for arg in "$@"; do
   esac
 done
 
+tmp=""
+tmp_backup=""
+trap 'rm -f "$tmp" "$tmp_backup"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 describe() {
   if [[ -e $1 ]]; then
     echo "$(stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$1")、sha256 $(shasum -a 256 "$1" | cut -c1-12)"
@@ -32,11 +39,15 @@ describe() {
 }
 
 # 新しい nota-mcp を起動し、存在しない ID の被リンクを問い合わせる。索引が読み込みの判定（目印・形式・必須の列）を通れば NOT_FOUND が返る。
-# 起動できなければ 2、索引が判定を通らなければ 1 を返し、理由を出力する
+# 0：索引を読めた。1：索引の異常（--force で許せる）。2：起動できない、または確認自体が成り立たない。理由を出力する
 # why not nota_list_notes: メモの内容を読まずに、読み込みと同じ判定だけを確かめる
 probe() {
   local id response status=0 code message
-  id=$(uuidgen | tr '[:upper:]' '[:lower:]')
+  id=$(uuidgen | tr '[:upper:]' '[:lower:]') || true
+  if [[ ! $id =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+    echo "確認に使う ID を uuidgen で作れません"
+    return 2
+  fi
   response=$(printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"install-nota-mcp","version":"0"}}}' \
     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"nota_list_backlinks\",\"arguments\":{\"id\":\"$id\"}}}" \
@@ -47,18 +58,32 @@ probe() {
   fi
   # ツールの失敗は content の text に JSON 文字列として入るため、引用符がエスケープされている
   local pattern='\\"code\\":\\"([A-Z_]+)\\",\\"message\\":\\"(.*)\\",\\"retryable'
-  if [[ $response =~ $pattern ]]; then
-    code=${BASH_REMATCH[1]}
-    message=${BASH_REMATCH[2]//\\/}
-  else
-    code=不明
-    message=$response
+  if [[ ! $response =~ $pattern ]]; then
+    echo "新しい nota-mcp の応答を解析できません"
+    return 2
   fi
-  if [[ $code != NOT_FOUND ]]; then
-    echo "索引を読めません（$code: $message）"
-    return 1
-  fi
+  code=${BASH_REMATCH[1]}
+  message=${BASH_REMATCH[2]//\\/}
+  case $code in
+    NOT_FOUND) return 0 ;;
+    EXPORT_UNAVAILABLE | UNSUPPORTED_EXPORT | EXPORT_INCONSISTENT | BUSY | PERMISSION_DENIED)
+      echo "索引を読めません（$code: $message）"
+      return 1 ;;
+    *)
+      echo "想定外の応答で確認できません（$code: $message）"
+      return 2 ;;
+  esac
 }
+
+# ビルドは build_dir の成果物を書き換える。配置先の実体がその中にあると、確認の前に本番の nota-mcp が置き換わる
+if [[ -d $build_dir ]]; then
+  resolved=$(realpath "$target" 2>/dev/null || realpath "$bin_dir" 2>/dev/null || true)
+  if [[ -n $resolved && $resolved/ == "$(realpath "$build_dir")"/* ]]; then
+    echo "NG: 配置先 $target の実体 $resolved がビルドの出力先にあり、ビルドで確認の前に置き換わります。配置先のリンクを外してから実行してください" >&2
+    printf '外す:       rm %q\n' "$target" >&2
+    exit 1
+  fi
+fi
 
 expected=$(sed -n 's/^private let schemaVersion = "\(.*\)"$/\1/p' "$root/NotaCore/Sources/NotaMCP/main.swift")
 echo "新しい版:   $(git -C "$root" describe --always --dirty)、索引の形式 ${expected:-不明} を読む"
@@ -78,18 +103,12 @@ if $check_only; then
     echo "OK: 新しい nota-mcp が索引を読めます"
     exit 0
   fi
-  echo "NG: $reason。Nota アプリを同じ版に更新して書き出し直してください" >&2
+  echo "NG: $reason" >&2
   exit 1
-fi
-
-if [[ -e $target ]] && cmp -s "$built" "$target"; then
-  echo "OK: 配置先は新しい版と同一のため、置き換えません"
-  exit 0
 fi
 
 mkdir -p "$bin_dir"
 tmp=$(mktemp "$bin_dir/.nota-mcp.XXXXXX")
-trap 'rm -f "$tmp"' EXIT
 cp "$built" "$tmp"
 chmod 755 "$tmp"
 
@@ -103,9 +122,21 @@ if ((status == 2)) || { ((status == 1)) && ! $force; }; then
 fi
 ((status == 0)) || echo "注意: --force のため、$reason のまま置き換えます" >&2
 
+if [[ -x $target ]] && cmp -s "$tmp" "$target"; then
+  echo "OK: 配置先は新しい版と同一のため、置き換えません"
+  exit 0
+fi
+
 if [[ -e $target ]]; then
-  backup=$(mktemp "$target.bak-$(date +%Y%m%d-%H%M%S)-XXXXXX")
-  cp -p "$target" "$backup"
+  # 複製を終えてから退避の名前を付け、中断で不完全な退避が残らないようにする
+  tmp_backup=$(mktemp "$bin_dir/.nota-mcp.bak.XXXXXX")
+  cp -p "$target" "$tmp_backup"
+  backup=$target.bak-$(date +%Y%m%d-%H%M%S)-${tmp_backup##*.}
+  mv -n "$tmp_backup" "$backup"
+  if [[ -e $tmp_backup ]]; then
+    echo "NG: 退避先 $backup が既にあります。配置先は変更していません" >&2
+    exit 1
+  fi
   backups=("$target".bak-*)
   echo "退避:       $backup（退避は計 ${#backups[@]} 件。古い退避は消さない）"
   printf '戻す:       mv -f %q %q\n' "$backup" "$target"
