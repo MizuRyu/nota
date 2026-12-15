@@ -17934,6 +17934,7 @@ function sniffMimeType(bytes) {
 // src/shared/tool-output.ts
 var TOOL_OUTPUT_BUDGET = 8000;
 var TOOL_OUTPUT_BACKSTOP = TOOL_OUTPUT_BUDGET * 2;
+var PER_ITEM_BUDGET = Math.floor(TOOL_OUTPUT_BUDGET / 5);
 
 // src/entrypoints/tools/lib/harden.ts
 import { statSync } from "fs";
@@ -18019,16 +18020,19 @@ var WORKSPACE_SENTENCE = `Anything under ${WORKSPACE_PATH} survives into the nex
 var MAX_TOTAL_BYTES = 5 * 1024 * 1024;
 var MAX_FILE_BYTES = 1024 * 1024;
 
+// src/shared/safe-end.ts
+function safeEnd(text, count) {
+  if (count >= text.length)
+    return text.length;
+  const last = text.charCodeAt(count - 1);
+  return count > 0 && last >= 55296 && last <= 56319 ? count - 1 : count;
+}
+
 // src/entrypoints/tools/mcp/lib/fetch-body.ts
 var FETCH_BODY_DIR = `${WORKSPACE_PATH}/fetch`;
 var FETCH_BODY_FILE_BUDGET = Math.floor(MAX_FILE_BYTES / 3);
-function isHighSurrogate(code) {
-  return code >= 55296 && code <= 56319;
-}
 function endAt(text, count) {
-  if (count >= text.length)
-    return text.length;
-  return count > 0 && isHighSurrogate(text.charCodeAt(count - 1)) ? count - 1 : count;
+  return safeEnd(text, count);
 }
 function fetchBodyPath(request) {
   const url = new URL(request.url);
