@@ -1,0 +1,795 @@
+diff --git a/App/Shared/AppSettings.swift b/App/Shared/AppSettings.swift
+index 13674d0..3bfb3f3 100644
+--- a/App/Shared/AppSettings.swift
++++ b/App/Shared/AppSettings.swift
+@@ -174,6 +174,8 @@ enum QuickCommandAction: Codable, Hashable, Sendable {
+     case setLabel(Int)
+     case clearLabel
+     case togglePin
++    /// 選択範囲を新規メモへ切り出し、元の場所にリンクを残す
++    case extractSelection
+ 
+     var kindLabel: String {
+         switch self {
+@@ -183,6 +185,7 @@ enum QuickCommandAction: Codable, Hashable, Sendable {
+         case .setLabel: "ラベル付与"
+         case .clearLabel: "ラベル解除"
+         case .togglePin: "ピン留め切替"
++        case .extractSelection: "選択を切り出し"
+         }
+     }
+ }
+@@ -213,6 +216,7 @@ struct QuickCommand: Codable, Hashable, Identifiable, Sendable {
+         Self(keyword: "quote", title: "引用", symbol: "text.quote", action: .linePrefix("> ")),
+         Self(keyword: "code", title: "コードブロック", symbol: "chevron.left.forwardslash.chevron.right", action: .insertText("```\n\n```")),
+         Self(keyword: "hr", title: "区切り線", symbol: "minus", action: .insertText("---\n")),
++        Self(keyword: "extract", title: "新規メモへ切り出す", symbol: "arrow.up.right.square", action: .extractSelection),
+         Self(keyword: "label1", title: "ラベル 1 を切替", symbol: "sparkles", action: .setLabel(0)),
+         Self(keyword: "label2", title: "ラベル 2 を切替", symbol: "bolt.fill", action: .setLabel(1)),
+         Self(keyword: "label3", title: "ラベル 3 を切替", symbol: "tag.fill", action: .setLabel(2)),
+@@ -716,7 +720,13 @@ final class AppSettings {
+ 
+     private static func decodeCommands(_ data: Data?) -> [QuickCommand]? {
+         guard let data, let commands = try? JSONDecoder().decode([QuickCommand].self, from: data) else { return nil }
+-        return commands.filter(QuickCommand.valid)
++        var valid = commands.filter(QuickCommand.valid)
++        // why: 切り出しの追加前に保存した一覧には無いので補う。削除しても次の読み込みで戻る
++        if !valid.contains(where: { $0.action == .extractSelection }),
++           let extract = QuickCommand.defaults.first(where: { $0.action == .extractSelection }) {
++            valid.append(extract)
++        }
++        return valid
+     }
+ 
+     private static func decodeShortcuts(_ data: Data?) -> [AppShortcutAction: ShortcutBinding]? {
+diff --git a/App/Shared/BodyText.swift b/App/Shared/BodyText.swift
+index 0ec8cea..2f4ba4b 100644
+--- a/App/Shared/BodyText.swift
++++ b/App/Shared/BodyText.swift
+@@ -372,6 +372,7 @@ enum BodyText {
+                                  indentSpaces: Int = 2,
+                                  lineSpacing: EditorLineSpacing = .standard,
+                                  letterSpacing: EditorLetterSpacing = .normal,
++                                 linkTarget: (NoteID) -> Body? = { _ in nil },
+                                  content: (AttachmentID) -> (data: Data, typeIdentifier: String)?)
+         -> NSMutableAttributedString {
+         let base = baseAttributes
+@@ -380,9 +381,11 @@ enum BodyText {
+             switch run {
+             case .text(let text):
+                 result.append(NSAttributedString(string: text, attributes: base))
+-            case .link(let text, let url):
++            case .link(let stored, let url):
+                 var attributes = base
+                 attributes[.link] = url
++                // why: 他のメモへのリンクは保存した表示名ではなく現在のタイトルで描画する。保存し直すと解決後の表示名になる
++                let text = NoteLink.displayTitle(of: url, storedText: stored, body: linkTarget)
+                 if URL(string: text)?.absoluteString == url.absoluteString { attributes[detectedLink] = true }
+                 result.append(NSAttributedString(string: text, attributes: attributes))
+             case .image(let id):
+@@ -395,6 +398,27 @@ enum BodyText {
+         return result
+     }
+ 
++    /// テキストビューの範囲を、`Body` の表示文字の範囲にする。画像は表示文字では長さ 0 だが、
++    /// テキストビューでは 1 文字の添付なので、手前にある添付の数だけ引く
++    static func displayRange(of range: NSRange, in text: NSAttributedString) -> Range<Int> {
++        func attachments(before location: Int) -> Int {
++            var count = 0
++            text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: location)) { value, found, _ in
++                if value != nil { count += found.length }
++            }
++            return count
++        }
++        let end = NSMaxRange(range)
++        return (range.location - attachments(before: range.location))..<(end - attachments(before: end))
++    }
++
++    /// 切り出し先のメモへのリンク。保存する本文では `.link(text:, url:)` になる
++    static func noteLink(to id: NoteID, title: String) -> NSAttributedString {
++        var attributes = baseAttributes
++        attributes[.link] = NoteLink.url(for: id)
++        return NSAttributedString(string: title, attributes: attributes)
++    }
++
+     /// 取り込み前の添付は本文に含めない
+     static func body(from text: NSAttributedString) -> Body {
+         let string = text.string as NSString
+@@ -911,7 +935,7 @@ enum BodyText {
+                 patches.append(TextPatch(range: union, text: newPrefix))
+                 return TextEditResult(patches: patches, newSelection: NSRange(location: union.location + newPrefix.utf16.count, length: 0))
+             }
+-        case .setLabel, .clearLabel, .togglePin:
++        case .setLabel, .clearLabel, .togglePin, .extractSelection:
+             return TextEditResult(
+                 replacementRange: triggerRange,
+                 replacementText: "",
+diff --git a/App/Shared/EditorController.swift b/App/Shared/EditorController.swift
+index 27cd891..9500465 100644
+--- a/App/Shared/EditorController.swift
++++ b/App/Shared/EditorController.swift
+@@ -1,5 +1,6 @@
+ import Foundation
+ import NotaModel
++import Observation
+ #if os(macOS)
+ import AppKit
+ typealias PlatformTextView = NSTextView
+@@ -84,9 +85,57 @@ final class EditorController: NSObject {
+         #endif
+     }
+ 
++    /// 他のメモへのリンクを開く。開けるメモがあれば true
++    func openLink(_ url: URL) -> Bool {
++        guard let id = NoteLink.noteID(from: url) else { return false }
++        // why: 開けないメモ（削除済み・未同期）のリンクも true を返し、OS の URL 起動に渡さない
++        if library.linkTargets[id] != nil { library.selection = id }
++        return true
++    }
++
++    /// リンク先のタイトルが変わったとき、開いている本文のリンクの表示名を差し替える。
++    /// 保存はしない。表示名は次の編集で本文と一緒に保存する
++    private func refreshLinkTitles() {
++        guard let textView, !styling, !isComposing(textView) else { return }
++        let storage = storage(of: textView)
++        var changes: [(range: NSRange, title: String)] = []
++        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
++            guard let url = value as? URL, NoteLink.noteID(from: url) != nil else { return }
++            let shown = (storage.string as NSString).substring(with: range)
++            let title = NoteLink.displayTitle(of: url, storedText: shown) { [library] in library.linkTargets[$0] }
++            if title != shown { changes.append((range, title)) }
++        }
++        guard !changes.isEmpty else { return }
++        styling = true
++        defer { styling = false }
++        var selected = currentSelection(in: textView)
++        storage.beginEditing()
++        for change in changes.reversed() {
++            let attributes = storage.attributes(at: change.range.location, effectiveRange: nil)
++            storage.replaceCharacters(in: change.range, with: NSAttributedString(string: change.title, attributes: attributes))
++            let delta = change.title.utf16.count - change.range.length
++            if selected.location >= NSMaxRange(change.range) { selected.location += delta }
++        }
++        storage.endEditing()
++        textView.selectedRange = selected
++    }
++
++    private func observeLinkTargets() {
++        withObservationTracking {
++            _ = library.linkTargets
++        } onChange: { [weak self] in
++            Task { @MainActor in
++                guard let self else { return }
++                self.refreshLinkTitles()
++                self.observeLinkTargets()
++            }
++        }
++    }
++
+     /// 最初の表示で呼ぶ。セッションの下書きか本文を表示する
+     func load(into textView: PlatformTextView) async {
+         self.textView = textView
++        observeLinkTargets()
+         session.hasUncommittedInput = { [weak self, weak textView] in
+             guard let self, let textView else { return false }
+             return self.isComposing(textView)
+@@ -220,7 +269,7 @@ final class EditorController: NSObject {
+ 
+     func openQuickCommandPalette() {
+         guard let textView, !isComposing(textView) else { return }
+-        let commands = settings?.quickCommands ?? QuickCommand.defaults
++        let commands = availableCommands(in: textView, settings?.quickCommands ?? QuickCommand.defaults)
+         guard !commands.isEmpty else { return }
+         let current = currentSelection(in: textView)
+         quickCommandState = QuickCommandMenuState(
+@@ -259,6 +308,10 @@ final class EditorController: NSObject {
+         }
+         let command = state.commands[targetIndex]
+         quickCommandState = nil
++        if command.action == .extractSelection {
++            Task { await extractSelection() }
++            return true
++        }
+         let storage = storage(of: textView)
+         guard NSMaxRange(state.triggerRange) <= storage.length else { return false }
+         let edit = BodyText.applyQuickCommand(command, in: storage.string as NSString, triggerRange: state.triggerRange)
+@@ -287,11 +340,86 @@ final class EditorController: NSObject {
+                     library.updateMetadata(for: noteID, isPinned: !note.isPinned)
+                 }
+             }
+-        case .insertText, .linePrefix, .toggleDone:
++        case .insertText, .linePrefix, .toggleDone, .extractSelection:
+             break
+         }
+     }
+ 
++    // MARK: - 選択範囲の切り出し
++
++    /// 切り出しは、空白だけでない選択があるときだけ候補に出す
++    private func availableCommands(in textView: PlatformTextView, _ commands: [QuickCommand]) -> [QuickCommand] {
++        canExtractSelection(in: textView) ? commands : commands.filter { $0.action != .extractSelection }
++    }
++
++    func canExtractSelection(in textView: PlatformTextView) -> Bool {
++        guard !isComposing(textView) else { return false }
++        let range = currentSelection(in: textView)
++        guard range.length > 0, NSMaxRange(range) <= storage(of: textView).length else { return false }
++        let found = extraction(of: range, in: textView)
++        return !found.body.isBlank(range: found.display)
++    }
++
++    /// 非空の選択に `;` を打つと選択が置換されるので、置換させずにパレットを開く。選択は保持する。
++    /// 切り出せない選択（空白だけ）と通常の `;` は、そのまま入力する
++    func interceptsTrigger(replacing range: NSRange, with text: String, in textView: PlatformTextView) -> Bool {
++        guard text == (settings?.commandTrigger ?? ";"), range.length > 0,
++              range == currentSelection(in: textView), canExtractSelection(in: textView) else { return false }
++        openQuickCommandPalette()
++        return true
++    }
++
++    /// 端がリンクの内側なら、リンク全体まで広げる。リンクは原子的で、`Body.extract` も全体を切り出すので、範囲もそろえる
++    private func extraction(of range: NSRange, in textView: PlatformTextView) -> (range: NSRange, body: Body, display: Range<Int>) {
++        let storage = storage(of: textView)
++        var expanded = range
++        let whole = NSRange(location: 0, length: storage.length)
++        for index in [range.location, NSMaxRange(range) - 1] where index >= 0 && index < storage.length {
++            var found = NSRange()
++            if storage.attribute(.link, at: index, longestEffectiveRange: &found, in: whole) != nil {
++                expanded = NSUnionRange(expanded, found)
++            }
++        }
++        return (expanded, BodyText.body(from: storage), BodyText.displayRange(of: expanded, in: storage))
++    }
++
++    /// 選択範囲を新規メモへ移し、元の場所にそのメモへのリンクを残す。
++    /// 子メモの保存の完了後に、親の本文を `shouldChangeText` を通す 1 回の編集で置換する。
++    /// 保存の間に選択範囲の文字が変わったときは、親を変えない（子メモは残る）
++    func extractSelection() async {
++        guard let textView, canExtractSelection(in: textView) else { return }
++        let storage = storage(of: textView)
++        let (range, body, display) = extraction(of: currentSelection(in: textView), in: textView)
++        let selected = storage.attributedSubstring(from: range)
++        let extracted = body.extract(range: display).extracted
++        let title = String(extracted.title.prefix(NoteLink.maxTitleLength))
++        let child: NoteID
++        do {
++            child = try await library.newChildNote(of: session.note, body: extracted)
++        } catch {
++            library.failure = String(describing: error)
++            return
++        }
++        guard !isComposing(textView), NSMaxRange(range) <= storage.length,
++              storage.attributedSubstring(from: range).isEqual(to: selected) else { return }
++        let link = BodyText.noteLink(to: child, title: title.isEmpty ? "新規メモ" : title)
++        replace(range, with: link, in: textView)
++    }
++
++    private func replace(_ range: NSRange, with text: NSAttributedString, in textView: PlatformTextView) {
++        let storage = storage(of: textView)
++        #if os(macOS)
++        guard textView.shouldChangeText(in: range, replacementString: text.string) else { return }
++        storage.replaceCharacters(in: range, with: text)
++        textView.setSelectedRange(NSRange(location: range.location + text.length, length: 0))
++        textView.didChangeText()
++        #else
++        storage.replaceCharacters(in: range, with: text)
++        textView.selectedRange = NSRange(location: range.location + text.length, length: 0)
++        didEdit(textView)
++        #endif
++    }
++
+     private func updateQuickCommandState(in textView: PlatformTextView) {
+         guard let selection = selection(in: textView) else {
+             quickCommandState = nil
+@@ -308,7 +436,7 @@ final class EditorController: NSObject {
+             quickCommandState = nil
+             return
+         }
+-        let allCommands = settings?.quickCommands ?? QuickCommand.defaults
++        let allCommands = availableCommands(in: textView, settings?.quickCommands ?? QuickCommand.defaults)
+         let labels = settings?.automationLabels ?? AutomationLabel.presets
+         let filtered = allCommands.filter { $0.matches(detected.query, labels: labels) }
+         guard !filtered.isEmpty else {
+@@ -437,7 +565,8 @@ final class EditorController: NSObject {
+                       in textView: PlatformTextView) {
+         styling = true
+         storage(of: textView).setAttributedString(BodyText.attributedString(for: body, startStyle: startStyle, indentSpaces: indentSpaces,
+-                                                                            lineSpacing: lineSpacing, letterSpacing: letterSpacing) { contents[$0] })
++                                                                            lineSpacing: lineSpacing, letterSpacing: letterSpacing,
++                                                                            linkTarget: { [library] in library.linkTargets[$0] }) { contents[$0] })
+         styling = false
+         activeLines = nil
+         didChangeSelection(textView)
+diff --git a/App/Shared/Library.swift b/App/Shared/Library.swift
+index 2a05266..25304b9 100644
+--- a/App/Shared/Library.swift
++++ b/App/Shared/Library.swift
+@@ -10,6 +10,9 @@ final class Library {
+     nonisolated static let signposter = OSSignposter(subsystem: "nota", category: .pointsOfInterest)
+     private(set) var notes: [Note] = []
+     private(set) var folders: [String] = []
++    /// 削除されていないメモの現在の本文。リンクの表示名、親の表示、一覧の「<親>から」を解決する。
++    /// 検索で `notes` が絞られても全件を持つ
++    private(set) var linkTargets: [NoteID: Body] = [:]
+     var folderFilter = FolderFilter.all
+     var query = "" {
+         didSet { Task { await reload() } }
+@@ -70,6 +73,15 @@ final class Library {
+         selection = id
+     }
+ 
++    /// `parent` から切り出したメモを `body` で作成する。保存のコミットの完了を待ち、失敗を投げる。選択は変えない
++    func newChildNote(of parent: NoteID, body: Body) async throws -> NoteID {
++        let id = NoteID()
++        try await enqueue { store in
++            _ = try await store.save(body, for: id, basedOn: nil, parentID: parent)
++        }.value
++        return id
++    }
++
+     /// 全書式を確認できるビューワーサンプルメモを作成して選択する
+     func newSampleNote() async throws {
+         flush()
+@@ -448,8 +460,12 @@ final class Library {
+         guard let found = await attempt({ [store, query] in try await store.notes(matching: query) }) else { return }
+         // 検索語の入力が速いと、古い検索語の結果が後から届く
+         guard let names = await attempt({ try await store.folders() }), generation == reloads else { return }
++        // why: 検索で絞った結果にはリンク先が含まれないので、検索中だけ全件を読み直す
++        let everything = query.isEmpty ? found : (await attempt({ try await store.notes() }) ?? found)
++        guard generation == reloads else { return }
+         notes = found
+         folders = names
++        linkTargets = Dictionary(everything.lazy.filter { $0.deletedAt == nil }.map { ($0.id, $0.body) }) { first, _ in first }
+     }
+ }
+ 
+diff --git a/App/Shared/NoteEditor.swift b/App/Shared/NoteEditor.swift
+index 4c864f7..e44c1bf 100644
+--- a/App/Shared/NoteEditor.swift
++++ b/App/Shared/NoteEditor.swift
+@@ -26,6 +26,7 @@ struct NoteEditor: View {
+                                 .frame(maxWidth: .infinity)
+                                 .padding(8)
+                         }
++                        ParentBackButton(library: library, child: session.note)
+                         let date = currentNote?.modifiedAt ?? session.modifiedAt
+                         NoteText(library: library, session: session, timestamp: date?.formatted(
+                             .dateTime.year().month(.wide).day().hour().minute().locale(Locale(identifier: "ja_JP"))) ?? "",
+@@ -72,6 +73,50 @@ struct NoteEditor: View {
+     }
+ }
+ 
++/// 子メモの編集画面の上部に出す「親へ戻る」ボタン。親を持たないメモには何も出さない。
++/// 親が削除済み・不在のときは押せない表示にする
++private struct ParentBackButton: View {
++    let library: Library
++    let child: NoteID
++    @State private var parent: ParentLink?
++
++    var body: some View {
++        Group {
++            if let parent {
++                Button {
++                    if let id = parent.target { library.selection = id }
++                } label: {
++                    Text(parent.buttonLabel)
++                        .font(.footnote)
++                        .lineLimit(1)
++                        .frame(maxWidth: .infinity, alignment: .leading)
++                }
++                .buttonStyle(.plain)
++                .foregroundStyle(parent.target == nil ? .tertiary : .secondary)
++                .disabled(parent.target == nil)
++                .padding(.horizontal, 14)
++                .padding(.vertical, 6)
++            }
++        }
++        // why: 親の削除・タイトル変更・同期での到着は一覧の再取得で現れるので、その度に読み直す
++        .task(id: Reload(count: library.linkTargets.count, parentTitle: parentTitle)) { await refresh() }
++    }
++
++    private struct Reload: Equatable {
++        let count: Int
++        let parentTitle: String?
++    }
++
++    private var parentTitle: String? {
++        library.notes.first(where: { $0.id == child })?.parentID.flatMap { library.linkTargets[$0]?.title }
++    }
++
++    private func refresh() async {
++        guard let note = await library.note(child), let parentID = note.parentID else { parent = nil; return }
++        parent = ParentLink.resolve(parentID, note: await library.note(parentID))
++    }
++}
++
+ /// Logicool Actions Ring 風の右上フローティング丸型アクションリング。
+ /// 単タップで先頭ラベルを即トグル、左〜下方向へのドラッグ＆リリースで各ラベル・ピン留めを 1 ジェスチャーで切り替える。
+ private struct ActionRingControl: View {
+diff --git a/App/Shared/NoteList.swift b/App/Shared/NoteList.swift
+index c92bb28..9fd8acb 100644
+--- a/App/Shared/NoteList.swift
++++ b/App/Shared/NoteList.swift
+@@ -131,7 +131,8 @@ struct NoteSections: View {
+         Button {
+             library.selection = note.id
+         } label: {
+-            NoteRow(note: note, dateFormat: dateFormat, showsFolder: library.folderFilter == .all)
++            NoteRow(note: note, dateFormat: dateFormat, showsFolder: library.folderFilter == .all,
++                    origin: ParentLink.originLabel(for: note, targets: library.linkTargets))
+                 .contentShape(Rectangle())
+         }
+         .buttonStyle(.plain)
+@@ -143,7 +144,8 @@ struct NoteSections: View {
+                 dateFormat: dateFormat,
+                 showsFolder: false,
+                 isSelected: selected,
+-                isEditorFocused: library.isEditorFocused
++                isEditorFocused: library.isEditorFocused,
++                origin: ParentLink.originLabel(for: note, targets: library.linkTargets)
+             )
+             if !selected {
+                 Divider()
+diff --git a/App/Shared/NoteRow.swift b/App/Shared/NoteRow.swift
+index 5fc717d..9218a23 100644
+--- a/App/Shared/NoteRow.swift
++++ b/App/Shared/NoteRow.swift
+@@ -7,6 +7,8 @@ struct NoteRow: View {
+     let showsFolder: Bool
+     var isSelected: Bool = false
+     var isEditorFocused: Bool = false
++    /// 切り出し元がある行の「<親のタイトル>から」。親を持たないときは nil
++    var origin: String?
+     @Environment(AppSettings.self) private var settings
+ 
+     private var isActiveYellowSelection: Bool {
+@@ -56,6 +58,16 @@ struct NoteRow: View {
+             }
+             .font(.subheadline)
+             .lineLimit(1)
++            if let origin {
++                HStack(spacing: 4) {
++                    Image(systemName: "arrow.turn.down.right")
++                        .font(.caption2)
++                    Text(origin)
++                        .font(.caption)
++                }
++                .foregroundStyle(isActiveYellowSelection ? Color.white.opacity(0.82) : .secondary) // ui-lint-allow:[raw-color] アンバーの選択背景に重ねる副題色
++                .lineLimit(1)
++            }
+             if showsFolder {
+                 HStack(spacing: 4) {
+                     Image(systemName: "folder")
+diff --git a/App/Shared/ParentLink.swift b/App/Shared/ParentLink.swift
+new file mode 100644
+index 0000000..f2088d2
+--- /dev/null
++++ b/App/Shared/ParentLink.swift
+@@ -0,0 +1,40 @@
++import NotaModel
++
++/// 子メモから親メモへの導線。編集画面の「親へ戻る」ボタンと一覧の「<親>から」の表示を決める
++enum ParentLink: Equatable {
++    case available(id: NoteID, title: String)
++    case deleted
++    case missing
++
++    /// `note` は保存の層から読んだ親。削除済みも渡し、無ければ nil
++    static func resolve(_ id: NoteID, note: Note?) -> ParentLink {
++        guard let note else { return .missing }
++        if note.deletedAt != nil { return .deleted }
++        return .available(id: id, title: title(of: note.body))
++    }
++
++    var buttonLabel: String {
++        switch self {
++        case .available(_, let title): "↩ 親: \(title)"
++        case .deleted: "↩ 親: 削除済み"
++        case .missing: "↩ 親: 見つかりません"
++        }
++    }
++
++    /// 押して親へ移れるのは、親が存在し削除されていないときだけ
++    var target: NoteID? {
++        if case .available(let id, _) = self { id } else { nil }
++    }
++
++    /// 一覧の行の表示。親を持たないメモは nil。`targets` は削除済みを含まない現在の本文
++    static func originLabel(for note: Note, targets: [NoteID: Body]) -> String? {
++        guard let parentID = note.parentID else { return nil }
++        guard let body = targets[parentID] else { return "別のメモから" }
++        return "\(title(of: body))から"
++    }
++
++    private static func title(of body: Body) -> String {
++        let title = String(body.title.prefix(NoteLink.maxTitleLength))
++        return title.isEmpty ? "新規メモ" : title
++    }
++}
+diff --git a/App/Tests/ExtractSelectionTests.swift b/App/Tests/ExtractSelectionTests.swift
+new file mode 100644
+index 0000000..93cc04b
+--- /dev/null
++++ b/App/Tests/ExtractSelectionTests.swift
+@@ -0,0 +1,120 @@
++import AppKit
++import NotaFixtures
++import NotaModel
++import NotaStore
++import Testing
++
++/// 選択範囲の切り出し（子メモの作成と、親へのリンクの置換）と、`;` の握りつぶし
++@MainActor
++struct ExtractSelectionTests {
++    let directory = FileManager.default.temporaryDirectory.appending(path: "ExtractSelectionTests-\(UUID().uuidString)")
++
++    /// `body` を保存した親メモを表示した編集画面
++    private func openEditor(showing body: Body, in store: NoteStore? = nil) async throws -> (NoteStore, NoteID, EditorController, NSTextView) {
++        let store = try store ?? NoteStore(directory: directory)
++        let library = Library(store: store)
++        let id = NoteID()
++        _ = try await store.save(body, for: id, basedOn: nil)
++        let controller = EditorController(library: library, session: library.openSession(for: id))
++        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
++        textView.isRichText = true
++        textView.delegate = controller
++        await controller.load(into: textView)
++        return (store, id, controller, textView)
++    }
++
++    @Test func extractingMovesTheSelectionAndImageToAChildAndLeavesALink() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let store = try NoteStore(directory: directory)
++        let image = try await store.importAttachment(SampleNote.image, typeIdentifier: SampleNote.imageTypeIdentifier)
++        let (_, parent, controller, textView) = try await openEditor(
++            showing: Body([.text("前 "), .image(image.id), .text("選ぶ 文\n後")]), in: store)
++        // 画像（1 文字）から「選ぶ 文」の末尾まで
++        textView.setSelectedRange(NSRange(location: 2, length: 5))
++
++        await controller.extractSelection()
++
++        let storage = try #require(textView.textStorage)
++        let rest = BodyText.body(from: storage)
++        guard rest.runs.count == 3, case .link(let text, let url) = rest.runs[1] else {
++            Issue.record("リンクが 1 つ残らない: \(rest.runs)")
++            return
++        }
++        #expect(rest.runs[0] == .text("前 ") && rest.runs[2] == .text("\n後"))
++        #expect(text == "選ぶ 文")
++        let childID = try #require(NoteLink.noteID(from: url))
++        let child = try #require(try await store.note(childID))
++        #expect(child.body == Body([.image(image.id), .text("選ぶ 文")]))
++        #expect(child.parentID == parent)
++        #expect(textView.selectedRange() == NSRange(location: 2 + text.utf16.count, length: 0))
++    }
++
++    @Test func theLinkTitleIsTheFirstTwentyCharactersOfTheTitle() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let long = String(repeating: "あ", count: 30)
++        let (_, _, controller, textView) = try await openEditor(showing: Body([.text(long)]))
++        textView.setSelectedRange(NSRange(location: 0, length: 30))
++
++        await controller.extractSelection()
++
++        guard case .link(let text, _)? = BodyText.body(from: try #require(textView.textStorage)).runs.first else {
++            Issue.record("リンクが無い")
++            return
++        }
++        #expect(text == String(repeating: "あ", count: 20))
++    }
++
++    @Test func blankOrEmptySelectionsCannotBeExtracted() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (_, _, controller, textView) = try await openEditor(showing: Body([.text("a  \n b")]))
++        textView.setSelectedRange(NSRange(location: 1, length: 0))
++        #expect(!controller.canExtractSelection(in: textView))
++        textView.setSelectedRange(NSRange(location: 1, length: 3))
++        #expect(!controller.canExtractSelection(in: textView))
++        let before = BodyText.body(from: try #require(textView.textStorage))
++
++        await controller.extractSelection()
++
++        #expect(BodyText.body(from: try #require(textView.textStorage)) == before)
++    }
++
++    @Test func triggerOnANonEmptySelectionOpensThePaletteAndKeepsTheSelection() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (_, _, controller, textView) = try await openEditor(showing: Body([.text("選ぶ 他")]))
++        textView.setSelectedRange(NSRange(location: 0, length: 2))
++
++        #expect(controller.interceptsTrigger(replacing: NSRange(location: 0, length: 2), with: ";", in: textView))
++
++        #expect(controller.quickCommandState?.commands.contains { $0.action == .extractSelection } == true)
++        #expect(textView.selectedRange() == NSRange(location: 0, length: 2))
++    }
++
++    @Test func triggerIsTypedNormallyWithoutAnExtractableSelection() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (_, _, controller, textView) = try await openEditor(showing: Body([.text("選ぶ  他")]))
++        let blank = NSRange(location: 2, length: 2)
++        textView.setSelectedRange(NSRange(location: 0, length: 2))
++        // 選択以外の範囲、別の文字、空の選択
++        #expect(!controller.interceptsTrigger(replacing: NSRange(location: 1, length: 1), with: ";", in: textView))
++        #expect(!controller.interceptsTrigger(replacing: NSRange(location: 0, length: 2), with: "a", in: textView))
++        textView.setSelectedRange(NSRange(location: 1, length: 0))
++        #expect(!controller.interceptsTrigger(replacing: NSRange(location: 1, length: 0), with: ";", in: textView))
++        // 空白だけの選択
++        textView.setSelectedRange(blank)
++        #expect(!controller.interceptsTrigger(replacing: blank, with: ";", in: textView))
++        #expect(controller.quickCommandState == nil)
++    }
++
++    @Test func extractCommandIsOfferedOnlyWithAnExtractableSelection() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (_, _, controller, textView) = try await openEditor(showing: Body([.text("選ぶ 他")]))
++        textView.setSelectedRange(NSRange(location: 1, length: 0))
++        controller.openQuickCommandPalette()
++        #expect(controller.quickCommandState?.commands.contains { $0.action == .extractSelection } == false)
++        _ = controller.dismissQuickCommand()
++
++        textView.setSelectedRange(NSRange(location: 0, length: 2))
++        controller.openQuickCommandPalette()
++        #expect(controller.quickCommandState?.commands.contains { $0.action == .extractSelection } == true)
++    }
++}
+diff --git a/App/Tests/NoteLinkTests.swift b/App/Tests/NoteLinkTests.swift
+new file mode 100644
+index 0000000..e829afb
+--- /dev/null
++++ b/App/Tests/NoteLinkTests.swift
+@@ -0,0 +1,64 @@
++import AppKit
++import NotaModel
++import Testing
++
++@MainActor
++struct NoteLinkTests {
++    private let target = NoteID()
++    private var url: URL { NoteLink.url(for: target) }
++
++    private func note(_ text: String, id: NoteID = NoteID(), deleted: Bool = false, parent: NoteID? = nil) -> Note {
++        Note(id: id, body: Body([.text(text)]), revision: RevisionID(), createdAt: Date(), modifiedAt: Date(),
++             deletedAt: deleted ? Date() : nil, parentID: parent)
++    }
++
++    @Test func linkIsShownWithTheCurrentTitleAndSavedBackResolved() {
++        let body = Body([.text("前 "), .link(text: "古い題", url: url), .text(" 後")])
++        let text = BodyText.attributedString(for: body, linkTarget: { _ in Body([.text("新しい題\n本文")]) }) { _ in nil }
++        #expect(text.string == "前 新しい題 後")
++        #expect(BodyText.body(from: text) == Body([.text("前 "), .link(text: "新しい題", url: url), .text(" 後")]))
++    }
++
++    @Test func unresolvedLinkKeepsTheStoredText() {
++        let body = Body([.link(text: "保存した題", url: url)])
++        let text = BodyText.attributedString(for: body, linkTarget: { _ in nil }) { _ in nil }
++        #expect(text.string == "保存した題")
++    }
++
++    @Test func longTitleIsCutAtTwentyCharacters() {
++        let long = String(repeating: "あ", count: 30)
++        let text = BodyText.attributedString(for: Body([.link(text: "x", url: url)]), linkTarget: { _ in Body([.text(long)]) }) { _ in nil }
++        #expect(text.string == String(repeating: "あ", count: 20))
++    }
++
++    @Test func normalizingKeepsTheNoteLinkAtomic() {
++        let text = BodyText.attributedString(for: Body([.text("a "), .link(text: "古い", url: url), .text(" b")]),
++                                             linkTarget: { _ in Body([.text("新しい")]) }) { _ in nil }
++        BodyText.normalize(text)
++        #expect(BodyText.body(from: text) == Body([.text("a "), .link(text: "新しい", url: url), .text(" b")]))
++        #expect(text.attribute(.link, at: 2, effectiveRange: nil) as? URL == url)
++    }
++
++    @Test func parentButtonStates() {
++        let parent = note("親のメモ\n本文")
++        #expect(ParentLink.resolve(parent.id, note: parent) == .available(id: parent.id, title: "親のメモ"))
++        #expect(ParentLink.resolve(parent.id, note: parent).target == parent.id)
++        #expect(ParentLink.resolve(parent.id, note: parent).buttonLabel == "↩ 親: 親のメモ")
++
++        let deleted = note("消した親", deleted: true)
++        #expect(ParentLink.resolve(deleted.id, note: deleted) == .deleted)
++        #expect(ParentLink.resolve(deleted.id, note: deleted).target == nil)
++        #expect(ParentLink.resolve(deleted.id, note: deleted).buttonLabel == "↩ 親: 削除済み")
++
++        #expect(ParentLink.resolve(NoteID(), note: nil) == .missing)
++        #expect(ParentLink.resolve(NoteID(), note: nil).buttonLabel == "↩ 親: 見つかりません")
++    }
++
++    @Test func listShowsWhereANoteCameFrom() {
++        let parent = note("親のメモ")
++        let child = note("子", parent: parent.id)
++        #expect(ParentLink.originLabel(for: child, targets: [parent.id: parent.body]) == "親のメモから")
++        #expect(ParentLink.originLabel(for: child, targets: [:]) == "別のメモから")
++        #expect(ParentLink.originLabel(for: parent, targets: [:]) == nil)
++    }
++}
+diff --git a/App/iOS/NoteText.swift b/App/iOS/NoteText.swift
+index b2cf292..62c2a8b 100644
+--- a/App/iOS/NoteText.swift
++++ b/App/iOS/NoteText.swift
+@@ -413,7 +413,12 @@ extension EditorController: UITextViewDelegate {
+         if text == "\n", range.length == 0, handleReturn(in: textView) {
+             return false
+         }
+-        return true
++        return !interceptsTrigger(replacing: range, with: text, in: textView)
++    }
++
++    func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange,
++                  interaction: UITextItemInteraction) -> Bool {
++        !openLink(URL)
+     }
+ 
+     func textViewDidChange(_ textView: UITextView) {
+diff --git a/App/macOS/NoteText.swift b/App/macOS/NoteText.swift
+index 15c65d3..f7fc8b0 100644
+--- a/App/macOS/NoteText.swift
++++ b/App/macOS/NoteText.swift
+@@ -184,6 +184,22 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
+         _ = (delegate as? EditorController)?.dismissQuickCommand()
+     }
+ 
++    // why: 右クリックの切り出しは、切り出せる選択があるときだけ表示する
++    override func menu(for event: NSEvent) -> NSMenu? {
++        let menu = super.menu(for: event)
++        guard let controller = delegate as? EditorController, controller.canExtractSelection(in: self) else { return menu }
++        let item = NSMenuItem(title: "新規メモへ切り出す", action: #selector(extractSelectionToNewNote(_:)), keyEquivalent: "")
++        item.target = self
++        menu?.insertItem(.separator(), at: 0)
++        menu?.insertItem(item, at: 0)
++        return menu
++    }
++
++    @objc private func extractSelectionToNewNote(_ sender: Any?) {
++        guard let controller = delegate as? EditorController else { return }
++        Task { await controller.extractSelection() }
++    }
++
+     override func doCommand(by selector: Selector) {
+         if !hasMarkedText(), let controller = delegate as? EditorController {
+             switch selector {
+@@ -487,6 +503,11 @@ private struct QuickCommandPaletteView: View {
+ }
+ 
+ extension EditorController: NSTextViewDelegate {
++    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
++        guard let url = link as? URL ?? (link as? String).flatMap(URL.init(string:)) else { return false }
++        return openLink(url)
++    }
++
+     func textDidChange(_ notification: Notification) {
+         guard let textView = notification.object as? NSTextView else { return }
+         didEdit(textView)
+@@ -496,4 +517,9 @@ extension EditorController: NSTextViewDelegate {
+         guard let textView = notification.object as? NSTextView else { return }
+         didChangeSelection(textView)
+     }
++
++    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
++        guard let replacementString else { return true }
++        return !interceptsTrigger(replacing: range, with: replacementString, in: textView)
++    }
+ }
+diff --git a/App/project.yml b/App/project.yml
+index 478b961..5c096c5 100644
+--- a/App/project.yml
++++ b/App/project.yml
+@@ -95,6 +95,7 @@ targets:
+       - Shared/NoteEditor.swift
+       - Shared/NoteList.swift
+       - Shared/NoteRow.swift
++      - Shared/ParentLink.swift
+       - macOS/LibraryView.swift
+       - macOS/NoteText.swift
+       - macOS/AppleNotesImporter.swift
+diff --git a/README.md b/README.md
+index 9a56cd9..9084b0f 100644
+--- a/README.md
++++ b/README.md
+@@ -22,6 +22,7 @@ Apple 純正「メモ」の操作感を踏襲した、AI エージェント連
+ - **AI エージェント連携**: 保存ごとの Markdown + SQLite FTS5 自動書き出し、URL スキーム参照（`nota://notes/<id>`）、stdio MCP サーバー（`nota-mcp`）を内蔵
+ - **Markdown ライブプレビュー**: カーソル行のみ生記法を表示。リスト、チェックボックス、引用、コードブロック、画像添付に対応
+ - **キーボード操作と整理**: `;` クイックコマンド、`⌘K` パレット、ショートカット編集、3 つの汎用ラベルに対応
++- **選択範囲の切り出し**: 選択した文章と画像を新規メモへ移し、元の場所にリンクを残す。`;`・`⌘K`・右クリック（macOS）から実行
+ - **ローカルファースト**: 端末内の SQLite に即時保存。署名付きビルドでは CloudKit で Mac・iPhone 間を同期
+ 
+ 詳細は [docs/feature.md](docs/feature.md) を参照。
