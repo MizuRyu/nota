@@ -123,7 +123,9 @@ struct MCPServerTests {
             let result = try #require(response["result"] as? [String: Any], "\(response)")
             #expect(result["status"] as? String == "saved")
             let note = try #require(try await store.note(id))
-            revision = note.revision
+            // 次の要求は、エージェントと同じく応答の版を使う
+            revision = try #require((result["revision"] as? String).flatMap(RevisionID.init), "\(result)")
+            #expect(revision == note.revision)
             return note
         }
 

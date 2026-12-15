@@ -51,7 +51,8 @@ struct ExtractSelectionTests {
 
     @Test func undoRestoresOnlyTheParentTextAndKeepsTheChild() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
-        let (store, _, controller, textView) = try await openEditor(showing: Body([.text("前 選ぶ 後")]))
+        // why: 素の NSTextView は取り消しとやり直しで textDidChange を通知しないので、アプリと同じ BodyTextView で確かめる
+        let (controller, textView) = try await openBodyTextView(showing: "前 選ぶ 後")
         // 取り消しの記録はウィンドウの UndoManager に入る。画面に出さず、前面にもしない
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 320, height: 200),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -59,21 +60,27 @@ struct ExtractSelectionTests {
         textView.allowsUndo = true
         let undo = try #require(textView.undoManager)
         undo.groupsByEvent = false
+        let storage = try #require(textView.textStorage)
+        let before = BodyText.body(from: storage)
         textView.setSelectedRange(NSRange(location: 2, length: 2))
 
         undo.beginUndoGrouping()
         await controller.extractSelection()
         undo.endUndoGrouping()
-        let linked = BodyText.body(from: try #require(textView.textStorage))
-        #expect(linked.runs.contains { if case .link = $0 { true } else { false } })
+        let linked = BodyText.body(from: storage)
+        let child = try #require(linked.runs.lazy.compactMap { run -> NoteID? in
+            if case .link(_, let url) = run { NoteLink.noteID(from: url) } else { nil }
+        }.first)
         #expect(undo.canUndo, "親の置換は取り消しの記録に入る")
         undo.undo()
 
-        #expect(textView.string == "前 選ぶ 後")
-        #expect(try await store.notes().contains { $0.body == Body([.text("選ぶ")]) }, "子メモは残る")
+        #expect(BodyText.body(from: storage) == before, "リンクを残さず、切り出す前の本文に戻る")
+        #expect(controller.session.shown == before, "取り消した後の本文を下書きにする")
+        #expect(await controller.library.note(child)?.body == Body([.text("選ぶ")]), "子メモは残る")
         #expect(undo.canRedo)
         undo.redo()
-        #expect(BodyText.body(from: try #require(textView.textStorage)) == linked)
+        #expect(BodyText.body(from: storage) == linked)
+        #expect(controller.session.shown == linked)
         withExtendedLifetime(window) {}
     }
 
@@ -195,20 +202,20 @@ struct ExtractSelectionTests {
     @Test func contextMenuOffersExtractionOnceWithoutLeakingIntoOtherTextViews() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (controller, textView) = try await openBodyTextView(showing: "選ぶ 文")
-        withExtendedLifetime(controller) {}
         textView.setSelectedRange(NSRange(location: 0, length: 2))
 
         #expect(textView.menu(for: try rightClick())?.items.first?.title == "新規メモへ切り出す")
         #expect(extractItems(in: textView.menu(for: try rightClick())) == 1, "右クリックのたびに項目が増えない")
         #expect(extractItems(in: NSTextView().menu(for: try rightClick())) == 0, "ほかのテキストビューのメニューに混ざらない")
+        withExtendedLifetime(controller) {}
     }
 
     @Test func contextMenuDoesNotOfferExtractionForBlankText() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (controller, textView) = try await openBodyTextView(showing: "   ")
-        withExtendedLifetime(controller) {}
         textView.setSelectedRange(NSRange(location: 0, length: 3))
         #expect(extractItems(in: textView.menu(for: try rightClick())) == 0)
+        withExtendedLifetime(controller) {}
     }
 
     /// 投稿しない合成の右クリック。NSTextView はクリック位置が選択の外なら、その位置の単語を選択してからメニューを作る
@@ -224,7 +231,6 @@ struct ExtractSelectionTests {
     @Test func escapeHidesTheExtractButton() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (controller, textView) = try await openBodyTextView(showing: "選ぶ 文")
-        withExtendedLifetime(controller) {}
         textView.setSelectedRange(NSRange(location: 0, length: 2))
         textView.showExtractButton()
         #expect(textView.extractButton != nil)
@@ -233,6 +239,7 @@ struct ExtractSelectionTests {
 
         #expect(textView.extractButton == nil)
         #expect(textView.selectedRange() == NSRange(location: 0, length: 2), "Esc はボタンだけを消し、選択は保つ")
+        withExtendedLifetime(controller) {}
     }
 
     @Test func extractButtonIsNotShownForASelectionThatCannotBeExtracted() async throws {
