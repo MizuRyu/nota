@@ -102,6 +102,41 @@ struct MCPServerTests {
         #expect(try await store.notes().isEmpty)
     }
 
+    @Test func setStatusOverTheSocketKeepsTheLabelAndTheOmittedLink() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory.appending(path: "store"))
+        let library = Library(store: store)
+        let id = NoteID()
+        _ = try await store.save(Body([.text("依頼")]), for: id, basedOn: nil)
+        var revision = try #require(try await store.note(id)).revision
+        revision = try await store.perform(.setMetadata(id: id, baseRevision: revision, isPinned: nil, folder: nil, agentFlag: "label1"),
+                                           requestID: UUID()).revision
+        let server = try start(library)
+        defer { server.stop() }
+
+        func setStatus(_ arguments: [String: Any]) async throws -> Note {
+            var arguments = arguments
+            arguments["request_id"] = UUID().uuidString.lowercased()
+            arguments["id"] = id.description
+            arguments["base_revision"] = revision.description
+            let response = try await call("nota_set_status", arguments)
+            let result = try #require(response["result"] as? [String: Any], "\(response)")
+            #expect(result["status"] as? String == "saved")
+            let note = try #require(try await store.note(id))
+            revision = note.revision
+            return note
+        }
+
+        let started = try await setStatus(["status": "working", "link": "https://example.com/s/1"])
+        #expect(started.agentStatus == .working && started.sessionLink == "https://example.com/s/1")
+        // link を省略すると変更しない
+        let finished = try await setStatus(["status": "done"])
+        #expect(finished.agentStatus == .done && finished.sessionLink == "https://example.com/s/1")
+        let cleared = try await setStatus(["status": NSNull(), "link": NSNull()])
+        #expect(cleared.agentStatus == nil && cleared.sessionLink == nil)
+        #expect(cleared.agentFlag == "label1" && cleared.body == Body([.text("依頼")]))
+    }
+
     @Test func agentUpdateKeepsTheUnsavedDraft() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try NoteStore(directory: directory.appending(path: "store"))
