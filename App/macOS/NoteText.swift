@@ -1,4 +1,5 @@
 import AppKit
+import NotaModel
 import SwiftUI
 
 /// 本文エディタ。画像クリックでウィンドウ内にプレビューを重ねて表示する
@@ -6,12 +7,15 @@ struct NoteText: View {
     let library: Library
     let session: EditSession
     let timestamp: String
+    let status: AgentStatus?
+    let sessionLink: String?
     let settings: AppSettings
     let quickCommandRequest: Int
     @State private var previewImage: NSImage?
 
     var body: some View {
-        NativeNoteText(library: library, session: session, timestamp: timestamp, settings: settings,
+        NativeNoteText(library: library, session: session, timestamp: timestamp, status: status,
+                       sessionLink: sessionLink, settings: settings,
                        quickCommandRequest: quickCommandRequest, previewImage: $previewImage)
             .overlay {
                 if let previewImage {
@@ -62,6 +66,8 @@ private struct NativeNoteText: NSViewRepresentable {
     let library: Library
     let session: EditSession
     let timestamp: String
+    let status: AgentStatus?
+    let sessionLink: String?
     let settings: AppSettings
     let quickCommandRequest: Int
     @Binding var previewImage: NSImage?
@@ -96,10 +102,11 @@ private struct NativeNoteText: NSViewRepresentable {
         textView.isEditable = false
         // why: リンクの検出は Mac と iPhone で同じ規則にするため、BodyText.normalize が行う
         textView.isAutomaticLinkDetectionEnabled = false
-        let header = textView.dateLabel
-        header.stringValue = timestamp
-        header.font = .preferredFont(forTextStyle: .caption1)
-        header.textColor = .secondaryLabelColor
+        let header = textView.header
+        textView.dateLabel.stringValue = timestamp
+        textView.dateLabel.font = .preferredFont(forTextStyle: .caption1)
+        textView.dateLabel.textColor = .secondaryLabelColor
+        textView.setStatus(status, link: sessionLink)
         header.translatesAutoresizingMaskIntoConstraints = false
         textView.addSubview(header)
         NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo: textView.topAnchor, constant: 16),
@@ -126,6 +133,7 @@ private struct NativeNoteText: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? BodyTextView else { return }
         textView.dateLabel.stringValue = timestamp
+        textView.setStatus(status, link: sessionLink)
         if textView.lastStartStyle != settings.startStyle
             || textView.lastTabIndentSpaces != settings.tabIndentSpaces
             || textView.lastLineSpacing != settings.editorLineSpacing
@@ -145,6 +153,10 @@ private struct NativeNoteText: NSViewRepresentable {
 
 final class BodyTextView: NSTextView, NSPopoverDelegate {
     let dateLabel = NSTextField(labelWithString: "")
+    /// 日時の横の対応状況。リンクがあるときだけクリックできる
+    private let statusButton = NSButton(title: "", target: nil, action: nil)
+    private(set) lazy var header = NSStackView(views: [dateLabel, statusButton])
+    private var statusURL: URL?
     var lastStartStyle: NoteStartStyle = .title
     var lastTabIndentSpaces = 2
     var lastLineSpacing: EditorLineSpacing = .standard
@@ -152,6 +164,23 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
     var lastQuickCommandRequest = 0
     private var commandPopover: NSPopover?
     private var commandHosting: NSHostingController<QuickCommandPaletteView>?
+
+    func setStatus(_ status: AgentStatus?, link: String?) {
+        statusURL = sessionURL(link)
+        statusButton.isHidden = status == nil
+        statusButton.isBordered = false
+        statusButton.target = self
+        statusButton.action = #selector(openSession)
+        statusButton.isEnabled = statusURL != nil
+        statusButton.attributedTitle = NSAttributedString(
+            string: status?.displayText ?? "",
+            attributes: [.font: NSFont.preferredFont(forTextStyle: .caption1), .foregroundColor: NSColor.secondaryLabelColor])
+        header.spacing = 6
+    }
+
+    @objc private func openSession() {
+        if let statusURL { NSWorkspace.shared.open(statusURL) }
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()

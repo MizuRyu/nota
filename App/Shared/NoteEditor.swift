@@ -29,6 +29,7 @@ struct NoteEditor: View {
                         let date = currentNote?.modifiedAt ?? session.modifiedAt
                         NoteText(library: library, session: session, timestamp: date?.formatted(
                             .dateTime.year().month(.wide).day().hour().minute().locale(Locale(identifier: "ja_JP"))) ?? "",
+                            status: currentNote?.agentStatus, sessionLink: currentNote?.sessionLink,
                             settings: settings,
                             quickCommandRequest: quickCommandRequest)
                     }
