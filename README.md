@@ -33,6 +33,8 @@ Apple 純正「メモ」の操作感を踏襲した、AI エージェント連�
 - Xcode 16+ (Swift 6.0) / [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 - Apple Developer Program（Mac と iPhone 間の iCloud 同期を使う場合のみ必要）
 
+Nix を使う場合は `nix develop` で XcodeGen と Bun が入ります。Xcode と Swift はシステムの Xcode を使います。
+
 ## Build
 
 ### macOS App
