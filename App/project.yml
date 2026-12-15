@@ -95,6 +95,7 @@ targets:
       - Shared/NoteEditor.swift
       - Shared/NoteList.swift
       - Shared/NoteRow.swift
+      - Shared/ParentLink.swift
       - macOS/LibraryView.swift
       - macOS/NoteText.swift
       - macOS/AppleNotesImporter.swift
