@@ -1,0 +1,650 @@
+diff --git a/App/Shared/BodyText.swift b/App/Shared/BodyText.swift
+index 0ec8cea..9d65307 100644
+--- a/App/Shared/BodyText.swift
++++ b/App/Shared/BodyText.swift
+@@ -381,10 +381,7 @@ enum BodyText {
+             case .text(let text):
+                 result.append(NSAttributedString(string: text, attributes: base))
+             case .link(let text, let url):
+-                var attributes = base
+-                attributes[.link] = url
+-                if URL(string: text)?.absoluteString == url.absoluteString { attributes[detectedLink] = true }
+-                result.append(NSAttributedString(string: text, attributes: attributes))
++                result.append(linkString(text: text, url: url))
+             case .image(let id):
+                 let image = NSMutableAttributedString(attachment: ImageAttachment(id: id, content: content(id)))
+                 image.addAttributes(base, range: NSRange(location: 0, length: image.length))
+@@ -395,6 +392,16 @@ enum BodyText {
+         return result
+     }
+ 
++    /// 本文の `.link(text:url:)` の表示と同じ属性の文字列。表示テキストが URL そのものなら入力した URL として扱う。
++    /// 空の表示テキストは `Body.init` の正規化と同じく URL 文字列にする
++    static func linkString(text: String, url: URL) -> NSAttributedString {
++        let text = text.isEmpty ? url.absoluteString : text
++        var attributes = baseAttributes
++        attributes[.link] = url
++        if URL(string: text)?.absoluteString == url.absoluteString { attributes[detectedLink] = true }
++        return NSAttributedString(string: text, attributes: attributes)
++    }
++
+     /// 取り込み前の添付は本文に含めない
+     static func body(from text: NSAttributedString) -> Body {
+         let string = text.string as NSString
+diff --git a/App/Shared/EditorController.swift b/App/Shared/EditorController.swift
+index 27cd891..830d2b1 100644
+--- a/App/Shared/EditorController.swift
++++ b/App/Shared/EditorController.swift
+@@ -35,6 +35,9 @@ final class EditorController: NSObject {
+     private var seen: Set<NSTextAttachment> = []
+     private var activeLines: NSRange?
+     private var styling = false
++    private var lastLength = 0
++    /// X のポストの表示テキストを取得する。テストでスタブに差し替える
++    var linkTitle: (XPost, URL) async -> String? = { post, url in await LinkText.oEmbedTitle(for: post, original: url) }
+ 
+     private var startStyle: NoteStartStyle {
+         settings?.startStyle ?? .title
+@@ -127,6 +130,10 @@ final class EditorController: NSObject {
+         styling = true
+         defer { styling = false }
+         let storage = storage(of: textView)
++        // why: 取り消しや削除で再び `[別名](URL)` の形になった文字列を、ユーザーの意図に反して変換し直さない
++        let grew = storage.length > lastLength
++        lastLength = storage.length
++        if grew { convertMarkdownLink(in: storage, textView: textView) }
+         let selection = selection(in: textView)
+         activeLines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
+         storage.beginEditing()
+@@ -216,6 +223,106 @@ final class EditorController: NSObject {
+         return true
+     }
+ 
++    // MARK: - リンク
++
++    /// 貼り付けた文字列が X のポスト URL なら、名前付きリンクとして挿入して true を返す。
++    /// 続けて oEmbed の取得を始め、取得できたときだけ表示テキストを差し替える
++    func pasteLink(_ string: String, in textView: PlatformTextView) -> Bool {
++        guard !isComposing(textView) else { return false }
++        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !trimmed.contains(where: \.isWhitespace), let url = URL(string: trimmed), let post = XPost(url) else { return false }
++        let title = post.defaultTitle
++        let linked = BodyText.linkString(text: title, url: url)
++        let range = currentSelection(in: textView)
++        replace(range, with: linked, selection: NSRange(location: range.location + linked.length, length: 0), in: textView)
++        let fetch = linkTitle
++        Task { [weak self] in
++            guard let fetched = await fetch(post, url) else { return }
++            self?.retitleLink(from: title, to: fetched, url: url)
++        }
++        return true
++    }
++
++    /// 取得の間にユーザーが編集・削除したリンクは、元の文字列のままのときだけ差し替える
++    private func retitleLink(from old: String, to new: String, url: URL) {
++        guard let textView, !isComposing(textView) else { return }
++        var found: NSRange?
++        let storage = storage(of: textView)
++        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
++            if found == nil, (value as? URL) == url, (storage.string as NSString).substring(with: range) == old {
++                found = range
++                stop.pointee = true
++            }
++        }
++        guard let found else { return }
++        setLinkTitle(new, at: found, in: textView)
++    }
++
++    /// 位置にあるリンクの範囲・表示テキスト・URL
++    func linkTarget(at index: Int, in textView: PlatformTextView) -> (range: NSRange, text: String, url: URL)? {
++        let storage = storage(of: textView)
++        guard index >= 0, index < storage.length else { return nil }
++        var range = NSRange(location: 0, length: 0)
++        guard let url = storage.attribute(.link, at: index, longestEffectiveRange: &range,
++                                          in: NSRange(location: 0, length: storage.length)) as? URL else { return nil }
++        return (range, (storage.string as NSString).substring(with: range), url)
++    }
++
++    /// リンクの表示テキスト（別名）を変える。空にした場合は URL 文字列になる
++    func setLinkTitle(_ title: String, at range: NSRange, in textView: PlatformTextView) {
++        guard !isComposing(textView), let target = linkTarget(at: range.location, in: textView), target.range == range else { return }
++        let linked = BodyText.linkString(text: title.trimmingCharacters(in: .whitespacesAndNewlines), url: target.url)
++        let selection = shifted(currentSelection(in: textView), replacing: range, withLength: linked.length)
++        replace(range, with: linked, selection: selection, in: textView)
++    }
++
++    /// カーソル直前の `[別名](URL)` を `.link(text:url:)` の表示に置き換える。貼り付けも入力もここを通る
++    private func convertMarkdownLink(in storage: NSTextStorage, textView: PlatformTextView) {
++        let caret = currentSelection(in: textView)
++        let string = storage.string as NSString
++        guard caret.length == 0, caret.location > 0, caret.location <= string.length,
++              string.character(at: caret.location - 1) == 0x29 else { return } // ")"
++        let lineStart = string.lineRange(for: NSRange(location: caret.location - 1, length: 0)).location
++        let line = string.substring(with: NSRange(location: lineStart, length: caret.location - lineStart))
++        guard let open = line.range(of: "[", options: .backwards),
++              let link = LinkText.markdownLink(String(line[open.lowerBound...])) else { return }
++        let start = lineStart + (String(line[..<open.lowerBound]) as NSString).length
++        let linked = BodyText.linkString(text: link.text, url: link.url)
++        storage.replaceCharacters(in: NSRange(location: start, length: caret.location - start), with: linked)
++        setSelection(NSRange(location: start + linked.length, length: 0), in: textView)
++    }
++
++    private func shifted(_ selection: NSRange, replacing range: NSRange, withLength length: Int) -> NSRange {
++        if selection.location >= NSMaxRange(range) {
++            return NSRange(location: selection.location + length - range.length, length: selection.length)
++        }
++        if NSMaxRange(selection) <= range.location { return selection }
++        return NSRange(location: range.location + length, length: 0)
++    }
++
++    private func replace(_ range: NSRange, with string: NSAttributedString, selection: NSRange, in textView: PlatformTextView) {
++        let storage = storage(of: textView)
++        guard NSMaxRange(range) <= storage.length else { return }
++        #if os(macOS)
++        guard textView.shouldChangeText(in: range, replacementString: string.string) else { return }
++        storage.replaceCharacters(in: range, with: string)
++        textView.setSelectedRange(selection)
++        textView.didChangeText()
++        #else
++        storage.replaceCharacters(in: range, with: string)
++        textView.selectedRange = selection
++        didEdit(textView)
++        #endif
++    }
++
++    private func setSelection(_ range: NSRange, in textView: PlatformTextView) {
++        #if os(macOS)
++        textView.setSelectedRange(range)
++        #else
++        textView.selectedRange = range
++        #endif
++    }
++
+     // MARK: - クイックコマンド
+ 
+     func openQuickCommandPalette() {
+@@ -436,6 +543,7 @@ final class EditorController: NSObject {
+     private func show(_ body: Body, _ contents: [AttachmentID: (data: Data, typeIdentifier: String)],
+                       in textView: PlatformTextView) {
+         styling = true
++        defer { lastLength = storage(of: textView).length }
+         storage(of: textView).setAttributedString(BodyText.attributedString(for: body, startStyle: startStyle, indentSpaces: indentSpaces,
+                                                                             lineSpacing: lineSpacing, letterSpacing: letterSpacing) { contents[$0] })
+         styling = false
+diff --git a/App/Shared/LinkText.swift b/App/Shared/LinkText.swift
+new file mode 100644
+index 0000000..2b363db
+--- /dev/null
++++ b/App/Shared/LinkText.swift
+@@ -0,0 +1,133 @@
++import Foundation
++
++/// X（旧 Twitter）のポスト URL。
++struct XPost: Equatable {
++    var user: String
++    var id: String
++
++    /// 取得前、または取得できなかったときの表示文字列。
++    var defaultTitle: String { "@\(user) のポスト" }
++
++    init(user: String, id: String) {
++        self.user = user
++        self.id = id
++    }
++
++    private static let hosts: Set<String> = ["x.com", "twitter.com"]
++
++    /// `https://x.com/<user>/status/<id>` を解析する。status 以外や user の取れない URL は nil。
++    init?(_ url: URL) {
++        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
++              var host = url.host?.lowercased() else { return nil }
++        for prefix in ["www.", "mobile."] where host.hasPrefix(prefix) { host.removeFirst(prefix.count) }
++        guard Self.hosts.contains(host) else { return nil }
++        let parts = url.path.split(separator: "/").map(String.init)
++        guard parts.count >= 3, parts[1] == "status", parts[0] != "i",
++              parts[0].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }),
++              !parts[2].isEmpty, parts[2].allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
++        user = parts[0]
++        id = parts[2]
++    }
++}
++
++enum LinkText {
++    static let excerptLength = 25
++
++    /// 文字列全体が `[別名](URL)` のとき `(text, url)` を返す。http/https のみ、別名が空なら nil。
++    static func markdownLink(_ string: String) -> (text: String, url: URL)? {
++        let string = string.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard string.hasPrefix("["), string.hasSuffix(")"),
++              let split = string.range(of: "](") else { return nil }
++        let text = String(string[string.index(after: string.startIndex)..<split.lowerBound])
++        let destination = String(string[split.upperBound..<string.index(before: string.endIndex)])
++        guard !text.trimmingCharacters(in: .whitespaces).isEmpty,
++              !text.contains("]"), !text.contains("\n"),
++              !destination.contains(where: \.isWhitespace), !destination.contains(")"),
++              let url = URL(string: destination),
++              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
++              url.host?.isEmpty == false else { return nil }
++        return (text, url)
++    }
++
++    /// oEmbed から `@<user>: <本文冒頭>…` を作る。取得・解析できなければ nil で、呼び出し側は `defaultTitle` を保つ。
++    /// `fetch` は URLSession を差し替えるための取得処理。
++    static func oEmbedTitle(
++        for post: XPost, original: URL,
++        fetch: (URL) async throws -> Data = LinkText.fetchData
++    ) async -> String? {
++        var components = URLComponents(string: "https://publish.twitter.com/oembed")!
++        // 値の & や # が残らないよう、クエリ値で許される文字だけを残して符号化する
++        var allowed = CharacterSet.urlQueryAllowed
++        allowed.remove(charactersIn: "&=+#?:/")
++        let encoded = original.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
++        components.percentEncodedQuery = "url=\(encoded)&omit_script=1"
++        guard let endpoint = components.url,
++              let data = try? await fetch(endpoint),
++              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
++              let html = object["html"] as? String,
++              let body = tweetText(fromHTML: html) else { return nil }
++        let flat = body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
++        guard !flat.isEmpty else { return nil }
++        let excerpt = String(flat.prefix(excerptLength))
++        return "@\(post.user): \(excerpt)\(flat.count > excerptLength ? "…" : "")"
++    }
++
++    static func fetchData(_ url: URL) async throws -> Data {
++        var request = URLRequest(url: url)
++        request.timeoutInterval = 5
++        let (data, response) = try await URLSession.shared.data(for: request)
++        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
++        return data
++    }
++
++    /// `<blockquote>` 内の最初の `<p>` を、タグ除去・実体参照のデコード・末尾リンク除去して返す。
++    static func tweetText(fromHTML html: String) -> String? {
++        guard let quote = html.range(of: "<blockquote"),
++              let open = html.range(of: "<p", range: quote.upperBound..<html.endIndex),
++              let openEnd = html.range(of: ">", range: open.upperBound..<html.endIndex),
++              let close = html.range(of: "</p>", range: openEnd.upperBound..<html.endIndex) else { return nil }
++        var text = String(html[openEnd.upperBound..<close.lowerBound])
++        text = text.replacingOccurrences(of: "<br\\s*/?>", with: " ", options: [.regularExpression, .caseInsensitive])
++        text = text.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
++        text = decodeEntities(text)
++        text = text.replacingOccurrences(
++            of: "(\\s*(https?://t\\.co/\\S+|pic\\.twitter\\.com/\\S+))+\\s*$", with: "", options: .regularExpression)
++        let result = text.trimmingCharacters(in: .whitespacesAndNewlines)
++        return result.isEmpty ? nil : result
++    }
++
++    private static func decodeEntities(_ string: String) -> String {
++        let named = ["&lt;": "<", "&gt;": ">", "&quot;": "\"", "&apos;": "'", "&nbsp;": " "]
++        var result = ""
++        var rest = Substring(string)
++        while let amp = rest.firstIndex(of: "&") {
++            result += rest[..<amp]
++            rest = rest[amp...]
++            guard let semi = rest.firstIndex(of: ";"), rest.distance(from: rest.startIndex, to: semi) <= 10 else {
++                result.append("&")
++                rest = rest.dropFirst()
++                continue
++            }
++            let entity = String(rest[...semi])
++            var decoded: String?
++            if entity == "&amp;" {
++                decoded = "&"
++            } else if let value = named[entity] {
++                decoded = value
++            } else if entity.hasPrefix("&#") {
++                let digits = entity.dropFirst(2).dropLast()
++                let code = digits.first == "x" || digits.first == "X"
++                    ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits)
++                decoded = code.flatMap(Unicode.Scalar.init).map { String(Character($0)) }
++            }
++            if let decoded {
++                result += decoded
++                rest = rest[rest.index(after: semi)...]
++            } else {
++                result.append("&")
++                rest = rest.dropFirst()
++            }
++        }
++        return result + rest
++    }
++}
+diff --git a/App/Tests/LinkEditingTests.swift b/App/Tests/LinkEditingTests.swift
+new file mode 100644
+index 0000000..23ca85b
+--- /dev/null
++++ b/App/Tests/LinkEditingTests.swift
+@@ -0,0 +1,102 @@
++import AppKit
++import NotaModel
++import NotaStore
++import Testing
++
++/// X URL の貼り付け、Markdown リンクの変換、別名の編集が、本文の `.link(text:url:)` になること
++@MainActor
++struct LinkEditingTests {
++    private let directory = FileManager.default.temporaryDirectory.appending(path: "LinkEditingTests-\(UUID().uuidString)")
++    private let url = URL(string: "https://x.com/alice/status/123")!
++
++    private func open(title: @escaping (XPost, URL) async -> String?) async throws -> (EditorController, NSTextView) {
++        let library = Library(store: try NoteStore(directory: directory))
++        try await library.newNote()
++        let session = library.openSession(for: try #require(library.selection))
++        let controller = EditorController(library: library, session: session)
++        controller.linkTitle = title
++        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
++        textView.isRichText = true
++        textView.delegate = controller
++        await controller.load(into: textView)
++        return (controller, textView)
++    }
++
++    private func runs(_ textView: NSTextView) -> [Run] {
++        BodyText.body(from: textView.textStorage!).runs
++    }
++
++    @Test func pastedPostURLBecomesANamedLinkImmediately() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (controller, textView) = try await open { _, _ in nil }
++        #expect(controller.pasteLink(url.absoluteString, in: textView))
++        #expect(runs(textView) == [.link(text: "@alice のポスト", url: url)])
++    }
++
++    @Test func fetchedTitleReplacesTheLink() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (controller, textView) = try await open { _, _ in "@alice: こんにちは" }
++        #expect(controller.pasteLink(url.absoluteString, in: textView))
++        await Task.yield()
++        for _ in 0..<50 where runs(textView) != [.link(text: "@alice: こんにちは", url: url)] { await Task.yield() }
++        #expect(runs(textView) == [.link(text: "@alice: こんにちは", url: url)])
++    }
++
++    @Test func failedFetchKeepsTheDefaultTitle() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (controller, textView) = try await open { _, _ in nil }
++        #expect(controller.pasteLink(url.absoluteString, in: textView))
++        for _ in 0..<20 { await Task.yield() }
++        #expect(runs(textView) == [.link(text: "@alice のポスト", url: url)])
++    }
++
++    @Test func editedLinkIsNotReplaced() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        var release: CheckedContinuation<Void, Never>?
++        let (controller, textView) = try await open { _, _ in
++            await withCheckedContinuation { release = $0 }
++            return "@alice: 本文"
++        }
++        #expect(controller.pasteLink(url.absoluteString, in: textView))
++        for _ in 0..<20 where release == nil { await Task.yield() }
++        let target = try #require(controller.linkTarget(at: 0, in: textView))
++        controller.setLinkTitle("私の別名", at: target.range, in: textView)
++        release?.resume()
++        for _ in 0..<20 { await Task.yield() }
++        #expect(runs(textView) == [.link(text: "私の別名", url: url)])
++    }
++
++    @Test func nonPostTextIsNotHandled() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (controller, textView) = try await open { _, _ in nil }
++        #expect(!controller.pasteLink("https://example.com/", in: textView))
++        #expect(!controller.pasteLink("メモ https://x.com/alice/status/123", in: textView))
++    }
++
++    @Test func markdownLinkIsConvertedWhenTheClosingParenthesisIsInserted() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (_, textView) = try await open { _, _ in nil }
++        textView.insertText("[別名](https://example.com/a)", replacementRange: NSRange(location: NSNotFound, length: 0))
++        #expect(runs(textView) == [.link(text: "別名", url: URL(string: "https://example.com/a")!)])
++        textView.insertText("続き", replacementRange: NSRange(location: NSNotFound, length: 0))
++        #expect(runs(textView) == [.link(text: "別名", url: URL(string: "https://example.com/a")!), .text("続き")])
++    }
++
++    @Test func editedAliasBecomesTheLinkText() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (controller, textView) = try await open { _, _ in nil }
++        textView.insertText("[a](https://example.com/a)", replacementRange: NSRange(location: NSNotFound, length: 0))
++        let target = try #require(controller.linkTarget(at: 0, in: textView))
++        controller.setLinkTitle("新しい別名", at: target.range, in: textView)
++        #expect(runs(textView) == [.link(text: "新しい別名", url: target.url)])
++    }
++
++    @Test func emptyAliasShowsTheURL() async throws {
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let (controller, textView) = try await open { _, _ in nil }
++        textView.insertText("[a](https://example.com/a)", replacementRange: NSRange(location: NSNotFound, length: 0))
++        let target = try #require(controller.linkTarget(at: 0, in: textView))
++        controller.setLinkTitle("  ", at: target.range, in: textView)
++        #expect(runs(textView) == [.link(text: "https://example.com/a", url: target.url)])
++    }
++}
+diff --git a/App/Tests/LinkTextTests.swift b/App/Tests/LinkTextTests.swift
+new file mode 100644
+index 0000000..f840b3c
+--- /dev/null
++++ b/App/Tests/LinkTextTests.swift
+@@ -0,0 +1,96 @@
++import Foundation
++import Testing
++
++struct LinkTextTests {
++    private func post(_ string: String) -> XPost? { URL(string: string).flatMap(XPost.init) }
++
++    @Test func parsesXAndTwitterStatusURLs() {
++        for string in [
++            "https://x.com/alice/status/123", "https://twitter.com/alice/status/123",
++            "https://www.x.com/alice/status/123", "https://mobile.twitter.com/alice/status/123",
++            "https://x.com/alice/status/123?s=20&t=abc", "https://x.com/alice/status/123#top",
++        ] {
++            #expect(post(string) == XPost(user: "alice", id: "123"), "\(string)")
++        }
++        #expect(post("https://x.com/alice/status/123")?.defaultTitle == "@alice のポスト")
++    }
++
++    @Test func rejectsOtherURLs() {
++        for string in [
++            "https://x.com/alice", "https://x.com/alice/likes", "https://x.com/i/status/123",
++            "https://x.com/i/web/status/123", "https://example.com/alice/status/123",
++            "https://x.com/alice/status/abc", "https://notx.com/alice/status/1",
++        ] {
++            #expect(post(string) == nil, "\(string)")
++        }
++    }
++
++    private let original = URL(string: "https://x.com/alice/status/123?s=20")!
++    private let alice = XPost(user: "alice", id: "123")
++
++    private func title(html: String) async -> String? {
++        let json = try! JSONSerialization.data(withJSONObject: ["html": html])
++        return await LinkText.oEmbedTitle(for: alice, original: original) { _ in json }
++    }
++
++    private func quote(_ inner: String) -> String {
++        "<blockquote class=\"twitter-tweet\"><p lang=\"ja\" dir=\"ltr\">\(inner)</p>&mdash; Alice (@alice) <a href=\"x\">date</a></blockquote>"
++    }
++
++    @Test func requestsTheOEmbedEndpoint() async {
++        var requested: URL?
++        _ = await LinkText.oEmbedTitle(for: alice, original: original) { url in
++            requested = url
++            throw URLError(.timedOut)
++        }
++        let components = requested.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
++        #expect(components?.host == "publish.twitter.com")
++        #expect(components?.path == "/oembed")
++        #expect(components?.queryItems?.first { $0.name == "url" }?.value == original.absoluteString)
++        #expect(components?.queryItems?.first { $0.name == "omit_script" }?.value == "1")
++    }
++
++    @Test func titleIsUserAndExcerpt() async {
++        #expect(await title(html: quote("こんにちは &amp; <a href=\"x\">世界</a>")) == "@alice: こんにちは & 世界")
++    }
++
++    @Test func dropsTrailingLinks() async {
++        let html = quote("本文です <a href=\"https://t.co/abc\">https://t.co/abc</a> <a href=\"x\">pic.twitter.com/xyz</a>")
++        #expect(await title(html: html) == "@alice: 本文です")
++    }
++
++    @Test func newlinesAndRunsOfSpacesBecomeOneSpace() async {
++        #expect(await title(html: quote("a<br>b\n\n c   d")) == "@alice: a b c d")
++    }
++
++    @Test func longTextIsCutWithEllipsis() async {
++        let long = String(repeating: "あ", count: 40)
++        #expect(await title(html: quote(long)) == "@alice: \(String(repeating: "あ", count: 25))…")
++        let exact = String(repeating: "あ", count: 25)
++        #expect(await title(html: quote(exact)) == "@alice: \(exact)")
++    }
++
++    @Test func emptyBodyFailureAndGarbageGiveNil() async {
++        #expect(await title(html: quote("<a href=\"x\">pic.twitter.com/xyz</a>")) == nil)
++        #expect(await title(html: "<div>no quote</div>") == nil)
++        #expect(await LinkText.oEmbedTitle(for: alice, original: original) { _ in throw URLError(.timedOut) } == nil)
++        #expect(await LinkText.oEmbedTitle(for: alice, original: original) { _ in Data("nope".utf8) } == nil)
++    }
++
++    @Test func parsesMarkdownLinks() throws {
++        let parsed = try #require(LinkText.markdownLink("[店の名前](https://example.com/a?b=1)"))
++        #expect(parsed.text == "店の名前")
++        #expect(parsed.url == URL(string: "https://example.com/a?b=1"))
++        #expect(LinkText.markdownLink("[a](http://example.com)")?.text == "a")
++    }
++
++    @Test func rejectsInvalidMarkdownLinks() {
++        for string in [
++            "[](https://example.com)", "[ ](https://example.com)", "[a](ftp://example.com)",
++            "[a](javascript:alert(1))", "[a](not a url)", "[a]", "a [b](https://example.com)",
++            "[a](https://example.com) b", "[a](https://example.com", "https://example.com",
++        ] {
++            #expect(LinkText.markdownLink(string) == nil, "\(string)")
++        }
++    }
++}
+diff --git a/App/iOS/NoteText.swift b/App/iOS/NoteText.swift
+index b2cf292..ac05071 100644
+--- a/App/iOS/NoteText.swift
++++ b/App/iOS/NoteText.swift
+@@ -387,6 +387,10 @@ private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
+ 
+     override func paste(_ sender: Any?) {
+         let board = UIPasteboard.general
++        if board.numberOfItems == 1, let string = board.string ?? board.url?.absoluteString,
++           let controller = delegate as? EditorController, controller.pasteLink(string, in: self) {
++            return
++        }
+         if board.numberOfItems == 1, board.hasStrings,
+            BodyText.prefersPlainPaste(types: board.types,
+                                       html: board.data(forPasteboardType: UTType.html.identifier).flatMap { String(decoding: $0, as: UTF8.self) }),
+@@ -416,6 +420,32 @@ extension EditorController: UITextViewDelegate {
+         return true
+     }
+ 
++    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
++        let index = range.location
++        guard let target = linkTarget(at: index, in: textView) ?? (range.length == 0 ? linkTarget(at: index - 1, in: textView) : nil) else {
++            return UIMenu(children: suggestedActions)
++        }
++        let edit = UIAction(title: "リンクの表示名を編集", image: UIImage(systemName: "pencil")) { [weak self, weak textView] _ in
++            guard let self, let textView else { return }
++            self.promptLinkTitle(for: target, in: textView)
++        }
++        return UIMenu(children: [edit] + suggestedActions)
++    }
++
++    private func promptLinkTitle(for target: (range: NSRange, text: String, url: URL), in textView: UITextView) {
++        let alert = UIAlertController(title: "リンクの表示名", message: "\(target.url.absoluteString)\n空にすると URL を表示します。",
++                                      preferredStyle: .alert)
++        alert.addTextField { $0.text = target.text }
++        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
++        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self, weak textView] _ in
++            guard let self, let textView else { return }
++            self.setLinkTitle(alert.textFields?.first?.text ?? "", at: target.range, in: textView)
++        })
++        var presenter = textView.window?.rootViewController
++        while let presented = presenter?.presentedViewController { presenter = presented }
++        presenter?.present(alert, animated: true)
++    }
++
+     func textViewDidChange(_ textView: UITextView) {
+         didEdit(textView)
+     }
+diff --git a/App/macOS/NoteText.swift b/App/macOS/NoteText.swift
+index 15c65d3..834c8ee 100644
+--- a/App/macOS/NoteText.swift
++++ b/App/macOS/NoteText.swift
+@@ -426,6 +426,50 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
+         return NSRect(x: viewRect.minX, y: viewRect.minY, width: max(2, viewRect.width), height: max(16, viewRect.height))
+     }
+ 
++    override func paste(_ sender: Any?) {
++        if let items = NSPasteboard.general.pasteboardItems, items.count == 1,
++           let string = items[0].string(forType: .string),
++           let controller = delegate as? EditorController, controller.pasteLink(string, in: self) {
++            return
++        }
++        super.paste(sender)
++    }
++
++    override func menu(for event: NSEvent) -> NSMenu? {
++        let menu = super.menu(for: event)
++        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
++        guard let controller = delegate as? EditorController,
++              let target = controller.linkTarget(at: index, in: self) else { return menu }
++        let item = NSMenuItem(title: "リンクの表示名を編集…", action: #selector(editLinkTitle(_:)), keyEquivalent: "")
++        item.target = self
++        item.representedObject = NSValue(range: target.range)
++        menu?.insertItem(item, at: 0)
++        menu?.insertItem(.separator(), at: 1)
++        return menu
++    }
++
++    @objc private func editLinkTitle(_ sender: NSMenuItem) {
++        guard let range = (sender.representedObject as? NSValue)?.rangeValue,
++              let controller = delegate as? EditorController,
++              let target = controller.linkTarget(at: range.location, in: self), let window else { return }
++        let alert = NSAlert()
++        alert.messageText = "リンクの表示名"
++        alert.informativeText = "\(target.url.absoluteString)\n空にすると URL を表示します。"
++        let field = NSTextField(string: target.text)
++        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
++        alert.accessoryView = field
++        alert.addButton(withTitle: "OK")
++        alert.addButton(withTitle: "キャンセル")
++        alert.beginSheetModal(for: window) { [weak self] response in
++            guard response == .alertFirstButtonReturn else { return }
++            Task { @MainActor in
++                guard let self else { return }
++                controller.setLinkTitle(field.stringValue, at: range, in: self)
++            }
++        }
++        alert.window.initialFirstResponder = field
++    }
++
+     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+         // リッチ版が見出し記号を除去していても、同じ項目のプレーン版には原文が残る。
+         if let items = board.pasteboardItems, items.count == 1, let item = items.first,
+diff --git a/App/project.yml b/App/project.yml
+index 478b961..754ef0e 100644
+--- a/App/project.yml
++++ b/App/project.yml
+@@ -88,6 +88,7 @@ targets:
+       - Shared/Demo.swift
+       - Shared/EditorController.swift
+       - Shared/ImageOptimizer.swift
++      - Shared/LinkText.swift
+       - Shared/Library.swift
+       - Shared/NewNoteIntent.swift
+       - Shared/NoteGrouping.swift
+diff --git a/docs/design/app.md b/docs/design/app.md
+index f6dc31e..34e74b8 100644
+--- a/docs/design/app.md
++++ b/docs/design/app.md
+@@ -59,6 +59,9 @@ App/
+ - 編集の 1 秒後に保存する。画面を離れるときとアプリが背面に移るときは即時に保存する。
+ - 画像は、貼り付けとドラッグで追加する。`NoteStore.importAttachment` で取り込んでから、本文に添付を挿入する。
+ - 本文に URL を入力すると、リンクとして保存する。
++- X のポスト URL（`x.com` / `twitter.com`）を貼り付けると、即座に `.link(text: "@<user> のポスト", url:)` として挿入する。続けて oEmbed を非同期に取得し、成功したら表示テキストを `@<user>: <本文冒頭>…` に差し替える。差し替えは、その時点でリンクが元の表示テキストのまま存在し、日本語変換中でない場合だけ行い、差し替え後に保存する。取得に失敗したときは何もせず、編集を妨げない。モデルとスキーマは変えない。
++- `[別名](URL)`（http/https）を貼り付けるか入力し終える（`)` を入力する）と、`.link(text: 別名, url:)` に変換する。文字数が増えない編集（取り消し・削除）では変換しない。
++- リンクの表示テキスト（別名）は、Mac は右クリックのメニュー、iPhone は編集メニューの「リンクの表示名を編集」で変える。空にすると URL 文字列が表示テキストになる（`Body.init` の正規化と同じ）。
+ - 一覧の題名は `Body.title`、副題は更新の日付と本文の 2 行目である。
+ - 衝突の複製は、一覧で題名の前に「衝突の複製」を表示する。
