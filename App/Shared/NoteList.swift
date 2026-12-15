@@ -138,29 +138,29 @@ struct NoteSections: View {
         .buttonStyle(.plain)
         #else
         let selected = library.selection == note.id
-        Button {
+        VStack(spacing: 0) {
+            NoteRow(
+                note: note,
+                dateFormat: dateFormat,
+                showsFolder: false,
+                isSelected: selected,
+                isEditorFocused: library.isEditorFocused,
+                origin: ParentLink.originLabel(for: note, targets: library.linkTargets)
+            )
+            if !selected {
+                Divider()
+                    .opacity(0.35)
+                    .padding(.leading, 14)
+            }
+        }
+        .contentShape(Rectangle())
+        // Button は押下中のマウスを追跡し、一覧の行ドラッグが始まらなくなるため、クリックの認識で選択する
+        .onTapGesture {
             library.selection = note.id
             library.isEditorFocused = false
             NSApp.keyWindow?.makeFirstResponder(nil)
-        } label: {
-            VStack(spacing: 0) {
-                NoteRow(
-                    note: note,
-                    dateFormat: dateFormat,
-                    showsFolder: false,
-                    isSelected: selected,
-                    isEditorFocused: library.isEditorFocused,
-                    origin: ParentLink.originLabel(for: note, targets: library.linkTargets)
-                )
-                if !selected {
-                    Divider()
-                        .opacity(0.35)
-                        .padding(.leading, 14)
-                }
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isButton)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))

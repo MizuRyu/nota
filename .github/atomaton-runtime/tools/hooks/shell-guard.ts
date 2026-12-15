@@ -68,8 +68,10 @@ var OTHER_HOSTS = {
 var ROUTING_RULES = {
   agent: {
     claude: "claude CLI is disabled: it belongs to atoma's claude-code provider, and an agent's shell is not a route to it.",
+    "claude-agent-acp": "claude-agent-acp is disabled: it belongs to atoma's claude-code provider, and an agent's shell is not a route to it.",
     agy: "agy CLI is disabled: it belongs to atoma's antigravity provider, and an agent's shell is not a route to it.",
     codex: "codex CLI is disabled: it belongs to atoma's codex provider, and an agent's shell is not a route to it.",
+    "codex-acp": "codex-acp is disabled: it belongs to atoma's codex provider, and an agent's shell is not a route to it.",
     gh: "gh CLI is disabled. Use the github tools -- create_pr, create_sub_issue, merge_pr and the rest -- for GitHub operations.",
     curl: "curl is disabled. Use fetch, which returns the page as text.",
     wget: "wget is disabled. Use fetch.",
@@ -77,8 +79,10 @@ var ROUTING_RULES = {
   },
   delegate: {
     claude: "claude is disabled here too: it belongs to atoma's claude-code provider, which a delegated run does not call.",
+    "claude-agent-acp": "claude-agent-acp is disabled here too: it belongs to atoma's claude-code provider, which a delegated run does not call.",
     agy: "agy is disabled here too: it belongs to atoma's antigravity provider, which a delegated run does not call.",
     codex: "codex is disabled here too: it belongs to atoma's codex provider, which a delegated run does not call.",
+    "codex-acp": "codex-acp is disabled here too: it belongs to atoma's codex provider, which a delegated run does not call.",
     gh: "gh is disabled here. A delegated run holds no GitHub tool and no GitHub credential. Report what you were looking for; the caller decides where it is read.",
     curl: "curl is disabled here. A delegated run has no fetch tool: report the URL and what it should answer, and the caller fetches or decides otherwise.",
     wget: "wget is disabled here. A delegated run has no fetch tool: report the URL and what it should answer, and the caller fetches or decides otherwise.",
@@ -111,8 +115,56 @@ var RESERVED_WORDS = new Set([
   "]]"
 ]);
 function segmentsOf(text) {
-  return text.split(/\s*(?:&&|\|\||[;|&\n])\s*/);
+  const segments = [];
+  let start = 0;
+  let quote = null;
+  let openAt = -1;
+  for (let index = 0;index < text.length; index += 1) {
+    const char = text[index];
+    if (quote === null) {
+      if (char === '"' || char === "'") {
+        quote = char;
+        openAt = index;
+        continue;
+      }
+      if (char === "\\") {
+        index += 1;
+        continue;
+      }
+      const width = separatorWidth(text, index);
+      if (width === 0)
+        continue;
+      segments.push(text.slice(start, index));
+      index += width - 1;
+      start = index + 1;
+      continue;
+    }
+    if (char === quote) {
+      quote = null;
+      continue;
+    }
+    if (quote === '"' && char === "\\" && DOUBLE_QUOTED_ESCAPABLE.has(text[index + 1] ?? "")) {
+      index += 1;
+    }
+  }
+  if (quote === null) {
+    segments.push(text.slice(start));
+  } else {
+    const [head = "", ...rest] = text.slice(openAt).split(ANY_SEPARATOR);
+    segments.push(text.slice(start, openAt) + head, ...rest);
+  }
+  return segments.map((segment) => segment.trim());
 }
+var DOUBLE_QUOTED_ESCAPABLE = new Set(["$", "`", '"', "\\", `
+`]);
+function separatorWidth(text, index) {
+  const char = text[index];
+  if (char === "&" || char === "|")
+    return text[index + 1] === char ? 2 : 1;
+  return char === ";" || char === `
+` ? 1 : 0;
+}
+var ANY_SEPARATOR = /\s*(?:&&|\|\||[;|&\n])\s*/;
 var HEREDOC = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/g;
 function withoutHeredocBodies(command) {
   const kept = [];
