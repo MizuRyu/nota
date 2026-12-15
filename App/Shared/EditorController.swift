@@ -109,6 +109,11 @@ final class EditorController: NSObject {
             if title != shown { changes.append((range, title)) }
         }
         guard !changes.isEmpty else { return }
+        #if os(macOS)
+        // why: 取り消しの記録を通さずに置換すると、記録の範囲が本文とずれ、取り消しが入力と別の文字を消す
+        guard textView.shouldChangeText(inRanges: changes.map { NSValue(range: $0.range) },
+                                        replacementStrings: changes.map(\.title)) else { return }
+        #endif
         styling = true
         defer { styling = false }
         var selected = currentSelection(in: textView)
@@ -121,6 +126,10 @@ final class EditorController: NSObject {
         }
         storage.endEditing()
         textView.selectedRange = selected
+        #if os(macOS)
+        // 変更の通知の間は styling なので、didEdit は保存しない
+        textView.didChangeText()
+        #endif
     }
 
     private func observeLinkTargets() {

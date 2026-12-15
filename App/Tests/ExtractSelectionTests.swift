@@ -172,4 +172,38 @@ struct ExtractSelectionTests {
         textView.showExtractButton()
         #expect(textView.extractButton == nil)
     }
+
+    @Test func undoAfterTheLinkTitleFollowsTheChildRemovesOnlyTheTypedText() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory)
+        let child = NoteID()
+        _ = try await store.save(Body([.text("子")]), for: child, basedOn: nil)
+        let (_, _, controller, textView) = try await openEditor(
+            showing: Body([.text("前 "), .link(text: "子", url: NoteLink.url(for: child)), .text(" 後")]), in: store)
+        // 取り消しの記録はウィンドウの UndoManager に入る。画面に出さず、前面にもしない
+        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 320, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = textView
+        textView.allowsUndo = true
+        let undo = try #require(textView.undoManager)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        textView.setSelectedRange(NSRange(location: textView.string.utf16.count, length: 0))
+        textView.insertText("追記", replacementRange: NSRange(location: NSNotFound, length: 0))
+        undo.endUndoGrouping()
+
+        // エージェントや同期が、開いている親の画面の外で子メモのタイトルを変える。アプリでは差し替えをイベントの単位で記録する
+        let revision = try #require(try await store.note(child)).revision
+        _ = try await store.save(Body([.text("長くなった子のタイトル")]), for: child, basedOn: revision)
+        undo.beginUndoGrouping()
+        await controller.library.syncDidApply()
+        for _ in 0..<50 where !textView.string.contains("長くなった") { await Task.yield() }
+        undo.endUndoGrouping()
+        #expect(textView.string == "前 長くなった子のタイトル 後追記")
+
+        while undo.canUndo && textView.string.hasSuffix("追記") { undo.undo() }
+        #expect(textView.string.hasSuffix(" 後"), "入力した文字だけを取り消し、リンクの表示名を壊さない")
+        #expect(!textView.string.contains("長くなった") || textView.string == "前 長くなった子のタイトル 後")
+        withExtendedLifetime(window) {}
+    }
 }
