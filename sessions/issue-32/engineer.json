@@ -6,14 +6,14 @@
     },
     {
       "role": "user",
-      "content": "Issue #32: UI (B): リンク描画/クリック・親へ戻るボタン・一覧の親表示\n**Labels:** atomaton/sub-issue, atomaton/launched\n**Sub-issue of:** #20\n\n親: #20（さらに上は #11）。前提: コア #17 が親ブランチにある（Note.parentID、Body.extract、リンクタイトル解決関数）。兄弟 (A)（切り出しコマンド実行）とは独立で並行可。\n\n## 先に読む\n`App/Shared/BodyText.swift`、`Library.swift`、`NoteRow.swift`、`App/Shared/EditorController.swift`、`App/macOS/NoteText.swift`、`App/iOS/NoteText.swift`、`App/macOS/LibraryView.swift`、`App/Tests/BodyTextTests.swift`、`docs/design/extract.md`、`docs/design/ui-verification.md`。\n\n## スコープ（決定済み）\n- `BodyText.attributedString` は `nota://notes/` リンクを現在のタイトル（無ければ本文先頭 20 文字）に差し替えて描画。解決不能（削除済み・未同期）は保存済み `text`。`body(from:)` は解決後タイトルを保存する。リンクは原子的で、入力で `normalize` が壊さないこと。タイトル変更への追従は再描画で反映される経路を用意（開いている別メモにも反映）。\n- リンククリック: macOS は `NSTextViewDelegate.clickedOnLink`、iOS は `shouldInteractWith` で `nota://notes/` を捕まえ該当メモを開く（現状ハンドラなし）。\n- 子メモの編集画面の上部に「↩ 親: <タイトル>」ボタン（押すと親を選択）。親が削除済みなら灰色で「削除済み」、戻る導線なし。親が不在なら「見つかりません」。クラッシュしない。\n- 一覧 `NoteRow`: `parent_id` を持つ行に小さな矢印アイコンと「<親のタイトル>から」。解決できないときは「別のメモから」。\n\n## 受け入れ条件\n- `App/Tests` に、リンクのタイトル解決表示と atomicity、親ボタン/一覧表示のロジックのテスト（既存テスト手法に従う。UI 検証は `docs/design/ui-verification.md`）。\n- macOS の xcodebuild ビルド・テストが通る（`scripts/ci-macos.sh` 相当）。\n\n## この issue を閉じる条件\nこの issue の PR が親ブランチ（#20 のブランチ）へ merge され、その head で上記テストを含む macOS ビルド・テストが CI で通っていること。",
+      "content": "Issue #32: UI (B): リンク描画/クリック・親へ戻るボタン・一覧の親表示\n**Labels:** atomaton/waiting-for-person, atomaton/sub-issue, atomaton/launched\n**Sub-issue of:** #20\n\n親: #20（さらに上は #11）。前提: コア #17 が親ブランチにある（Note.parentID、Body.extract、リンクタイトル解決関数）。兄弟 (A)（切り出しコマンド実行）とは独立で並行可。\n\n## 先に読む\n`App/Shared/BodyText.swift`、`Library.swift`、`NoteRow.swift`、`App/Shared/EditorController.swift`、`App/macOS/NoteText.swift`、`App/iOS/NoteText.swift`、`App/macOS/LibraryView.swift`、`App/Tests/BodyTextTests.swift`、`docs/design/extract.md`、`docs/design/ui-verification.md`。\n\n## スコープ（決定済み）\n- `BodyText.attributedString` は `nota://notes/` リンクを現在のタイトル（無ければ本文先頭 20 文字）に差し替えて描画。解決不能（削除済み・未同期）は保存済み `text`。`body(from:)` は解決後タイトルを保存する。リンクは原子的で、入力で `normalize` が壊さないこと。タイトル変更への追従は再描画で反映される経路を用意（開いている別メモにも反映）。\n- リンククリック: macOS は `NSTextViewDelegate.clickedOnLink`、iOS は `shouldInteractWith` で `nota://notes/` を捕まえ該当メモを開く（現状ハンドラなし）。\n- 子メモの編集画面の上部に「↩ 親: <タイトル>」ボタン（押すと親を選択）。親が削除済みなら灰色で「削除済み」、戻る導線なし。親が不在なら「見つかりません」。クラッシュしない。\n- 一覧 `NoteRow`: `parent_id` を持つ行に小さな矢印アイコンと「<親のタイトル>から」。解決できないときは「別のメモから」。\n\n## 受け入れ条件\n- `App/Tests` に、リンクのタイトル解決表示と atomicity、親ボタン/一覧表示のロジックのテスト（既存テスト手法に従う。UI 検証は `docs/design/ui-verification.md`）。\n- macOS の xcodebuild ビルド・テストが通る（`scripts/ci-macos.sh` 相当）。\n\n## この issue を閉じる条件\nこの issue の PR が親ブランチ（#20 のブランチ）へ merge され、その head で上記テストを含む macOS ビルド・テストが CI で通っていること。",
       "atoma_metadata": {
-        "author": "github-actions[bot]",
-        "created_at": "2026-12-14T13:51:02Z",
+        "source": "github",
+        "layer": "github-context",
         "event_type": "issue_opened",
         "id": "issue-32",
-        "layer": "github-context",
-        "source": "github"
+        "author": "github-actions[bot]",
+        "created_at": "2026-12-14T13:51:02Z"
       }
     },
     {
@@ -32,13 +32,41 @@
         "github_comment_id": 7701187455,
         "agent": "engineer"
       }
+    },
+    {
+      "role": "user",
+      "content": "#32 is still blocked, and I can't unblock it from this run. I made no changes.\n\n- **Where the core is:** The #17 work is on `atomaton/issue-11` (head `16653a6`). `atomaton/issue-20` doesn't exist.\n- **Why #32 was cut from `main`:** A sub-issue's branch is cut from its parent's. #20 has no branch because it has made no commits, so #32 fell back to `main`. `main` has none of the #17 work.\n- **What I can't do:** I have no tool that creates a branch or cuts one from another. `merge_base_into_branch` merges `main` into `main`, and raw `git fetch` is blocked.\n- **Why I'm not building on `main`:** I would have to invent `Note.parentID`, `Body.extract` and the link-title resolver. They would collide with the real ones.\n\n@MizuRyu, one of these needs doing by hand:\n\n1. **Preferred:** create `atomaton/issue-20` from `atomaton/issue-11`. Then re-dispatch #32, and #31 too, since it has the same problem. Both will then be cut from a branch that holds the core.\n2. **Alternative:** merge `atomaton/issue-11` into `main`, or confirm another place the core landed. This delivers #11's work early.\n\nIf I hear nothing, I'll assume option 1 and retry #32 once `atomaton/issue-20` exists.\n\n\n---\n_Tokens: 116291 total (115141 prompt + 1150 completion, 110132 of the prompt cached)_\n_run by [atomaton](https://github.com/MizuRyu/nota/actions/runs/49302019071) · [metrics](https://github.com/MizuRyu/nota/blob/atomaton-data/metrics/report.md) · [dashboard](https://github.com/MizuRyu/nota/blob/atomaton-dashboard/index.html)_",
+      "atoma_metadata": {
+        "source": "github",
+        "layer": "github-context",
+        "event_type": "issue_comment",
+        "id": 7701232370,
+        "author": "github-actions[bot]",
+        "created_at": "2026-12-14T13:53:55Z"
+      }
+    },
+    {
+      "role": "user",
+      "content": "/engineer\n土台ブランチ `atomaton/issue-20` を `atomaton/issue-11`（#23 のコア・#35 の書き出し/MCP・#36 の同期を含む、head `548e868`）から作成しました。このブランチを基点に作業を再開してください。",
+      "atoma_metadata": {
+        "source": "github",
+        "layer": "github-context",
+        "event_type": "issue_comment",
+        "id": 7732092655,
+        "author": "MizuRyu",
+        "created_at": "2026-12-15T10:42:16Z"
+      }
+    },
+    {
+      "role": "user",
+      "content": "The people you may call in your closing message: @MizuRyu. @MizuRyu is the one this work belongs to.\n\nA closing message calls at most one thing: one agent, as a line holding nothing but `/name`; or one of those people, as a single `@login`; or nobody, and the machinery tells the person this work belongs to. A mention of one of them is a call — write one only when you are handing the work to them. Two calls, an agent and a person or two of either, are refused: the message is posted with its mentions left as text, nothing in it is started, and the machinery makes the call itself."
     }
   ],
   "metadata": {
     "github_context": {
       "agent": "engineer",
-      "event_count": 1,
-      "snapshot_hash": "a6f7b6781f38dfddcc462a63973eca1ec1a2d0c4bb5ed406df9694bf788404de",
+      "event_count": 3,
+      "snapshot_hash": "0ea1e21e7fb115e538a2898417abd80c057033ab6472ea35b2e000844e5b3102",
       "version": 1,
       "type": "issue",
       "session_number": "32"
