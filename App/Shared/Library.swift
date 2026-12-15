@@ -73,6 +73,15 @@ final class Library {
         selection = id
     }
 
+    /// `parent` から切り出したメモを `body` で作成する。保存のコミットの完了を待ち、失敗を投げる。選択は変えない
+    func newChildNote(of parent: NoteID, body: Body) async throws -> NoteID {
+        let id = NoteID()
+        try await enqueue { store in
+            _ = try await store.save(body, for: id, basedOn: nil, parentID: parent)
+        }.value
+        return id
+    }
+
     /// 全書式を確認できるビューワーサンプルメモを作成して選択する
     func newSampleNote() async throws {
         flush()
