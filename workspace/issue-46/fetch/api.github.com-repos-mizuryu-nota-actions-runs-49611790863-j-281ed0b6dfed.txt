@@ -1,0 +1,914 @@
+{
+  "total_count": 15,
+  "jobs": [
+    {
+      "id": 152782816699,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkpDFuw",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152782816699",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152782816699",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-15T18:11:36Z",
+      "started_at": "2026-12-15T18:11:39Z",
+      "completed_at": "2026-12-15T18:11:45Z",
+      "name": "plan-checks",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-15T18:11:39Z",
+          "completed_at": "2026-12-15T18:11:40Z"
+        },
+        {
+          "name": "Checkout the default branch, which decides what runs",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-15T18:11:40Z",
+          "completed_at": "2026-12-15T18:11:41Z"
+        },
+        {
+          "name": "Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-15T18:11:41Z",
+          "completed_at": "2026-12-15T18:11:43Z"
+        },
+        {
+          "name": "Read `checks`",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-15T18:11:43Z",
+          "completed_at": "2026-12-15T18:11:43Z"
+        },
+        {
+          "name": "Post Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-15T18:11:43Z",
+          "completed_at": "2026-12-15T18:11:43Z"
+        },
+        {
+          "name": "Post Checkout the default branch, which decides what runs",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-15T18:11:43Z",
+          "completed_at": "2026-12-15T18:11:43Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-15T18:11:43Z",
+          "completed_at": "2026-12-15T18:11:43Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152782816699",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000003622,
+      "runner_name": "GitHub Actions 1000003622",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 152782817429,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkpDIlQ",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152782817429",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152782817429",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-15T18:11:36Z",
+      "started_at": "2026-12-15T18:11:39Z",
+      "completed_at": "2026-12-15T18:11:58Z",
+      "name": "atomaton-tools",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-15T18:11:40Z",
+          "completed_at": "2026-12-15T18:11:43Z"
+        },
+        {
+          "name": "Checkout the pull request, as the tree under test",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-15T18:11:43Z",
+          "completed_at": "2026-12-15T18:11:47Z"
+        },
+        {
+          "name": "Checkout the delivery machinery from the default branch",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-15T18:11:47Z",
+          "completed_at": "2026-12-15T18:11:48Z"
+        },
+        {
+          "name": "Move the machinery out of the work tree",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-15T18:11:48Z",
+          "completed_at": "2026-12-15T18:11:48Z"
+        },
+        {
+          "name": "Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-15T18:11:48Z",
+          "completed_at": "2026-12-15T18:11:50Z"
+        },
+        {
+          "name": "Run configured environment setup",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-15T18:11:50Z",
+          "completed_at": "2026-12-15T18:11:51Z"
+        },
+        {
+          "name": "Install Atoma CLI",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-15T18:11:51Z",
+          "completed_at": "2026-12-15T18:11:51Z"
+        },
+        {
+          "name": "Check the tool servers against their guards",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-15T18:11:51Z",
+          "completed_at": "2026-12-15T18:11:54Z"
+        },
+        {
+          "name": "Run the end-to-end suite against the real CLI",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-15T18:11:54Z",
+          "completed_at": "2026-12-15T18:11:54Z"
+        },
+        {
+          "name": "Post Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 16,
+          "started_at": "2026-12-15T18:11:54Z",
+          "completed_at": "2026-12-15T18:11:54Z"
+        },
+        {
+          "name": "Post Checkout the delivery machinery from the default branch",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 17,
+          "started_at": "2026-12-15T18:11:54Z",
+          "completed_at": "2026-12-15T18:11:54Z"
+        },
+        {
+          "name": "Post Checkout the pull request, as the tree under test",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-15T18:11:54Z",
+          "completed_at": "2026-12-15T18:11:54Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-15T18:11:54Z",
+          "completed_at": "2026-12-15T18:11:54Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152782817429",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000003623,
+      "runner_name": "GitHub Actions 1000003623",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 152782936151,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkpKYVw",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152782936151",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152782936151",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-15T18:11:46Z",
+      "started_at": "2026-12-15T18:21:50Z",
+      "completed_at": "2026-12-15T18:25:01Z",
+      "name": "checks-w1 (macos-test)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-15T18:21:51Z",
+          "completed_at": "2026-12-15T18:21:52Z"
+        },
+        {
+          "name": "Checkout the pull request",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-15T18:21:52Z",
+          "completed_at": "2026-12-15T18:21:54Z"
+        },
+        {
+          "name": "Checkout the delivery machinery from the default branch",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-15T18:21:54Z",
+          "completed_at": "2026-12-15T18:21:55Z"
+        },
+        {
+          "name": "Move the machinery out of the work tree",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-15T18:21:55Z",
+          "completed_at": "2026-12-15T18:21:55Z"
+        },
+        {
+          "name": "Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-15T18:21:55Z",
+          "completed_at": "2026-12-15T18:21:57Z"
+        },
+        {
+          "name": "Run configured environment setup",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-15T18:21:57Z",
+          "completed_at": "2026-12-15T18:21:57Z"
+        },
+        {
+          "name": "Run this check's commands",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 7,
+          "started_at": "2026-12-15T18:21:57Z",
+          "completed_at": "2026-12-15T18:24:54Z"
+        },
+        {
+          "name": "Post Setup Bun",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 12,
+          "started_at": "2026-12-15T18:24:54Z",
+          "completed_at": "2026-12-15T18:24:54Z"
+        },
+        {
+          "name": "Post Checkout the delivery machinery from the default branch",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-15T18:24:54Z",
+          "completed_at": "2026-12-15T18:24:55Z"
+        },
+        {
+          "name": "Post Checkout the pull request",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-15T18:24:55Z",
+          "completed_at": "2026-12-15T18:24:55Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-15T18:24:55Z",
+          "completed_at": "2026-12-15T18:24:59Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152782936151",
+      "labels": [
+        "macos-26"
+      ],
+      "runner_id": 1000003628,
+      "runner_name": "GitHub Actions 1000003628",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 152782936245,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkpKYtQ",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152782936245",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152782936245",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-15T18:11:46Z",
+      "started_at": "2026-12-15T18:11:48Z",
+      "completed_at": "2026-12-15T18:11:55Z",
+      "name": "checks-w1 (ui-lint)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-15T18:11:49Z",
+          "completed_at": "2026-12-15T18:11:50Z"
+        },
+        {
+          "name": "Checkout the pull request",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-15T18:11:50Z",
+          "completed_at": "2026-12-15T18:11:51Z"
+        },
+        {
+          "name": "Checkout the delivery machinery from the default branch",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-15T18:11:51Z",
+          "completed_at": "2026-12-15T18:11:51Z"
+        },
+        {
+          "name": "Move the machinery out of the work tree",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-15T18:11:51Z",
+          "completed_at": "2026-12-15T18:11:51Z"
+        },
+        {
+          "name": "Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-15T18:11:51Z",
+          "completed_at": "2026-12-15T18:11:52Z"
+        },
+        {
+          "name": "Run configured environment setup",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-15T18:11:52Z",
+          "completed_at": "2026-12-15T18:11:52Z"
+        },
+        {
+          "name": "Run this check's commands",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-15T18:11:52Z",
+          "completed_at": "2026-12-15T18:11:52Z"
+        },
+        {
+          "name": "Post Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-15T18:11:52Z",
+          "completed_at": "2026-12-15T18:11:53Z"
+        },
+        {
+          "name": "Post Checkout the delivery machinery from the default branch",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-15T18:11:53Z",
+          "completed_at": "2026-12-15T18:11:53Z"
+        },
+        {
+          "name": "Post Checkout the pull request",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-15T18:11:53Z",
+          "completed_at": "2026-12-15T18:11:53Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-15T18:11:53Z",
+          "completed_at": "2026-12-15T18:11:53Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152782936245",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000003625,
+      "runner_name": "GitHub Actions 1000003625",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 152782936718,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkpKajg",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152782936718",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152782936718",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-15T18:11:46Z",
+      "started_at": "2026-12-15T18:11:48Z",
+      "completed_at": "2026-12-15T18:11:58Z",
+      "name": "checks-w1 (secrets)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-15T18:11:49Z",
+          "completed_at": "2026-12-15T18:11:50Z"
+        },
+        {
+          "name": "Checkout the pull request",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-15T18:11:50Z",
+          "completed_at": "2026-12-15T18:11:51Z"
+        },
+        {
+          "name": "Checkout the delivery machinery from the default branch",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-15T18:11:51Z",
+          "completed_at": "2026-12-15T18:11:52Z"
+        },
+        {
+          "name": "Move the machinery out of the work tree",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-15T18:11:52Z",
+          "completed_at": "2026-12-15T18:11:52Z"
+        },
+        {
+          "name": "Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-15T18:11:52Z",
+          "completed_at": "2026-12-15T18:11:53Z"
+        },
+        {
+          "name": "Run configured environment setup",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-15T18:11:53Z",
+          "completed_at": "2026-12-15T18:11:53Z"
+        },
+        {
+          "name": "Run this check's commands",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-15T18:11:53Z",
+          "completed_at": "2026-12-15T18:11:56Z"
+        },
+        {
+          "name": "Post Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-15T18:11:56Z",
+          "completed_at": "2026-12-15T18:11:56Z"
+        },
+        {
+          "name": "Post Checkout the delivery machinery from the default branch",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-15T18:11:56Z",
+          "completed_at": "2026-12-15T18:11:56Z"
+        },
+        {
+          "name": "Post Checkout the pull request",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-15T18:11:56Z",
+          "completed_at": "2026-12-15T18:11:56Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-15T18:11:56Z",
+          "completed_at": "2026-12-15T18:11:56Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152782936718",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000003626,
+      "runner_name": "GitHub Actions 1000003626",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 152782941025,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkpKrYQ",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152782941025",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152782941025",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-15T18:11:46Z",
+      "started_at": "2026-12-15T18:11:46Z",
+      "completed_at": "2026-12-15T18:11:46Z",
+      "name": "credentialled-checks-w1 (${{ matrix.name }})",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152782941025",
+      "labels": [
+
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 152792833348,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkymdRA",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152792833348",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152792833348",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-15T18:25:02Z",
+      "started_at": "2026-12-15T18:25:02Z",
+      "completed_at": "2026-12-15T18:25:02Z",
+      "name": "checks-w2 (${{ matrix.name }})",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152792833348",
+      "labels": [
+
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 152792834940,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkymjfA",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152792834940",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152792834940",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-15T18:25:02Z",
+      "started_at": "2026-12-15T18:25:02Z",
+      "completed_at": "2026-12-15T18:25:02Z",
+      "name": "credentialled-checks-w2 (${{ matrix.name }})",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152792834940",
+      "labels": [
+
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 152792835136,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkymkQA",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152792835136",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152792835136",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-15T18:25:02Z",
+      "started_at": "2026-12-15T18:25:02Z",
+      "completed_at": "2026-12-15T18:25:02Z",
+      "name": "credentialled-checks-w3 (${{ matrix.name }})",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152792835136",
+      "labels": [
+
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 152792836313,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkymo2Q",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152792836313",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152792836313",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-15T18:25:02Z",
+      "started_at": "2026-12-15T18:25:02Z",
+      "completed_at": "2026-12-15T18:25:02Z",
+      "name": "checks-w3 (${{ matrix.name }})",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152792836313",
+      "labels": [
+
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 152792836784,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkymqsA",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152792836784",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152792836784",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-15T18:25:02Z",
+      "started_at": "2026-12-15T18:25:05Z",
+      "completed_at": "2026-12-15T18:25:14Z",
+      "name": "atomaton-check",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-15T18:25:06Z",
+          "completed_at": "2026-12-15T18:25:07Z"
+        },
+        {
+          "name": "Checkout the default branch, which holds the verdict",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-15T18:25:07Z",
+          "completed_at": "2026-12-15T18:25:09Z"
+        },
+        {
+          "name": "Setup Bun",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-15T18:25:09Z",
+          "completed_at": "2026-12-15T18:25:11Z"
+        },
+        {
+          "name": "Report the verdict of every check job",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 4,
+          "started_at": "2026-12-15T18:25:11Z",
+          "completed_at": "2026-12-15T18:25:11Z"
+        },
+        {
+          "name": "Post Setup Bun",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 7,
+          "started_at": "2026-12-15T18:25:11Z",
+          "completed_at": "2026-12-15T18:25:11Z"
+        },
+        {
+          "name": "Post Checkout the default branch, which holds the verdict",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-15T18:25:11Z",
+          "completed_at": "2026-12-15T18:25:11Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-15T18:25:11Z",
+          "completed_at": "2026-12-15T18:25:11Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152792836784",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000003629,
+      "runner_name": "GitHub Actions 1000003629",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 152792837354,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkyms6g",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152792837354",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152792837354",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-15T18:25:02Z",
+      "started_at": "2026-12-15T18:25:02Z",
+      "completed_at": "2026-12-15T18:25:02Z",
+      "name": "credentialled-checks-w4 (${{ matrix.name }})",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152792837354",
+      "labels": [
+
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 152792837694,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkymuPg",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152792837694",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152792837694",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-15T18:25:02Z",
+      "started_at": "2026-12-15T18:25:02Z",
+      "completed_at": "2026-12-15T18:25:02Z",
+      "name": "checks-w4 (${{ matrix.name }})",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152792837694",
+      "labels": [
+
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 152792839028,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkymzdA",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152792839028",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152792839028",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-15T18:25:02Z",
+      "started_at": "2026-12-15T18:25:02Z",
+      "completed_at": "2026-12-15T18:25:02Z",
+      "name": "checks-w5 (${{ matrix.name }})",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152792839028",
+      "labels": [
+
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 152792839340,
+      "run_id": 49611790863,
+      "workflow_name": "Atomaton Check on f04ef6f3dc05a64293e14735fb2eeda98ccad538",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MizuRyu/nota/actions/runs/49611790863",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWCl1Rc8AAAAjkym0rA",
+      "head_sha": "c05daf17a169407cd7c93193d2808a6ff47f616e",
+      "url": "https://api.github.com/repos/MizuRyu/nota/actions/jobs/152792839340",
+      "html_url": "https://github.com/MizuRyu/nota/actions/runs/49611790863/job/152792839340",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-15T18:25:02Z",
+      "started_at": "2026-12-15T18:25:02Z",
+      "completed_at": "2026-12-15T18:25:02Z",
+      "name": "credentialled-checks-w5 (${{ matrix.name }})",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/MizuRyu/nota/check-runs/152792839340",
+      "labels": [
+
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    }
+  ]
+}
