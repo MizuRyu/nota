@@ -418,6 +418,10 @@ private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
 
     override func paste(_ sender: Any?) {
         let board = UIPasteboard.general
+        if board.numberOfItems == 1, let string = board.string ?? board.url?.absoluteString,
+           let controller = delegate as? EditorController, controller.pasteLink(string, in: self) {
+            return
+        }
         if board.numberOfItems == 1, board.hasStrings,
            BodyText.prefersPlainPaste(types: board.types,
                                       html: board.data(forPasteboardType: UTType.html.identifier).flatMap { String(decoding: $0, as: UTF8.self) }),
@@ -445,6 +449,32 @@ extension EditorController: UITextViewDelegate {
             return false
         }
         return true
+    }
+
+    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        let index = range.location
+        guard let target = linkTarget(at: index, in: textView) ?? (range.length == 0 ? linkTarget(at: index - 1, in: textView) : nil) else {
+            return UIMenu(children: suggestedActions)
+        }
+        let edit = UIAction(title: "リンクの表示名を編集", image: UIImage(systemName: "pencil")) { [weak self, weak textView] _ in
+            guard let self, let textView else { return }
+            self.promptLinkTitle(for: target, in: textView)
+        }
+        return UIMenu(children: [edit] + suggestedActions)
+    }
+
+    private func promptLinkTitle(for target: (range: NSRange, text: String, url: URL), in textView: UITextView) {
+        let alert = UIAlertController(title: "リンクの表示名", message: "\(target.url.absoluteString)\n空にすると URL を表示します。",
+                                      preferredStyle: .alert)
+        alert.addTextField { $0.text = target.text }
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self, weak textView] _ in
+            guard let self, let textView else { return }
+            self.setLinkTitle(alert.textFields?.first?.text ?? "", at: target.range, in: textView)
+        })
+        var presenter = textView.window?.rootViewController
+        while let presented = presenter?.presentedViewController { presenter = presented }
+        presenter?.present(alert, animated: true)
     }
 
     func textViewDidChange(_ textView: UITextView) {

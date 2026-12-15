@@ -455,6 +455,50 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
         return NSRect(x: viewRect.minX, y: viewRect.minY, width: max(2, viewRect.width), height: max(16, viewRect.height))
     }
 
+    override func paste(_ sender: Any?) {
+        if let items = NSPasteboard.general.pasteboardItems, items.count == 1,
+           let string = items[0].string(forType: .string),
+           let controller = delegate as? EditorController, controller.pasteLink(string, in: self) {
+            return
+        }
+        super.paste(sender)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        guard let controller = delegate as? EditorController,
+              let target = controller.linkTarget(at: index, in: self) else { return menu }
+        let item = NSMenuItem(title: "リンクの表示名を編集…", action: #selector(editLinkTitle(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = NSValue(range: target.range)
+        menu?.insertItem(item, at: 0)
+        menu?.insertItem(.separator(), at: 1)
+        return menu
+    }
+
+    @objc private func editLinkTitle(_ sender: NSMenuItem) {
+        guard let range = (sender.representedObject as? NSValue)?.rangeValue,
+              let controller = delegate as? EditorController,
+              let target = controller.linkTarget(at: range.location, in: self), let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "リンクの表示名"
+        alert.informativeText = "\(target.url.absoluteString)\n空にすると URL を表示します。"
+        let field = NSTextField(string: target.text)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "キャンセル")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                controller.setLinkTitle(field.stringValue, at: range, in: self)
+            }
+        }
+        alert.window.initialFirstResponder = field
+    }
+
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         // リッチ版が見出し記号を除去していても、同じ項目のプレーン版には原文が残る。
         if let items = board.pasteboardItems, items.count == 1, let item = items.first,

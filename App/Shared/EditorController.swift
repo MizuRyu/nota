@@ -35,6 +35,9 @@ final class EditorController: NSObject {
     private var seen: Set<NSTextAttachment> = []
     private var activeLines: NSRange?
     private var styling = false
+    private var lastLength = 0
+    /// X のポストの表示テキストを取得する。テストでスタブに差し替える
+    var linkTitle: (XPost, URL) async -> String? = { post, url in await LinkText.oEmbedTitle(for: post, original: url) }
 
     private var startStyle: NoteStartStyle {
         settings?.startStyle ?? .title
@@ -127,6 +130,10 @@ final class EditorController: NSObject {
         styling = true
         defer { styling = false }
         let storage = storage(of: textView)
+        // why: 取り消しや削除で再び `[別名](URL)` の形になった文字列を、ユーザーの意図に反して変換し直さない
+        let grew = storage.length > lastLength
+        lastLength = storage.length
+        if grew { convertMarkdownLink(in: storage, textView: textView) }
         let selection = selection(in: textView)
         activeLines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
         storage.beginEditing()
@@ -214,6 +221,106 @@ final class EditorController: NSObject {
         guard let data, !data.isEmpty else { return false }
         onImageClick?(data)
         return true
+    }
+
+    // MARK: - リンク
+
+    /// 貼り付けた文字列が X のポスト URL なら、名前付きリンクとして挿入して true を返す。
+    /// 続けて oEmbed の取得を始め、取得できたときだけ表示テキストを差し替える
+    func pasteLink(_ string: String, in textView: PlatformTextView) -> Bool {
+        guard !isComposing(textView) else { return false }
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains(where: \.isWhitespace), let url = URL(string: trimmed), let post = XPost(url) else { return false }
+        let title = post.defaultTitle
+        let linked = BodyText.linkString(text: title, url: url)
+        let range = currentSelection(in: textView)
+        replace(range, with: linked, selection: NSRange(location: range.location + linked.length, length: 0), in: textView)
+        let fetch = linkTitle
+        Task { [weak self] in
+            guard let fetched = await fetch(post, url) else { return }
+            self?.retitleLink(from: title, to: fetched, url: url)
+        }
+        return true
+    }
+
+    /// 取得の間にユーザーが編集・削除したリンクは、元の文字列のままのときだけ差し替える
+    private func retitleLink(from old: String, to new: String, url: URL) {
+        guard let textView, !isComposing(textView) else { return }
+        var found: NSRange?
+        let storage = storage(of: textView)
+        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            if found == nil, (value as? URL) == url, (storage.string as NSString).substring(with: range) == old {
+                found = range
+                stop.pointee = true
+            }
+        }
+        guard let found else { return }
+        setLinkTitle(new, at: found, in: textView)
+    }
+
+    /// 位置にあるリンクの範囲・表示テキスト・URL
+    func linkTarget(at index: Int, in textView: PlatformTextView) -> (range: NSRange, text: String, url: URL)? {
+        let storage = storage(of: textView)
+        guard index >= 0, index < storage.length else { return nil }
+        var range = NSRange(location: 0, length: 0)
+        guard let url = storage.attribute(.link, at: index, longestEffectiveRange: &range,
+                                          in: NSRange(location: 0, length: storage.length)) as? URL else { return nil }
+        return (range, (storage.string as NSString).substring(with: range), url)
+    }
+
+    /// リンクの表示テキスト（別名）を変える。空にした場合は URL 文字列になる
+    func setLinkTitle(_ title: String, at range: NSRange, in textView: PlatformTextView) {
+        guard !isComposing(textView), let target = linkTarget(at: range.location, in: textView), target.range == range else { return }
+        let linked = BodyText.linkString(text: title.trimmingCharacters(in: .whitespacesAndNewlines), url: target.url)
+        let selection = shifted(currentSelection(in: textView), replacing: range, withLength: linked.length)
+        replace(range, with: linked, selection: selection, in: textView)
+    }
+
+    /// カーソル直前の `[別名](URL)` を `.link(text:url:)` の表示に置き換える。貼り付けも入力もここを通る
+    private func convertMarkdownLink(in storage: NSTextStorage, textView: PlatformTextView) {
+        let caret = currentSelection(in: textView)
+        let string = storage.string as NSString
+        guard caret.length == 0, caret.location > 0, caret.location <= string.length,
+              string.character(at: caret.location - 1) == 0x29 else { return } // ")"
+        let lineStart = string.lineRange(for: NSRange(location: caret.location - 1, length: 0)).location
+        let line = string.substring(with: NSRange(location: lineStart, length: caret.location - lineStart))
+        guard let open = line.range(of: "[", options: .backwards),
+              let link = LinkText.markdownLink(String(line[open.lowerBound...])) else { return }
+        let start = lineStart + (String(line[..<open.lowerBound]) as NSString).length
+        let linked = BodyText.linkString(text: link.text, url: link.url)
+        storage.replaceCharacters(in: NSRange(location: start, length: caret.location - start), with: linked)
+        setSelection(NSRange(location: start + linked.length, length: 0), in: textView)
+    }
+
+    private func shifted(_ selection: NSRange, replacing range: NSRange, withLength length: Int) -> NSRange {
+        if selection.location >= NSMaxRange(range) {
+            return NSRange(location: selection.location + length - range.length, length: selection.length)
+        }
+        if NSMaxRange(selection) <= range.location { return selection }
+        return NSRange(location: range.location + length, length: 0)
+    }
+
+    private func replace(_ range: NSRange, with string: NSAttributedString, selection: NSRange, in textView: PlatformTextView) {
+        let storage = storage(of: textView)
+        guard NSMaxRange(range) <= storage.length else { return }
+        #if os(macOS)
+        guard textView.shouldChangeText(in: range, replacementString: string.string) else { return }
+        storage.replaceCharacters(in: range, with: string)
+        textView.setSelectedRange(selection)
+        textView.didChangeText()
+        #else
+        storage.replaceCharacters(in: range, with: string)
+        textView.selectedRange = selection
+        didEdit(textView)
+        #endif
+    }
+
+    private func setSelection(_ range: NSRange, in textView: PlatformTextView) {
+        #if os(macOS)
+        textView.setSelectedRange(range)
+        #else
+        textView.selectedRange = range
+        #endif
     }
 
     // MARK: - クイックコマンド
@@ -436,6 +543,7 @@ final class EditorController: NSObject {
     private func show(_ body: Body, _ contents: [AttachmentID: (data: Data, typeIdentifier: String)],
                       in textView: PlatformTextView) {
         styling = true
+        defer { lastLength = storage(of: textView).length }
         storage(of: textView).setAttributedString(BodyText.attributedString(for: body, startStyle: startStyle, indentSpaces: indentSpaces,
                                                                             lineSpacing: lineSpacing, letterSpacing: letterSpacing) { contents[$0] })
         styling = false

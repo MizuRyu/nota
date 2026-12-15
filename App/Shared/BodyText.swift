@@ -381,10 +381,7 @@ enum BodyText {
             case .text(let text):
                 result.append(NSAttributedString(string: text, attributes: base))
             case .link(let text, let url):
-                var attributes = base
-                attributes[.link] = url
-                if URL(string: text)?.absoluteString == url.absoluteString { attributes[detectedLink] = true }
-                result.append(NSAttributedString(string: text, attributes: attributes))
+                result.append(linkString(text: text, url: url))
             case .image(let id):
                 let image = NSMutableAttributedString(attachment: ImageAttachment(id: id, content: content(id)))
                 image.addAttributes(base, range: NSRange(location: 0, length: image.length))
@@ -393,6 +390,16 @@ enum BodyText {
         }
         decorate(result, startStyle: startStyle, indentSpaces: indentSpaces, lineSpacing: lineSpacing, letterSpacing: letterSpacing)
         return result
+    }
+
+    /// 本文の `.link(text:url:)` の表示と同じ属性の文字列。表示テキストが URL そのものなら入力した URL として扱う。
+    /// 空の表示テキストは `Body.init` の正規化と同じく URL 文字列にする
+    static func linkString(text: String, url: URL) -> NSAttributedString {
+        let text = text.isEmpty ? url.absoluteString : text
+        var attributes = baseAttributes
+        attributes[.link] = url
+        if URL(string: text)?.absoluteString == url.absoluteString { attributes[detectedLink] = true }
+        return NSAttributedString(string: text, attributes: attributes)
     }
 
     /// 取り込み前の添付は本文に含めない
