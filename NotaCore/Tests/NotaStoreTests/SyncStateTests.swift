@@ -173,13 +173,18 @@ struct SyncStateTests {
         let store = try workspace.open()
         let migrated = try await savedNote(id, in: store)
         #expect(migrated.revision == revision && migrated.body == .empty)
-        #expect(!migrated.isPinned && migrated.folder == nil && migrated.agentFlag == nil)
+        #expect(!migrated.isPinned && migrated.folder == nil && migrated.agentFlag == nil
+                && migrated.agentStatus == nil && migrated.sessionLink == nil)
         try await store.updateMetadata(for: id, isPinned: true, folder: "仕事", agentFlag: "memo-night", at: date)
         let sent = try await acceptSend(of: id, in: store)
         #expect(sent.revision != revision && sent.modifiedAt == migrated.modifiedAt)
         _ = try await store.save(text("編集"), for: id, basedOn: sent.revision)
         let edited = try await savedNote(id, in: workspace.open())
         #expect(edited.isPinned && edited.folder == "仕事" && edited.agentFlag == "memo-night")
+        try await store.updateMetadata(for: id, agentStatus: .some(.working), sessionLink: .some("https://example.com/s/1"))
+        _ = try await store.save(text("再編集"), for: id, basedOn: savedNote(id, in: store).revision)
+        let kept = try await savedNote(id, in: store)
+        #expect(kept.agentStatus == .working && kept.sessionLink == "https://example.com/s/1")
         try await store.updateMetadata(for: id, folder: .some(nil), agentFlag: .some(nil))
         let cleared = try await savedNote(id, in: store)
         #expect(cleared.isPinned && cleared.folder == nil && cleared.agentFlag == nil)
@@ -190,15 +195,15 @@ struct SyncStateTests {
         _ = try workspace.open()
         do {
             let database = try Database(path: workspace.database.path)
-            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 4)
+            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 5)
             let tables = try database.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
             #expect(tables.compactMap(\.first?.text) == ["agent_request", "attachment", "meta", "note", "sent_revision", "sync_record"])
-            try database.execute("PRAGMA user_version = 5")
+            try database.execute("PRAGMA user_version = 6")
         }
         let before = try Data(contentsOf: workspace.database)
 
         let error = #expect(throws: StoreError.self) { try workspace.open() }
-        guard case .newerSchema(found: 5)? = error else {
+        guard case .newerSchema(found: 6)? = error else {
             Issue.record("newerSchema にならない: \(String(describing: error))")
             return
         }

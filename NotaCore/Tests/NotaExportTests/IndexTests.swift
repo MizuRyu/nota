@@ -16,7 +16,7 @@ struct IndexTests {
         _ = try await workspace.export(from: store)
         let saved = try #require(try await store.note(id))
         #expect(try workspace.query(sql) == [["1", folder, "memo-night", saved.revision.description]])
-        #expect(try workspace.query("SELECT value FROM meta WHERE key = 'schema_version'") == [["4"]])
+        #expect(try workspace.query("SELECT value FROM meta WHERE key = 'schema_version'") == [["5"]])
         let path = "notes/\(id).md"
         #expect(try workspace.contents(of: path).contains("revision: \(saved.revision)\n"))
         #expect(try workspace.contents(of: path).contains("pinned: true\nfolder: \"仕事: #1\\n別部署\"\nagent_flag: \"memo-night\"\n"))
@@ -26,6 +26,22 @@ struct IndexTests {
         #expect(try workspace.query(sql) == [["0", nil, nil, clearedNote.revision.description]])
         let cleared = try workspace.contents(of: path)
         for key in ["pinned:", "folder:", "agent_flag:"] { #expect(!cleared.contains(key)) }
+    }
+
+    @Test func statusAndLinkAreExportedIndependentlyOfTheLabel() async throws {
+        let store = try workspace.open(), id = NoteID()
+        _ = try await store.save(text("検索対象"), for: id, basedOn: nil)
+        try await store.updateMetadata(for: id, agentStatus: .some(.needsAnswer), sessionLink: .some("https://example.com/s/1"))
+        let sql = "SELECT agent_flag, agent_status, session_link FROM note"
+        _ = try await workspace.export(from: store)
+        #expect(try workspace.query(sql) == [[nil, "needs_answer", "https://example.com/s/1"]])
+        let path = "notes/\(id).md"
+        #expect(try workspace.contents(of: path).contains("agent_status: needs_answer\nsession_link: \"https://example.com/s/1\"\n"))
+        try await store.updateMetadata(for: id, agentStatus: .some(nil), sessionLink: .some(nil))
+        _ = try await workspace.export(from: store)
+        #expect(try workspace.query(sql) == [[nil, nil, nil]])
+        let cleared = try workspace.contents(of: path)
+        for key in ["agent_status:", "session_link:"] { #expect(!cleared.contains(key)) }
     }
 
     @Test("E10 別の SQLite の接続が index.sqlite を読み取り専用で開き、3 文字以上の日本語の検索語で note_fts から、2 文字の検索語で instr から、メモの ID と Markdown のパスを取得できる。パスのファイルが存在する")

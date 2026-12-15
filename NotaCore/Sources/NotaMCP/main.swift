@@ -16,12 +16,13 @@ private struct MCPErrorPayload: Error {
 }
 
 /// 索引の形式。読み取りに必要な `note` の列
-private let schemaVersion = "4"
+private let schemaVersion = "5"
 private let requiredColumns: Set<String> = [
-    "id", "path", "title", "body", "created", "modified", "conflict_of", "is_pinned", "folder", "agent_flag", "revision", "parent_id",
+    "id", "path", "title", "body", "created", "modified", "conflict_of", "is_pinned", "folder", "agent_flag", "revision",
+    "agent_status", "session_link", "parent_id",
 ]
 private let requiredEdgeColumns: Set<String> = ["src_id", "dst_id", "kind"]
-private let summaryColumns = "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, revision, parent_id"
+private let summaryColumns = "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, revision, agent_status, session_link, parent_id"
 
 private enum Binding {
     case text(String)
@@ -213,7 +214,9 @@ private final class ExportReader {
             "is_pinned": sqlite3_column_int64(stmt, 5) != 0,
             "folder": text(stmt, 6) ?? NSNull(),
             "agent_flag": text(stmt, 7) ?? NSNull(),
-            "parent_id": text(stmt, 9) ?? NSNull(),
+            "agent_status": text(stmt, 9) ?? NSNull(),
+            "session_link": text(stmt, 10) ?? NSNull(),
+            "parent_id": text(stmt, 11) ?? NSNull(),
             "uri": "nota://notes/\(id)",
         ]
     }
@@ -331,7 +334,7 @@ private final class ExportReader {
             guard exists else { throw MCPErrorPayload(code: "NOT_FOUND", message: "指定されたメモが見つかりません。", retryable: false) }
         }) { stmt in
             var item = self.summary(from: stmt)
-            item["relations"] = (text(stmt, 10) ?? "").split(separator: ",").map(String.init).sorted()
+            item["relations"] = (text(stmt, 12) ?? "").split(separator: ",").map(String.init).sorted()
             return item
         }
     }
@@ -363,7 +366,7 @@ private final class ExportReader {
         try withIndex { db, exportedAt, rootDescriptor in
             var row: (summary: [String: Any], path: String?)?
             try query(db, "SELECT \(summaryColumns), path FROM note WHERE id = ?", [.text(id)]) { stmt in
-                row = (summary(from: stmt), text(stmt, 10))
+                row = (summary(from: stmt), text(stmt, 12))
             }
             guard let row else { return .missing }
             guard row.path == "notes/\(id).md" else { throw denied("不正なパス参照を拒否しました。") }
@@ -419,6 +422,10 @@ private let noteSummarySchema: [String: Any] = [
         "is_pinned": ["type": "boolean"],
         "folder": nullableStringSchema,
         "agent_flag": nullableStringSchema,
+        "agent_status": [
+            "type": ["string", "null"], "enum": ["investigating", "working", "needs_answer", "done", NSNull()],
+        ] as [String: Any],
+        "session_link": nullableStringSchema,
         "parent_id": [
             "type": ["string", "null"], "format": "uuid",
             "description": "切り出し元のメモの ID。切り出されたメモでなければ null。",
@@ -601,6 +608,19 @@ private let writeToolDefinitions: [[String: Any]] = [
               required: ["request_id", "id", "base_revision", "text"],
               properties: ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema,
                            "text": ["type": "string", "minLength": 1]]),
+    [
+        "name": "nota_set_status",
+        "description": "メモの対応状況（investigating / working / needs_answer / done）とセッションリンクを更新する。対応を始めるときと終えるときに呼ぶ。status は空文字列か null で解除。link は省略すると変更せず、null で解除。ラベル（agent_flag）には影響しない。",
+        "inputSchema": [
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["request_id", "id", "base_revision", "status"],
+            "properties": ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema,
+                           "status": ["type": ["string", "null"], "enum": ["investigating", "working", "needs_answer", "done", "", NSNull()]],
+                           "link": ["type": ["string", "null"], "description": "セッションを指す URL。"]] as [String: Any],
+        ] as [String: Any],
+        "outputSchema": writeOutputSchema,
+    ],
     [
         "name": "nota_set_metadata",
         "description": "base_revision が現在の版と一致する場合だけ、ピン留め・フォルダ・agent_flag を一括更新する。null は解除。",

@@ -114,6 +114,49 @@ struct AgentWriteTests {
         #expect(try await store.note(id) == after)
     }
 
+    @Test func setStatusStoresStatusAndLinkIndependentlyOfTheLabel() async throws {
+        let store = try workspace.open()
+        let created = try await create("対応", in: store, agentFlag: "label1")
+        let link = "https://example.com/s/1"
+
+        let started = try await store.perform(
+            .setStatus(id: created.id, baseRevision: created.revision, status: .some(.working), link: .some(link)),
+            requestID: UUID())
+        var note = try await savedNote(created.id, in: store)
+        #expect(started.status == .saved && note.agentStatus == .working && note.sessionLink == link && note.agentFlag == "label1")
+        #expect(try await store.pendingItems() == [.note(created.id)])
+
+        // link を省略すると変更しない。同じ値は版を進めない
+        let same = try await store.perform(
+            .setStatus(id: created.id, baseRevision: started.revision, status: .some(.working), link: nil), requestID: UUID())
+        #expect(same.status == .unchanged && same.revision == started.revision)
+
+        let done = try await store.perform(
+            .setStatus(id: created.id, baseRevision: started.revision, status: .some(.done), link: nil), requestID: UUID())
+        note = try await savedNote(created.id, in: store)
+        #expect(done.status == .saved && note.agentStatus == .done && note.sessionLink == link)
+
+        let cleared = try await store.perform(
+            .setStatus(id: created.id, baseRevision: done.revision, status: .some(nil), link: .some(nil)), requestID: UUID())
+        note = try await savedNote(created.id, in: store)
+        #expect(cleared.status == .saved && note.agentStatus == nil && note.sessionLink == nil && note.agentFlag == "label1")
+
+        await #expect(throws: AgentWriteError.revisionConflict) {
+            try await store.perform(.setStatus(id: created.id, baseRevision: started.revision, status: .some(.done), link: nil),
+                                    requestID: UUID())
+        }
+    }
+
+    @Test func setStatusRejectsAnEmptyOrMalformedRequest() async throws {
+        let store = try workspace.open()
+        let created = try await create("対応", in: store)
+        for operation in [AgentWrite.setStatus(id: created.id, baseRevision: created.revision, status: nil, link: nil),
+                          .setStatus(id: created.id, baseRevision: created.revision, status: nil, link: .some("not a url")),
+                          .setStatus(id: created.id, baseRevision: created.revision, status: nil, link: .some("no-scheme"))] {
+            await #expect(throws: AgentWriteError.self) { try await store.perform(operation, requestID: UUID()) }
+        }
+    }
+
     @Test func setMetadataIssuesARevisionOnlyWhenValuesChange() async throws {
         let store = try workspace.open()
         let created = try await create("キュー", in: store, folder: "仕事", agentFlag: "label1")

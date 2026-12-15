@@ -88,7 +88,7 @@ CREATE TABLE edge (
 ) STRICT, WITHOUT ROWID;
 ```
 
-`edge` は `note` と同じトランザクションで全部を作り直す。削除済みメモは `note` にも `edge` にも無く、削除済みメモへの辺、自己リンクも作らない。同じリンクが本文に複数あっても 1 行にする。`meta.schema_version` は `"4"` である。
+`edge` は `note` と同じトランザクションで全部を作り直す。削除済みメモは `note` にも `edge` にも無く、削除済みメモへの辺、自己リンクも作らない。同じリンクが本文に複数あっても 1 行にする。`meta.schema_version` は `"5"` である。
 
 FTS5 の `trigram` は 3 文字未満の検索語で 0 件を返す。読み取る側は、3 文字未満の検索語では `note` の `body` に対する `instr` を使用する。この規則を `index.sqlite` の中の表 `meta` の行 `search_hint` にも文字列で保存し、読み取る側が索引だけから規則を取得できるようにする。
 

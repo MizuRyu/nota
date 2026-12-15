@@ -22,10 +22,18 @@ struct RecordTests {
         marked.isPinned = true
         marked.folder = "資料"
         marked.agentFlag = "memo-night"
+        marked.agentStatus = .working
+        marked.sessionLink = "https://example.com/s/1"
         let record = try NoteRecord.record(for: marked, systemFields: nil, zoneID: zoneID)
         #expect(try NoteRecord.note(from: record) == marked)
-        for key in ["isPinned", "folder", "agentFlag"] { record[key] = nil }
+        for key in ["isPinned", "folder", "agentFlag", "agentStatus", "sessionLink"] { record[key] = nil }
         #expect(try NoteRecord.note(from: record) == original)
+    }
+
+    @Test func unknownStatusFromANewerBuildReadsAsUnset() throws {
+        let record = try NoteRecord.record(for: note(), systemFields: nil, zoneID: zoneID)
+        record["agentStatus"] = "future_state"
+        #expect(try NoteRecord.note(from: record).agentStatus == nil)
     }
 
     @Test func parentIDRoundTripsAndLegacyRecordReadsAsNil() throws {

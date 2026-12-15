@@ -84,6 +84,12 @@ struct MCPServerTests {
             ("nota_create_note", ["request_id": requestID, "text": "x", "is_pinned": 1]),
             ("nota_create_note", ["request_id": requestID, "text": "x", "folder": " "]),
             ("nota_set_metadata", ["request_id": requestID, "id": NoteID().description, "base_revision": RevisionID().description]),
+            ("nota_set_status", ["request_id": requestID, "id": NoteID().description, "base_revision": RevisionID().description,
+                                 "status": "finished"]),
+            ("nota_set_status", ["request_id": requestID, "id": NoteID().description, "base_revision": RevisionID().description,
+                                 "status": 1]),
+            ("nota_set_status", ["request_id": requestID, "id": NoteID().description, "base_revision": RevisionID().description,
+                                 "status": "done", "link": "not a url"]),
         ]
         for (tool, arguments) in invalid {
             #expect(code(try await call(tool, arguments)) == "INVALID_ARGUMENT")

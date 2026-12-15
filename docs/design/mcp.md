@@ -23,8 +23,10 @@
 | `folder: String?` | `folder TEXT` | `folder` | `folder` |
 | `agentFlag: String?` | `agent_flag TEXT` | `agent_flag` | `agent_flag`、例 `label1` |
 | `parentID: NoteID?` | `parent_id TEXT` | `parent: nota://notes/<id>` | `parent_id`、UUID |
+| `agentStatus: AgentStatus?` | `agent_status TEXT` | `agent_status` | `agent_status`。`investigating`（調査中）・`working`（対応中）・`needs_answer`（要回答）・`done`（完了）。ラベルとは独立 |
+| `sessionLink: String?` | `session_link TEXT` | `session_link` | `session_link`。エージェントのセッションを指す URL 文字列 1 つ |
 
-未設定は SQL の NULL、front matter のキー省略、MCP の `null` に対応する。文字列は YAML で安全に引用する。フォルダは分類名であり、ファイルパスには使用しない。`revision` を追加するエクスポートは `meta.schema_version` を 2 から 3 に更新した。`parent_id` 列と `edge` 表を追加したエクスポートは 4 にする。サーバーは対応する版と必須列を検査する。旧索引を空のキューと解釈せず、アプリの更新と再エクスポートを案内する。
+未設定は SQL の NULL、front matter のキー省略、MCP の `null` に対応する。文字列は YAML で安全に引用する。フォルダは分類名であり、ファイルパスには使用しない。`revision` を追加するエクスポートは `meta.schema_version` を 2 から 3 に更新した。`parent_id` 列と `edge` 表の追加で 4、`agent_status` と `session_link` の追加で 5 に更新した。CloudKit の `Note` レコードには `parentID`・`agentStatus`・`sessionLink`（いずれも String）を追加した。フィールドを持たない既存レコードは未設定として読む。サーバーは対応する版と必須列を検査する。旧索引を空のキューと解釈せず、アプリの更新と再エクスポートを案内する。
 
 一覧と検索は短い読み取りトランザクションで `meta.exported_at` と行を取得する。本文参照はその行の ID と版を Markdown の front matter と照合する。ファイル欠落、版不一致の場合はトランザクションを終了し、索引から一度だけ再取得する。再取得で行がなければ `NOT_FOUND`、不整合が継続すれば `EXPORT_INCONSISTENT`。異なる版の本文とメタデータを一つのメモとして返さない。保存後の自動エクスポートには通常 2 秒の待機時間があり、失敗時はさらに遅延する。
 
@@ -60,7 +62,7 @@
 | `nota_list_backlinks` | `id:UUID, limit?, offset?` | `Page<Summary & {relations:("link"\|"parent")[]}>` | 索引の `edge` 表だけを引き、`dst_id = id` の辺を持つメモを返す。`link` は本文の `nota://notes/<id>` のリンク、`parent` は `parent_id`。同じメモからの複数の種別は 1 件にまとめて `relations` に両方を昇順で並べる。`id` が索引に無ければ `NOT_FOUND`。切り出されたメモ（子）は `relations` に `parent` を含む項目として探す。専用の子取得ツールは無い |
 | `nota_list_agent_queue` | `agent_flag?:string, limit?, offset?` | `Page<Summary>` | `agent_flag IS NOT NULL` が未処理。指定時はその値だけを返す。取得時に確保・消費しない |
 
-`Summary` は `{id, revision, title:string, created:time, modified:time, conflict_of:UUID/null, is_pinned:boolean, folder:string/null, agent_flag:string/null, parent_id:UUID/null, uri:string}`。一覧は削除済みを除外し、`modified DESC, id ASC` の順とする。`Page<T>` は `{items:T[], next_offset:integer/null, exported_at:time}`。`limit` は整数 1〜100、既定 50。`offset` は非負整数、既定 0。ページ間でエクスポートが変化した場合は先頭から再取得する。全読み取り操作は副作用がなく、同じエクスポートを参照する限り冪等である。
+`Summary` は `{id, revision, title:string, created:time, modified:time, conflict_of:UUID/null, is_pinned:boolean, folder:string/null, agent_flag:string/null, agent_status:string/null, session_link:string/null, parent_id:UUID/null, uri:string}`。一覧は削除済みを除外し、`modified DESC, id ASC` の順とする。`Page<T>` は `{items:T[], next_offset:integer/null, exported_at:time}`。`limit` は整数 1〜100、既定 50。`offset` は非負整数、既定 0。ページ間でエクスポートが変化した場合は先頭から再取得する。全読み取り操作は副作用がなく、同じエクスポートを参照する限り冪等である。
 
 検索語は単一のリテラルとする。Unicode スカラー値で 3 文字以上なら SQLite FTS5 `trigram` の `note_fts MATCH ?` を使用し、`id` で `note` と結合する。語を二重引用符で囲み、内部の二重引用符を二重化して FTS 演算子の解釈を防止する。1〜2 文字では `instr(note.body, ?) > 0` を使用する。全クエリで値をバインドする。短語の照合は `instr` の仕様に従い、大文字小文字や全角半角の同一視を保証しない。
 
@@ -72,6 +74,7 @@
 | `nota_update_note` | `request_id:UUID, id:UUID, base_revision:UUID, text:string` | 本文全体をプレーンテキストで置換。画像・リンクの run も置換対象。メタデータは変更しない |
 | `nota_append_note` | `request_id:UUID, id:UUID, base_revision:UUID, text:string` | 版一致時だけ末尾に非空の `Run.text` を追加。改行は補わず、既存の画像・リンクを保持する |
 | `nota_set_metadata` | `request_id:UUID, id:UUID, base_revision:UUID, is_pinned?:boolean, folder?:string/null, agent_flag?:string/null` | 版一致時だけ指定項目を一括更新。最低 1 項目を必須とする。省略は維持、`false` はピン解除、`null` は分類・フラグ解除 |
+| `nota_set_status` | `request_id:UUID, id:UUID, base_revision:UUID, status:string/null, link?:string/null` | 版一致時だけ対応状況とセッションリンクを更新する。`status` は 4 値のいずれか、空文字列か `null` で解除、それ以外は `INVALID_ARGUMENT`。`link` は省略で維持、`null` で解除。`agent_flag` には影響しない。対応を始めるとき（`working`）と終えたとき（`done`）に呼ぶ |
 
 `text` は Markdown として解析しない。`folder` と `agent_flag` の設定値は空白だけの文字列・空文字・制御文字を拒否し、各 255 UTF-8 バイトを上限とする。作成以外は、行の不存在・削除済みを保存前に `NOT_FOUND` とし、暗黙の作成・復活を防止する。存在確認、版判定、書き込みは同一トランザクション内で実行する。
 

@@ -20,6 +20,7 @@ Nota のメモ操作は MCP サーバー `nota`（`nota-mcp`、stdio）を使う
 | 新しいメモを作る | `nota_create_note(request_id, text, is_pinned?, folder?, agent_flag?)` |
 | メモの本文全体を置き換える | `nota_update_note(request_id, id, base_revision, text)`（画像・リンクの run も置換される） |
 | メモの末尾へテキストを追記する | `nota_append_note(request_id, id, base_revision, text)`（既存の画像・リンクを保持する） |
+| 対応状況（`investigating` / `working` / `needs_answer` / `done`、空か null で解除）とセッションリンクを書き戻す | `nota_set_status(request_id, id, base_revision, status, link?)`。メモの対応を始めるときに `working`、終えたときに `done`（質問があれば `needs_answer`）で呼ぶ。`link` に自分のセッションの URL を渡す |
 | ピン・フォルダ・ラベルを変更する | `nota_set_metadata(request_id, id, base_revision, is_pinned?, folder?, agent_flag?)` |
 
 - `nota_search_notes` は 3 文字以上で FTS5 trigram、1〜2 文字で部分一致検索を行う。見つからない場合は短い語へ切り替えて再検索する。

@@ -118,6 +118,22 @@ struct MCPReaderTests {
         #expect((list["items"] as? [[String: Any]])?.allSatisfy { $0["parent_id"] != nil } == true)
     }
 
+    @Test func readAndListIncludeStatusAndLink() async throws {
+        let (store, note) = try await exported()
+        try await store.updateMetadata(for: note.id, agentStatus: .some(.needsAnswer), sessionLink: .some("https://example.com/s/1"))
+        _ = try await workspace.export(from: store)
+
+        let read = try #require(try call("nota_read_note", ["id": note.id.description])["structuredContent"] as? [String: Any])
+        let summary = try #require(read["note"] as? [String: Any])
+        #expect(summary["agent_status"] as? String == "needs_answer" && summary["session_link"] as? String == "https://example.com/s/1")
+        #expect(summary["agent_flag"] is NSNull)
+        #expect((read["markdown"] as? String)?.contains("agent_status: needs_answer\n") == true)
+
+        let list = try #require(try call("nota_list_notes", [:])["structuredContent"] as? [String: Any])
+        let items = try #require(list["items"] as? [[String: Any]])
+        #expect(items.first?["agent_status"] as? String == "needs_answer")
+    }
+
     @Test func largeOffsetReturnsAnEmptyPage() async throws {
         _ = try await exported()
         for tool in ["nota_list_notes", "nota_list_folders", "nota_list_agent_queue"] {
@@ -127,11 +143,11 @@ struct MCPReaderTests {
         }
     }
 
-    @Test func rejectsIndexesOtherThanVersion4() async throws {
+    @Test func rejectsIndexesOtherThanVersion5() async throws {
         let (_, note) = try await exported()
-        try execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+        try execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")
         #expect(try errorCode(call("nota_list_notes", [:])) == "UNSUPPORTED_EXPORT")
-        try execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'; ALTER TABLE note DROP COLUMN revision")
+        try execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'; ALTER TABLE note DROP COLUMN revision")
         #expect(try errorCode(call("nota_read_note", ["id": note.id.description])) == "UNSUPPORTED_EXPORT")
     }
 
