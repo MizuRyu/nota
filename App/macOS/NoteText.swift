@@ -184,14 +184,26 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
         _ = (delegate as? EditorController)?.dismissQuickCommand()
     }
 
-    // why: 右クリックの切り出しは、切り出せる選択があるときだけ表示する
+    // why: 右クリックの項目は、切り出せる選択やリンクの上で開いたときだけ表示する
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event)
-        guard let controller = delegate as? EditorController, controller.canExtractSelection(in: self) else { return menu }
-        let item = NSMenuItem(title: "新規メモへ切り出す", action: #selector(extractSelectionToNewNote(_:)), keyEquivalent: "")
-        item.target = self
-        menu?.insertItem(.separator(), at: 0)
-        menu?.insertItem(item, at: 0)
+        guard let menu, let controller = delegate as? EditorController else { return menu }
+        var items: [NSMenuItem] = []
+        if controller.canExtractSelection(in: self) {
+            let item = NSMenuItem(title: "新規メモへ切り出す", action: #selector(extractSelectionToNewNote(_:)), keyEquivalent: "")
+            item.target = self
+            items.append(item)
+        }
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        if let target = controller.linkTarget(at: index, in: self) {
+            let item = NSMenuItem(title: "リンクの表示名を編集…", action: #selector(editLinkTitle(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSValue(range: target.range)
+            items.append(item)
+        }
+        guard !items.isEmpty else { return menu }
+        menu.insertItem(.separator(), at: 0)
+        for item in items.reversed() { menu.insertItem(item, at: 0) }
         return menu
     }
 
@@ -440,6 +452,37 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
         let windowRect = window.convertFromScreen(screenRect)
         let viewRect = convert(windowRect, from: nil)
         return NSRect(x: viewRect.minX, y: viewRect.minY, width: max(2, viewRect.width), height: max(16, viewRect.height))
+    }
+
+    override func paste(_ sender: Any?) {
+        if let items = NSPasteboard.general.pasteboardItems, items.count == 1,
+           let string = items[0].string(forType: .string),
+           let controller = delegate as? EditorController, controller.pasteLink(string, in: self) {
+            return
+        }
+        super.paste(sender)
+    }
+
+    @objc private func editLinkTitle(_ sender: NSMenuItem) {
+        guard let range = (sender.representedObject as? NSValue)?.rangeValue,
+              let controller = delegate as? EditorController,
+              let target = controller.linkTarget(at: range.location, in: self), let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "リンクの表示名"
+        alert.informativeText = "\(target.url.absoluteString)\n空にすると URL を表示します。"
+        let field = NSTextField(string: target.text)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "キャンセル")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                controller.setLinkTitle(field.stringValue, at: range, in: self)
+            }
+        }
+        alert.window.initialFirstResponder = field
     }
 
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
