@@ -1182,7 +1182,7 @@
   {
     "path": "sessions/issue-32/engineer.json",
     "agent": "engineer",
-    "messages": 5,
+    "messages": 8,
     "calls": 0,
     "failed": 0,
     "refused": 0,
