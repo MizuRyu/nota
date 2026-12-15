@@ -413,7 +413,7 @@ extension EditorController: UITextViewDelegate {
         if text == "\n", range.length == 0, handleReturn(in: textView) {
             return false
         }
-        return true
+        return !interceptsTrigger(replacing: range, with: text, in: textView)
     }
 
     func textViewDidChange(_ textView: UITextView) {
