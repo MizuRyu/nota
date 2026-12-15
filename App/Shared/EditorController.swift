@@ -1,5 +1,6 @@
 import Foundation
 import NotaModel
+import Observation
 #if os(macOS)
 import AppKit
 typealias PlatformTextView = NSTextView
@@ -84,9 +85,57 @@ final class EditorController: NSObject {
         #endif
     }
 
+    /// 他のメモへのリンクを開く。開けるメモがあれば true
+    func openLink(_ url: URL) -> Bool {
+        guard let id = NoteLink.noteID(from: url) else { return false }
+        // why: 開けないメモ（削除済み・未同期）のリンクも true を返し、OS の URL 起動に渡さない
+        if library.linkTargets[id] != nil { library.selection = id }
+        return true
+    }
+
+    /// リンク先のタイトルが変わったとき、開いている本文のリンクの表示名を差し替える。
+    /// 保存はしない。表示名は次の編集で本文と一緒に保存する
+    private func refreshLinkTitles() {
+        guard let textView, !styling, !isComposing(textView) else { return }
+        let storage = storage(of: textView)
+        var changes: [(range: NSRange, title: String)] = []
+        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let url = value as? URL, NoteLink.noteID(from: url) != nil else { return }
+            let shown = (storage.string as NSString).substring(with: range)
+            let title = NoteLink.displayTitle(of: url, storedText: shown) { [library] in library.linkTargets[$0] }
+            if title != shown { changes.append((range, title)) }
+        }
+        guard !changes.isEmpty else { return }
+        styling = true
+        defer { styling = false }
+        var selected = currentSelection(in: textView)
+        storage.beginEditing()
+        for change in changes.reversed() {
+            let attributes = storage.attributes(at: change.range.location, effectiveRange: nil)
+            storage.replaceCharacters(in: change.range, with: NSAttributedString(string: change.title, attributes: attributes))
+            let delta = change.title.utf16.count - change.range.length
+            if selected.location >= NSMaxRange(change.range) { selected.location += delta }
+        }
+        storage.endEditing()
+        textView.selectedRange = selected
+    }
+
+    private func observeLinkTargets() {
+        withObservationTracking {
+            _ = library.linkTargets
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.refreshLinkTitles()
+                self.observeLinkTargets()
+            }
+        }
+    }
+
     /// 最初の表示で呼ぶ。セッションの下書きか本文を表示する
     func load(into textView: PlatformTextView) async {
         self.textView = textView
+        observeLinkTargets()
         session.hasUncommittedInput = { [weak self, weak textView] in
             guard let self, let textView else { return false }
             return self.isComposing(textView)
@@ -437,7 +486,8 @@ final class EditorController: NSObject {
                       in textView: PlatformTextView) {
         styling = true
         storage(of: textView).setAttributedString(BodyText.attributedString(for: body, startStyle: startStyle, indentSpaces: indentSpaces,
-                                                                            lineSpacing: lineSpacing, letterSpacing: letterSpacing) { contents[$0] })
+                                                                            lineSpacing: lineSpacing, letterSpacing: letterSpacing,
+                                                                            linkTarget: { [library] in library.linkTargets[$0] }) { contents[$0] })
         styling = false
         activeLines = nil
         didChangeSelection(textView)

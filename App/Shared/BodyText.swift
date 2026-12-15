@@ -372,6 +372,7 @@ enum BodyText {
                                  indentSpaces: Int = 2,
                                  lineSpacing: EditorLineSpacing = .standard,
                                  letterSpacing: EditorLetterSpacing = .normal,
+                                 linkTarget: (NoteID) -> Body? = { _ in nil },
                                  content: (AttachmentID) -> (data: Data, typeIdentifier: String)?)
         -> NSMutableAttributedString {
         let base = baseAttributes
@@ -380,9 +381,11 @@ enum BodyText {
             switch run {
             case .text(let text):
                 result.append(NSAttributedString(string: text, attributes: base))
-            case .link(let text, let url):
+            case .link(let stored, let url):
                 var attributes = base
                 attributes[.link] = url
+                // why: 他のメモへのリンクは保存した表示名ではなく現在のタイトルで描画する。保存し直すと解決後の表示名になる
+                let text = NoteLink.displayTitle(of: url, storedText: stored, body: linkTarget)
                 if URL(string: text)?.absoluteString == url.absoluteString { attributes[detectedLink] = true }
                 result.append(NSAttributedString(string: text, attributes: attributes))
             case .image(let id):

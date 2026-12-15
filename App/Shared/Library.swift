@@ -10,6 +10,9 @@ final class Library {
     nonisolated static let signposter = OSSignposter(subsystem: "nota", category: .pointsOfInterest)
     private(set) var notes: [Note] = []
     private(set) var folders: [String] = []
+    /// 削除されていないメモの現在の本文。リンクの表示名、親の表示、一覧の「<親>から」を解決する。
+    /// 検索で `notes` が絞られても全件を持つ
+    private(set) var linkTargets: [NoteID: Body] = [:]
     var folderFilter = FolderFilter.all
     var query = "" {
         didSet { Task { await reload() } }
@@ -448,8 +451,12 @@ final class Library {
         guard let found = await attempt({ [store, query] in try await store.notes(matching: query) }) else { return }
         // 検索語の入力が速いと、古い検索語の結果が後から届く
         guard let names = await attempt({ try await store.folders() }), generation == reloads else { return }
+        // why: 検索で絞った結果にはリンク先が含まれないので、検索中だけ全件を読み直す
+        let everything = query.isEmpty ? found : (await attempt({ try await store.notes() }) ?? found)
+        guard generation == reloads else { return }
         notes = found
         folders = names
+        linkTargets = Dictionary(everything.lazy.filter { $0.deletedAt == nil }.map { ($0.id, $0.body) }) { first, _ in first }
     }
 }
 
