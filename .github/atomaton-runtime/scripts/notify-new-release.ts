@@ -385,7 +385,7 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
@@ -393,6 +393,7 @@ var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
 var RELEASE_MANIFEST = ".github/atomaton-release.json";
+var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
 
@@ -423,6 +424,7 @@ function planUpdate(base, target, baseFiles, targetFiles, ours) {
       upstream = "unchanged";
     else
       upstream = "modified";
+    const differsFromBase = oursContent !== baseContent;
     const inTheWay = oursContent !== undefined && oursContent !== baseContent;
     let outcome;
     if (upstream === "added") {
@@ -441,7 +443,7 @@ function planUpdate(base, target, baseFiles, targetFiles, ours) {
       else
         outcome = "merge";
     }
-    entries.push({ path, upstream, oursModified: inTheWay, outcome });
+    entries.push({ path, upstream, oursModified: differsFromBase, outcome });
   }
   const by = (outcome) => entries.filter((e) => e.outcome === outcome).map((e) => e.path);
   return {
@@ -452,14 +454,15 @@ function planUpdate(base, target, baseFiles, targetFiles, ours) {
     add: by("add"),
     delete: by("delete"),
     merge: by("merge"),
-    kept: entries.filter((e) => e.outcome === "keep")
+    kept: entries.filter((e) => e.outcome === "keep"),
+    localDifferences: entries.filter((e) => e.oursModified)
   };
 }
-function verdictSentence(base, target, mergeCount, keptCount) {
-  if (mergeCount === 0 && keptCount === 0) {
-    return `Nothing in this tree collides with ${target}: the update applies itself, and no decision is needed on the way from ${base}.`;
+function verdictSentence(base, target, differenceCount) {
+  if (differenceCount === 0) {
+    return `Nothing in this tree differs from ${base}: taking ${target} overwrites the delivery tree with the release's own files and loses nothing, so the update applies itself.`;
   }
-  return `Taking ${target} onto ${base} needs a decision here: ${mergeCount} file(s) changed on both sides, ${keptCount} more the plan will not touch without a person.`;
+  return `Taking ${target} onto ${base} replaces ${differenceCount} path(s) where this tree differs from the ` + "release it came from: the release's copy stands there afterwards, and the follow-up issue the update " + "opens names each of them with its old content, so what was written here can be put back.";
 }
 
 // src/entrypoints/machinery/lib/script-ref.ts
@@ -730,7 +733,12 @@ var AGENT_ENV_NAMES = [
   "CARGO_HOME",
   "OPENAI_BASE_URL",
   "ATOMA_PROVIDER",
-  "ATOMA_CODEX_BIN"
+  "ATOMA_CLAUDE_BIN",
+  "ATOMA_CLAUDE_ACP_BIN",
+  "ATOMA_ANTIGRAVITY_BIN",
+  "ATOMA_ANTIGRAVITY_EFFORT",
+  "ATOMA_CODEX_BIN",
+  "ATOMA_CODEX_ACP_BIN"
 ];
 var RUN_STEP_NAMES = [
   "OPENROUTER_BASE_URL",
@@ -739,7 +747,12 @@ var RUN_STEP_NAMES = [
   "COPILOT_BASE_URL",
   "ATOMA_PROVIDER_IN",
   "OPENAI_BASE_URL_IN",
-  "ATOMA_CODEX_BIN_IN"
+  "ATOMA_CLAUDE_BIN_IN",
+  "ATOMA_CLAUDE_ACP_BIN_IN",
+  "ATOMA_ANTIGRAVITY_BIN_IN",
+  "ATOMA_ANTIGRAVITY_EFFORT_IN",
+  "ATOMA_CODEX_BIN_IN",
+  "ATOMA_CODEX_ACP_BIN_IN"
 ];
 var TOOL_SECRETS = {
   field: "tools.secrets",
@@ -1400,7 +1413,7 @@ function configProblems(facts) {
   const mode = valueAt(config, "update.on_new_release");
   const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
   if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "to start on an update pull request that stops on a conflict.");
+    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
   }
   if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
     problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
@@ -1473,6 +1486,9 @@ function readConfigFile(path) {
       return { status: "missing", path };
     return { status: "broken", path, reason: error.message };
   }
+  return readConfigText(text, path);
+}
+function readConfigText(text, path) {
   try {
     return { status: "read", path, config: parseConfig(text) };
   } catch (error) {
@@ -1781,6 +1797,8 @@ function releaseFiles(tag) {
         return { why: `${RELEASE_MANIFEST} in ${tag}'s ${ASSET_NAME} holds no file list` };
       }
       manifest = { version: String(parsed.version ?? tag), files: parsed.files.map(String) };
+      if (typeof parsed.verify === "string" && parsed.verify !== "")
+        manifest.verify = parsed.verify;
     } catch (error) {
       return { why: `could not parse the ${RELEASE_MANIFEST} inside ${tag}'s ${ASSET_NAME}: ${error.message}` };
     }
@@ -1838,27 +1856,28 @@ var ref = defineScript(import.meta.url);
 var UPGRADE_DOC = `https://github.com/${UPSTREAM_REPOSITORY}/blob/main/docs/runtime/tasks/move-to-a-newer-release.md`;
 function handProcedureCommands(tag) {
   return [
-    "# The release this tree came from, read from the commit: the extract below replaces the file.",
-    "base=$(git show HEAD:.github/atomaton-release.json | jq -r .version)",
-    `gh release download "$base" -R ${UPSTREAM_REPOSITORY} -p ${ASSET_NAME} -O atomaton-base.zip`,
-    `gh release download ${tag} -R ${UPSTREAM_REPOSITORY} -p ${ASSET_NAME}`,
-    `unzip -o ${ASSET_NAME}   # an overwrite, not a merge: the archive holds .github/, so run this at the repository root`,
+    "# A branch: the extract below replaces every path the release ships, and some are yours.",
+    "git switch -c take-release",
     "",
-    "# Every path this release ships, merged three ways: your commit (ours), the",
-    "# release you were on (base), and this one (theirs).",
-    "d=$(mktemp -d)",
-    `jq -r '.files[]' .github/atomaton-release.json > "$d/shipped"`,
-    "while IFS= read -r p; do",
-    '  if ! git show "HEAD:$p" > "$d/ours" 2>/dev/null; then',
-    '    unzip -p atomaton-base.zip "$p" > /dev/null 2>&1 && rm -f "$p"   # you deleted it: a merge keeps it deleted',
-    '  elif ! unzip -p atomaton-base.zip "$p" > "$d/base" 2>/dev/null; then',
-    '    mv "$d/ours" "$p"   # upstream added it under a file of yours: yours stays',
-    "  else",
-    '    git merge-file -L "$p (ours)" -L "$p (base)" -L "$p (theirs)" "$d/ours" "$d/base" "$p"',
-    '    if [ $? -eq 255 ]; then echo "$p: git merge-file could not run, so nothing was written back" >&2; exit 1; fi',
-    '    mv "$d/ours" "$p"',
+    "# The release this tree is on, read from the commit: the extract replaces the manifest.",
+    "base=$(git show HEAD:.github/atomaton-release.json | jq -r .version)",
+    `gh release download ${tag} -R ${UPSTREAM_REPOSITORY} -p ${ASSET_NAME}`,
+    `unzip -o ${ASSET_NAME}   # the archive holds .github/, so run this at the repository root`,
+    `gh release download "$base" -R ${UPSTREAM_REPOSITORY} -p ${ASSET_NAME} -O atomaton-base.zip`,
+    'd=$(mktemp -d) && unzip -q atomaton-base.zip -d "$d"',
+    "",
+    "# Every path this tree had written itself: it differs from the release it came from.",
+    "# The base release first: whether it shipped the path says what the path was, and",
+    "# only then does HEAD say what this tree did with it.",
+    "jq -r '.files[]' .github/atomaton-release.json | while IFS= read -r p; do",
+    '  if [ ! -f "$d/$p" ]; then',
+    '    if git show "HEAD:$p" > /dev/null 2>&1; then echo "yours where the release adds one: $p"; fi',
+    '  elif ! git show "HEAD:$p" > /dev/null 2>&1; then echo "deleted here: $p"',
+    '  elif ! git show "HEAD:$p" | cmp -s - "$d/$p"; then echo "changed here: $p"',
     "  fi",
-    'done < "$d/shipped"',
+    "done",
+    "",
+    "# Your copy of each is still in the commit: git show HEAD:<path>, or git checkout HEAD -- <path>",
     `rm -rf "$d" atomaton-base.zip ${ASSET_NAME}`
   ];
 }
@@ -1889,7 +1908,7 @@ function autoUpdateWarningLines(failure) {
   return [
     "> [!WARNING]",
     `> \`update.on_new_release\` is \`${failure.mode}\` here, but nothing was started: ${failure.why}.`,
-    `> Take the release by hand with the steps below \u2014 they run the merge the update would, without a pull request \u2014 or see [move to a newer release](${UPGRADE_DOC}).`,
+    `> Take the release by hand with the steps below \u2014 they overwrite the delivery tree with the release's own files, without a pull request \u2014 or see [move to a newer release](${UPGRADE_DOC}).`,
     ""
   ];
 }
@@ -1909,17 +1928,14 @@ function noticeBody(input) {
   if (input.plan === null) {
     lines.push(`What this update would touch here: not computed \u2014 ${input.planWhy}.`, "", "Nothing has been changed for you: this is a notice, and the upgrade is a decision.", "", "Comment **`!upgrade`** on this issue, or run the **Atomaton Update** workflow from the Actions tab.", "");
   } else {
-    lines.push(verdictSentence(input.localVersion, input.latestVersion, input.plan.both.length, input.plan.kept.length), "", "Nothing has been changed for you: this is a notice, and the upgrade is a decision.", "", "Comment **`!upgrade`** on this issue, or run the **Atomaton Update** workflow from the Actions tab.", "The update applies the release to `.github/` on a branch and merges it itself when nothing in this", "tree collides; a file this tree changed AND upstream changed is what stops it at a pull request,", "where the resolution is yours to make \u2014 comment on that pull request and ask an agent to help.", "");
+    lines.push(verdictSentence(input.localVersion, input.latestVersion, input.plan.localDifferences.length), "", "Nothing has been changed for you: this is a notice, and the upgrade is a decision.", "", "Comment **`!upgrade`** on this issue, or run the **Atomaton Update** workflow from the Actions tab.", "The update overwrites `.github/` with the release's own files on a branch, and merges it itself only", "when this tree differs from its release nowhere. A path that does differ is not lost: the release's", "copy stands there, one follow-up issue names every such path with where your copy still is, and the", "update's pull request waits for the commits that write them back.", "");
     const plan = input.plan;
-    lines.push("What it would do on this tree:", "", "| | |", "| --- | --- |", `| Files updated (this tree never changed them) | ${plan.take.length} |`, `| Files added | ${plan.add.length} |`, `| Files removed (unmodified here) | ${plan.deleted.length} |`, `| Files changed on **both** sides | ${plan.both.length} |`, `| Paths the plan will not touch without a person | ${plan.kept.length} |`, "");
-    if (plan.both.length > 0) {
-      lines.push("The both-sides files are where your edits and upstream's meet:", "", ...plan.both.slice(0, 10).map((path) => `- \`${path}\``), ...plan.both.length > 10 ? [`- \u2026and ${plan.both.length - 10} more`] : [], "");
-    }
-    if (plan.kept.length > 0) {
-      lines.push("The plan leaves these alone until a person says otherwise:", "", ...plan.kept.slice(0, 10).map((entry) => `- \`${entry.path}\``), ...plan.kept.length > 10 ? [`- \u2026and ${plan.kept.length - 10} more`] : [], "");
+    lines.push("What it would do on this tree:", "", "| | |", "| --- | --- |", `| Files updated (this tree never changed them) | ${plan.take.length} |`, `| Files added | ${plan.add.length} |`, `| Files removed (unmodified here) | ${plan.deleted.length} |`, `| Paths where this tree differs from ${input.localVersion} | ${plan.localDifferences.length} |`, "");
+    if (plan.localDifferences.length > 0) {
+      lines.push("These are the paths an overwrite would replace. Your copy of each is still in the branch's", "history, and the follow-up issue says which commit holds it:", "", ...plan.localDifferences.slice(0, 10).map((entry) => `- \`${entry.path}\` (upstream ${entry.upstream})`), ...plan.localDifferences.length > 10 ? [`- \u2026and ${plan.localDifferences.length - 10} more`] : [], "");
     }
   }
-  lines.push("**Or by hand.** `unzip -o` on its own is an overwrite, not a merge: it replaces every", "path the release ships, including a file you edited and upstream never touched. The", "commands below add the merge back \u2014 the same `git merge-file` the update runs, with the", "labels it writes into the markers \u2014 so a file both sides changed is reconciled rather", "than overwritten. What they are still not is the update: no pull request, no checks run", "on it, no record of what was decided, and no deletion of a path upstream stopped", "shipping \u2014 the section below is that list:", "", "```bash", ...handProcedureCommands(input.latestVersion), "```", "", `What to keep, and which files an upgrade replaces: [move to a newer release](${UPGRADE_DOC}).`, "", "## Files upstream no longer ships", "");
+  lines.push("**Or by hand.** This is the update's own route, run yourself: the release's files", "overwrite the delivery tree, and the paths this tree had written itself are the ones", "that overwrite replaced. Your copy of each is still in the commit, so nothing is lost \u2014", "what is missing is the decision, per path. What by hand does not give you is the pull", "request, the checks run on it, the record of what was decided, and the follow-up issue", "that names the replaced paths for you \u2014 the section below is the paths upstream", "stopped shipping, which this route does not delete either:", "", "```bash", ...handProcedureCommands(input.latestVersion), "```", "", `What a restore is, and which files an upgrade replaces: [move to a newer release](${UPGRADE_DOC}).`, "", "## Files upstream no longer ships", "");
   if (input.removed === null) {
     lines.push(`Not computed: ${input.removedWhy}`, "", `Compare by hand \u2014 [the page](${UPGRADE_DOC}) has the command.`);
   } else if (input.removed.length === 0) {
@@ -2083,8 +2099,7 @@ ${LLM_CONTEXT_TAG.write("exclude")}
       take: computed.take,
       add: computed.add,
       deleted: computed.delete,
-      both: computed.merge,
-      kept: computed.kept
+      localDifferences: computed.localDifferences
     };
   }
   const input = {

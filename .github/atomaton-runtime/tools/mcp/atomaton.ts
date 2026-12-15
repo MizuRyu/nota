@@ -6832,13 +6832,14 @@ var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
-var TOOL_DEFAULTS_FILE = `${TOOLS_DIR}/defaults.yaml`;
+var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
 var DELEGATES_FILE = `${DELEGATES_DIR}/delegates.yaml`;
 var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
 
@@ -6885,7 +6886,12 @@ var AGENT_ENV_NAMES = [
   "CARGO_HOME",
   "OPENAI_BASE_URL",
   "ATOMA_PROVIDER",
-  "ATOMA_CODEX_BIN"
+  "ATOMA_CLAUDE_BIN",
+  "ATOMA_CLAUDE_ACP_BIN",
+  "ATOMA_ANTIGRAVITY_BIN",
+  "ATOMA_ANTIGRAVITY_EFFORT",
+  "ATOMA_CODEX_BIN",
+  "ATOMA_CODEX_ACP_BIN"
 ];
 var RUN_STEP_NAMES = [
   "OPENROUTER_BASE_URL",
@@ -6894,7 +6900,12 @@ var RUN_STEP_NAMES = [
   "COPILOT_BASE_URL",
   "ATOMA_PROVIDER_IN",
   "OPENAI_BASE_URL_IN",
-  "ATOMA_CODEX_BIN_IN"
+  "ATOMA_CLAUDE_BIN_IN",
+  "ATOMA_CLAUDE_ACP_BIN_IN",
+  "ATOMA_ANTIGRAVITY_BIN_IN",
+  "ATOMA_ANTIGRAVITY_EFFORT_IN",
+  "ATOMA_CODEX_BIN_IN",
+  "ATOMA_CODEX_ACP_BIN_IN"
 ];
 var TOOL_SECRETS = {
   field: "tools.secrets",
@@ -7556,7 +7567,7 @@ function configProblems(facts) {
   const mode = valueAt(config, "update.on_new_release");
   const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
   if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "to start on an update pull request that stops on a conflict.");
+    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
   }
   if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
     problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
@@ -7629,6 +7640,9 @@ function readConfigFile(path) {
       return { status: "missing", path };
     return { status: "broken", path, reason: error.message };
   }
+  return readConfigText(text, path);
+}
+function readConfigText(text, path) {
   try {
     return { status: "read", path, config: parseConfig(text) };
   } catch (error) {
@@ -8645,7 +8659,8 @@ function latestRequest(body, comments, readers) {
     if (answer !== undefined && answer > 0)
       answered.add(answer);
   }
-  const dispatched = dispatchedBy(body, kept, readers);
+  const bodyAgent = readers.requestedAgent(body);
+  const dispatched = dispatchedComments(kept, readers, bodyAgent);
   for (let index = kept.length - 1;index >= 0; index -= 1) {
     const entry = kept[index];
     if (entry.quoted)
@@ -8657,31 +8672,27 @@ function latestRequest(body, comments, readers) {
       continue;
     return { agent, claim: { kind: "comment", id: entry.id } };
   }
-  const agent = readers.requestedAgent(body);
-  if (agent === "" || dispatched.body)
+  if (bodyAgent === "" || dispatched.body)
     return;
-  return { agent, claim: { kind: "body", agent } };
+  return { agent: bodyAgent, claim: { kind: "body", agent: bodyAgent } };
 }
-function dispatchedBy(body, kept, readers) {
+function dispatchedComments(kept, readers, bodyAgent) {
   const comments = new Set;
+  let body = false;
   const before = new Map;
-  let spentBody = false;
   for (const entry of kept) {
     if (entry.quoted)
       continue;
     const agent = readers.requestedAgent(entry.body);
     const link = entry.isHuman || !readers.isDispatchMarker(entry.body) ? undefined : readers.dispatches(entry.body);
-    if (link !== undefined && agent !== "") {
-      if (link.kind === "body") {
-        if (readers.requestedAgent(body) === agent)
-          spentBody = true;
-      } else if (link.kind === "comment" && before.get(link.id) === agent) {
-        comments.add(link.id);
-      }
+    if (link !== undefined && link.kind === "comment" && agent !== "" && before.get(link.id) === agent) {
+      comments.add(link.id);
     }
+    if (link !== undefined && link.kind === "body" && agent !== "" && agent === bodyAgent)
+      body = true;
     before.set(entry.id, agent);
   }
-  return { comments, body: spentBody };
+  return { comments, body };
 }
 function threadHold(events, openClaim) {
   const newest = events[events.length - 1];
@@ -9630,7 +9641,7 @@ function verifyBodyClaim(d, claim) {
     return "superseded";
   }
   if (newest === undefined || newest.agent !== claim.agent) {
-    return refuseUnidentified(d, newest === undefined ? `#${d.number} no longer asks for any agent, so the \`/${claim.agent}\` line this dispatch was answering is not on it` : `#${d.number}'s body asks for \`${newest.agent}\` now, not the \`${claim.agent}\` this dispatch was answering`);
+    return refuseUnidentified(d, newest === undefined ? `#${d.number} stands behind no request for any agent, so the \`/${claim.agent}\` line this dispatch was answering is spent \u2014 served by a dispatch before this one \u2014 or gone from the body` : `#${d.number}'s body asks for \`${newest.agent}\` now, not the \`${claim.agent}\` this dispatch was answering`);
   }
   if (read.hold.kind === "free" || read.hold.kind === "parked")
     return;
@@ -10541,6 +10552,9 @@ function branchNameFor(issue, ordinal) {
 function branchOfIssue(issue) {
   return branchNameFor(issue, 1);
 }
+function isIssueBranch(name) {
+  return name.startsWith(BRANCH_PREFIX);
+}
 function ordinalOfBranch(name, issue) {
   const base = `${BRANCH_PREFIX}${issue}`;
   if (!name.startsWith(base))
@@ -10553,6 +10567,11 @@ function ordinalOfBranch(name, issue) {
 }
 function matchingRefsPath(repo, issue) {
   return `repos/${repo}/git/matching-refs/heads/${BRANCH_PREFIX}${issue}`;
+}
+
+// src/domain/work/issue-branch.ts
+function newestFirst(owned) {
+  return [...owned].sort((a, b) => b.ordinal - a.ordinal);
 }
 
 // src/adapters/github/issue-branches.ts
@@ -10583,9 +10602,23 @@ function listedIssueBranches(repo, issueNumber) {
     branches: listed.map((entry) => ({ ...entry, ordinal: ordinalOfBranch(entry.name, issueNumber) })).filter((entry) => entry.ordinal > 0)
   };
 }
-function tipDelivered(repo, owner, branch, tip, into) {
+function tipDelivered(repo, branch, tip, into) {
   if (!tip)
     return { known: true, delivered: false };
+  const prs = pullRequestsFrom(repo, branch);
+  if (!prs.known)
+    return prs;
+  const wanted = into === undefined ? undefined : typeof into === "string" ? [into] : into;
+  return {
+    known: true,
+    delivered: prs.merged.some((pr) => landingAt(pr, tip) && (wanted === undefined || wanted.includes(pr.base)))
+  };
+}
+function landingAt(pr, tip) {
+  return pr.head === tip || pr.mergeCommit === tip;
+}
+function pullRequestsFrom(repo, branch) {
+  const owner = repo.split("/", 1)[0] ?? "";
   const prs = gh("api", `repos/${repo}/pulls?state=all&per_page=100&head=${owner}:${branch}`);
   if (prs.code) {
     const why = `could not read pull requests for ${branch}: ${(prs.stderr || prs.stdout).trim()}`;
@@ -10596,7 +10629,12 @@ function tipDelivered(repo, owner, branch, tip, into) {
     const parsed = JSON.parse(prs.stdout || "[]");
     return {
       known: true,
-      delivered: parsed.some((pr) => Boolean(pr.merged_at) && (into === undefined || pr.base?.ref === into) && (pr.head?.sha === tip || pr.merge_commit_sha === tip))
+      merged: parsed.filter((pr) => Boolean(pr.merged_at)).map((pr) => ({
+        base: pr.base?.ref ?? "",
+        head: pr.head?.sha ?? "",
+        mergeCommit: pr.merge_commit_sha ?? "",
+        mergedAt: pr.merged_at ?? ""
+      })).sort((a, b) => a.mergedAt === b.mergedAt ? 0 : a.mergedAt < b.mergedAt ? 1 : -1)
     };
   } catch {
     const why = `pull request list for ${branch} was not valid JSON`;
@@ -10605,29 +10643,119 @@ function tipDelivered(repo, owner, branch, tip, into) {
   }
 }
 
+// src/adapters/github/branch-reads.ts
+function log4(message) {
+  console.error(`[atomaton-branch-reads] ${message}`);
+}
+function readOriginBranch(branch) {
+  const { code, stdout, stderr } = gitRun("ls-remote", "--heads", "origin", `refs/heads/${branch}`);
+  if (code !== 0) {
+    const why = `could not read '${branch}' from origin: ${stderr || stdout || `git ls-remote exited ${code}`}`;
+    log4(`WARN ${why}`);
+    return { known: false, why };
+  }
+  const wanted = `refs/heads/${branch}`;
+  for (const line of stdout.split(`
+`)) {
+    const [sha, ref] = line.trim().split(/\s+/);
+    if (ref === wanted && sha)
+      return { known: true, present: true, sha };
+  }
+  return { known: true, present: false };
+}
+// src/adapters/github/branch-placement.ts
+function log5(message) {
+  console.error(`[atomaton-github] ${message}`);
+}
+var NO_BRANCH_MESSAGE = "This run is on a detached checkout with no local branch, so there is no branch to push: " + "commit_and_push and create_pr cannot publish this run's work. Report the work on the issue instead.";
+function deliveryPathOf(repo, from) {
+  const path = [from];
+  while (path.length <= MAX_PARENT_HOPS) {
+    const branch = path[path.length - 1];
+    const read = readOriginBranch(branch);
+    if (!read.known)
+      return { known: false, why: read.why };
+    const prs = pullRequestsFrom(repo, branch);
+    if (!prs.known)
+      return { known: false, why: prs.why };
+    const landed = read.present ? prs.merged.find((pr) => landingAt(pr, read.sha)) : prs.merged[0];
+    if (!landed)
+      return { known: true, path, present: read.present };
+    if (!isIssueBranch(landed.base))
+      return { known: true, path: [...path, ""], present: true };
+    if (path.includes(landed.base))
+      break;
+    path.push(landed.base);
+  }
+  const why = `the branches above ${from} form a chain longer than ${MAX_PARENT_HOPS} (or a cycle), so where its work lives is unknown`;
+  log5(`WARN ${why}`);
+  return { known: false, why };
+}
+function workBranchOf(repo, issue) {
+  const listed = listedIssueBranches(repo, issue);
+  if (!listed.known)
+    return { known: false, why: listed.why };
+  const newest = newestFirst(listed.branches)[0]?.ordinal;
+  const owned = newest === undefined ? [branchOfIssue(issue)] : Array.from({ length: newest }, (_, at) => branchNameFor(issue, newest - at));
+  const answer = deliveryPathOf(repo, owned[0]);
+  if (!answer.known)
+    return { known: false, why: answer.why };
+  let earlier = [];
+  if (newest !== undefined && newest > 1) {
+    const first = deliveryPathOf(repo, branchOfIssue(issue));
+    if (!first.known)
+      return { known: false, why: first.why };
+    earlier = first.path.filter((branch) => branch !== "");
+  }
+  const branch = answer.path[answer.path.length - 1];
+  const stops = new Set([...earlier, ...owned.slice(1), ...answer.path.slice(0, -1)]);
+  stops.delete(branch);
+  return {
+    known: true,
+    branch,
+    present: answer.present,
+    chain: [...stops, branch]
+  };
+}
+
 // src/adapters/github/branch-delivery.ts
 function readDestinationBranch(repo, issue) {
   const parent = parentIssueOf(repo, issue);
   if (!parent.known)
     return { known: false, why: parent.why };
-  if (parent.parent !== 0)
-    return { known: true, branch: branchOfIssue(parent.parent) };
+  if (parent.parent !== 0) {
+    const work = workBranchOf(repo, parent.parent);
+    if (!work.known)
+      return { known: false, why: work.why };
+    if (work.branch)
+      return { known: true, branch: work.branch, chain: work.chain };
+    const base = baseBranchName(repo);
+    if (!base.known)
+      return base;
+    return { known: true, branch: base.name, chain: [...work.chain.slice(0, -1), base.name] };
+  }
+  const base = baseBranchName(repo);
+  if (!base.known)
+    return base;
+  return { known: true, branch: base.name, chain: [base.name] };
+}
+function baseBranchName(repo) {
   const configured = getBaseBranch().trim();
   if (configured)
-    return { known: true, branch: configured };
+    return { known: true, name: configured };
   const read = gh("api", `repos/${repo}`, "--jq", ".default_branch");
   if (read.code !== 0) {
     const why = `could not read the repository's default branch: ${(read.stderr || read.stdout).trim()}`;
     console.error(`[atomaton-branch-delivery] WARN ${why}`);
     return { known: false, why };
   }
-  const branch = read.stdout.trim();
-  if (!branch) {
+  const name = read.stdout.trim();
+  if (!name) {
     const why = "GitHub named no default branch for the repository";
     console.error(`[atomaton-branch-delivery] WARN ${why}`);
     return { known: false, why };
   }
-  return { known: true, branch };
+  return { known: true, name };
 }
 function readBranchDelivery(repo, issue) {
   const listed = listedIssueBranches(repo, issue);
@@ -10638,10 +10766,9 @@ function readBranchDelivery(repo, issue) {
   const destination = readDestinationBranch(repo, issue);
   if (!destination.known)
     return { known: false, why: destination.why };
-  const owner = repo.split("/", 1)[0] ?? "";
   const undelivered = [];
   for (const branch of listed.branches) {
-    const read = tipDelivered(repo, owner, branch.name, branch.tip, destination.branch);
+    const read = tipDelivered(repo, branch.name, branch.tip, destination.chain);
     if (!read.known)
       return { known: false, why: read.why };
     if (!read.delivered)
@@ -21900,10 +22027,10 @@ function reloadAccepted(next, limit) {
 }
 
 // src/entrypoints/tools/mcp/atomaton.ts
-function log4(msg) {
+function log6(msg) {
   console.error(`[atomaton-mcp] ${msg}`);
 }
-hardenCredentialHolder(log4);
+hardenCredentialHolder(log6);
 var LAUNCH_SUB_AGENT_SCHEMA = objectType({
   tasks: arrayType(objectType({
     issue: positiveInt("The sub-issue number."),
@@ -21919,7 +22046,7 @@ function mcpFail(message) {
 }
 function handleLaunchSubAgent(args) {
   const validTasks = args.tasks;
-  log4(`Dispatching ${validTasks.length} sub-issue(s): ${JSON.stringify(validTasks)}`);
+  log6(`Dispatching ${validTasks.length} sub-issue(s): ${JSON.stringify(validTasks)}`);
   if (isPrRun()) {
     refusePrRun("launch_sub_agent", "Use create_pr to hand this pull request to a reviewer, or merge_pr to merge it once its review passes.");
   }
@@ -21963,7 +22090,7 @@ function handleLaunchSubAgent(args) {
       dispatched.push(`#${issue}\u2192${agent}`);
     } catch (e) {
       const message = e.message ?? String(e);
-      log4(`dispatchSubAgent failed for #${issue}: ${message}`);
+      log6(`dispatchSubAgent failed for #${issue}: ${message}`);
       errors.push(`#${issue}/${agent}: ${message}`);
     }
   }
@@ -22000,13 +22127,13 @@ async function handleRequestCloseIssue(args) {
   if (issueNumber === undefined) {
     mcpFail("request_close_issue could not read this run's own issue number (the environment's NUMBER is unset or not a positive integer)");
   }
-  log4(`Concluding issue #${issueNumber}`);
+  log6(`Concluding issue #${issueNumber}`);
   let result;
   try {
     result = await concludeIssue(issueNumber, summary, args.force === true);
   } catch (e) {
     const message = e.message ?? String(e);
-    log4(`concludeIssue failed for #${issueNumber}: ${message}`);
+    log6(`concludeIssue failed for #${issueNumber}: ${message}`);
     mcpFail(`Failed to conclude issue #${issueNumber}: ${message}`);
   }
   if (result.outcome === "blocked") {
@@ -22039,7 +22166,7 @@ function takeBackReloadHandOff(commentId, number) {
     return;
   const removed = gh("api", "--method", "DELETE", `repos/{owner}/{repo}/issues/comments/${commentId}`);
   if (removed.code !== 0) {
-    log4(`could not take the reload hand-off #${commentId} back from #${number}, so a comment there claims a restart ` + `that is not coming: ${removed.stderr.trim() || `gh exited ${removed.code}`}`);
+    log6(`could not take the reload hand-off #${commentId} back from #${number}, so a comment there claims a restart ` + `that is not coming: ${removed.stderr.trim() || `gh exited ${removed.code}`}`);
   }
 }
 function handleReloadEnvironment(args) {
@@ -22052,7 +22179,7 @@ function handleReloadEnvironment(args) {
   const soFar = reloadsSoFar(process.env.ATOMATON_RELOAD_COUNT);
   const refusal = reloadRefusal(soFar, limit);
   if (refusal) {
-    log4(`reload refused: ${soFar}/${limit}`);
+    log6(`reload refused: ${soFar}/${limit}`);
     mcpFail(refusal);
   }
   const next = soFar + 1;
@@ -22078,7 +22205,7 @@ function handleReloadEnvironment(args) {
     reloadCount: next,
     claim: { kind: "comment", id: handOffId },
     freshnessProbeId: handOffId,
-    log: log4
+    log: log6
   });
   if (outcome === "refused-closed") {
     takeBackReloadHandOff(endingCommentId, number);
@@ -22114,8 +22241,8 @@ var { tools: TOOLS, dispatch } = buildMcpTools([
   })
 ]);
 async function main() {
-  log4("Starting atomaton-mcp-server (stdio transport)");
-  await serveMcpServer({ name: "atomaton-mcp-server", version: "1.0.0", tools: TOOLS, dispatch, log: log4 });
+  log6("Starting atomaton-mcp-server (stdio transport)");
+  await serveMcpServer({ name: "atomaton-mcp-server", version: "1.0.0", tools: TOOLS, dispatch, log: log6 });
 }
 if (import.meta.main)
   main();

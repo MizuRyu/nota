@@ -63,6 +63,7 @@ themselves.
 | `japanese` | `writing/` | Writing for a person in Japanese — the report, a question, a pull request body. |
 | `on-demand-audit` | `security/` | Asked to run a security audit, or dispatching one — the procedure both ends follow. |
 | `pipeline-setup` | `delivery/` | `checks` is empty, a pull request comes back with no required check, or nothing deploys on merge. |
+| `reference-repos` | `research/` | The answer may live in another repository — a prior implementation, a worked example, or the discussion that decided it. |
 | `secrets-in-a-check` | `engineering/` | A check you were asked for needs a real credential to mean anything. |
 | `vector-design` | `design/` | A run makes a mark as vector art — a logo, an icon, a mascot, an illustration — written by hand and rendered to be looked at. |
 | `visual-design` | `design/` | A run designs visual work for a product or a document: the brief, judging candidates, and what a handover names. |
@@ -82,7 +83,7 @@ Atomaton runs, replaced wholesale on upgrade.
 
 | Path | What it holds |
 | --- | --- |
-| `atomaton-runtime/tools/defaults.yaml` | The tool servers every run starts with, and the hooks that watch all of them. There to be read — it is the entry you override. |
+| `atomaton-runtime/defaults.yaml` | The defaults every run starts with, in sections. Its `tools:` section is the tool servers and the hooks that watch all of them — there to be read, because it is the entry you override. |
 | `atomaton-runtime/tools/mcp/*.ts` | The tool servers themselves. The file `atoma` is handed is written from `defaults.yaml` plus your `tools.servers` per run, and never lands in either directory. |
 | `atomaton-runtime/tools/hooks/*.ts` | What inspects a tool call before or after it runs. |
 | `atomaton-runtime/tools/packages.json` | The packages those shipped servers need. Yours for a server you added go in `tools.packages` in the config. |
@@ -100,11 +101,11 @@ file.
 
 ## The tool servers a run starts with
 
-Every one of them, and they are not in `config.yaml`. They are in
-`.github/atomaton-runtime/tools/defaults.yaml`, in the same schema as `tools.servers`
-in your config, and that file is the one to read when you are about to override
-one. What it declares is written into the file `atoma` is handed at the start of
-every run.
+Every one of them, and they are not in `config.yaml`. They are in the `tools:`
+section of `.github/atomaton-runtime/defaults.yaml`, in the same schema as
+`tools.servers` in your config, and that file is the one to read when you are about
+to override one. What it declares is written into the file `atoma` is handed at the
+start of every run.
 
 The table below is what that file declares, and it is a list rather than a count on
 purpose: the number was written down once and went stale the first time a server was
@@ -116,6 +117,7 @@ added.
 | `files_readonly` | The same server started `--mode readonly`, which leaves out the two that write and refuses them, for agents that must not change anything. |
 | `shell` | Runs one foreground command. Guarded, and holds no credentials of its own. |
 | `github` | Issues, pull requests, comments, and every Git mutation. |
+| `github_public` | Another repository's issues and pull requests: `search_public_issues` finds one by keyword, `read_public_thread` reads a thread whole — body, comments, and a pull request's reviews. Read-only by construction: it runs `gh api <path>` and nothing else, so no write path exists on it. |
 | `web` | Fetches a URL. Searching the web is a skill, not a tool. |
 | `search` | Ranked search over this repository's issues and code. |
 | `atomaton` | Atomaton's own operations: sub-issues, handoffs, stopping a run. |
