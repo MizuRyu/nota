@@ -117,4 +117,59 @@ struct ExtractSelectionTests {
         controller.openQuickCommandPalette()
         #expect(controller.quickCommandState?.commands.contains { $0.action == .extractSelection } == true)
     }
+
+    /// BodyTextView に本文を読み込んだ編集画面
+    private func openBodyTextView(showing text: String) async throws -> (EditorController, BodyTextView) {
+        let store = try NoteStore(directory: directory)
+        let library = Library(store: store)
+        let id = NoteID()
+        _ = try await store.save(Body([.text(text)]), for: id, basedOn: nil)
+        let controller = EditorController(library: library, session: library.openSession(for: id))
+        let scrollView = BodyTextView.scrollableTextView()
+        let textView = try #require(scrollView.documentView as? BodyTextView)
+        textView.frame = NSRect(x: 0, y: 0, width: 320, height: 200)
+        // ウィンドウが無いので、文字の位置を測れるよう、コンテナの幅と余白を決めて、レイアウトを済ませる
+        textView.textContainer?.containerSize = NSSize(width: 288, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainerInset = NSSize(width: 16, height: 16)
+        textView.isRichText = true
+        textView.delegate = controller
+        await controller.load(into: textView)
+        if let layoutManager = textView.layoutManager, let textContainer = textView.textContainer {
+            layoutManager.ensureLayout(for: textContainer)
+        }
+        return (controller, textView)
+    }
+
+    @Test func extractButtonAppearsForAMouseSelectionBelowItAndGoesAwayOnEveryChange() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (controller, textView) = try await openBodyTextView(showing: "選ぶ 文\n次の行")
+        withExtendedLifetime(controller) {}
+        textView.setSelectedRange(NSRange(location: 0, length: 3))
+        #expect(textView.extractButton == nil, "キーボード等の選択では出さない")
+
+        textView.showExtractButton()
+        let button = try #require(textView.extractButton)
+        let layoutManager = try #require(textView.layoutManager)
+        let selected = layoutManager.boundingRect(
+            forGlyphRange: layoutManager.glyphRange(forCharacterRange: NSRange(location: 0, length: 3), actualCharacterRange: nil),
+            in: try #require(textView.textContainer))
+        #expect(button.frame.minY >= selected.maxY + textView.textContainerOrigin.y)
+
+        textView.setSelectedRange(NSRange(location: 1, length: 0))
+        #expect(textView.extractButton == nil)
+
+        textView.setSelectedRange(NSRange(location: 0, length: 3))
+        textView.showExtractButton()
+        #expect(textView.hideExtractButton())
+        #expect(textView.extractButton == nil)
+    }
+
+    @Test func extractButtonIsNotShownForASelectionThatCannotBeExtracted() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (controller, textView) = try await openBodyTextView(showing: "a   b")
+        withExtendedLifetime(controller) {}
+        textView.setSelectedRange(NSRange(location: 1, length: 3))
+        textView.showExtractButton()
+        #expect(textView.extractButton == nil)
+    }
 }
