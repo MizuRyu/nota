@@ -237,13 +237,20 @@
   {
     "path": "sessions/issue-14/engineer.json",
     "agent": "engineer",
-    "messages": 7,
-    "calls": 0,
+    "messages": 31,
+    "calls": 7,
     "failed": 0,
     "refused": 0,
     "skills": [],
     "reported": true,
-    "tools": {},
+    "tools": {
+      "grep": 1,
+      "get_pr": 1,
+      "edit": 2,
+      "commit_and_push": 1,
+      "get_check_runs": 1,
+      "check_merge_readiness": 1
+    },
     "acts": {},
     "runs": [
       {
@@ -267,6 +274,39 @@
         "seconds": 9,
         "server_calls": {},
         "started": "2026-12-14T13:51:36Z"
+      },
+      {
+        "started": "2026-12-15T11:49:37Z",
+        "ended": "2026-12-15T11:50:06Z",
+        "seconds": 29,
+        "ended_because": "completed",
+        "messages": 29,
+        "compactions": 0,
+        "iterations": 6,
+        "server_calls": {
+          "files": {
+            "edit": 2,
+            "grep": 1
+          },
+          "github": {
+            "check_merge_readiness": 1,
+            "commit_and_push": 1,
+            "get_check_runs": 1,
+            "get_pr": 1
+          }
+        },
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-15T11:50:07Z",
+        "ended": "2026-12-15T11:50:15Z",
+        "seconds": 8,
+        "ended_because": "completed",
+        "messages": 31,
+        "compactions": 0,
+        "iterations": 2,
+        "server_calls": {},
+        "loop_recoveries": 0
       }
     ]
   },
