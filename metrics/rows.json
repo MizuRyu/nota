@@ -1339,20 +1339,21 @@
   {
     "path": "sessions/issue-32/engineer.json",
     "agent": "engineer",
-    "messages": 76,
-    "calls": 33,
+    "messages": 87,
+    "calls": 35,
     "failed": 1,
     "refused": 0,
     "skills": [],
-    "reported": false,
+    "reported": true,
     "tools": {
       "bash": 25,
-      "get_branch": 1,
+      "get_branch": 2,
       "merge_base_into_branch": 1,
       "commit_and_push": 2,
       "write": 2,
       "edit": 1,
-      "create_pr": 1
+      "create_pr": 1,
+      "get_check_runs": 1
     },
     "acts": {
       "other": 18,
@@ -1393,6 +1394,22 @@
           },
           "shell": {
             "bash": 25
+          }
+        },
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-15T11:01:09Z",
+        "ended": "2026-12-15T11:01:22Z",
+        "seconds": 13,
+        "ended_because": "completed",
+        "messages": 87,
+        "compactions": 0,
+        "iterations": 10,
+        "server_calls": {
+          "github": {
+            "get_branch": 1,
+            "get_check_runs": 1
           }
         },
         "loop_recoveries": 0
