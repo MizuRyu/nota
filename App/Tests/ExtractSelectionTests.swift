@@ -173,37 +173,123 @@ struct ExtractSelectionTests {
         #expect(textView.extractButton == nil)
     }
 
+    /// アプリと同じ BodyTextView で `body` を表示した編集画面。取り消しの記録はウィンドウの UndoManager に入る。
+    /// 画面に出さず、前面にもしない
+    private func openUndoableEditor(showing body: Body, in store: NoteStore) async throws
+        -> (EditorController, BodyTextView, NSWindow, UndoManager) {
+        let library = Library(store: store)
+        let id = NoteID()
+        _ = try await store.save(body, for: id, basedOn: nil)
+        let controller = EditorController(library: library, session: library.openSession(for: id))
+        // why: 素の NSTextView は取り消しとやり直しで textDidChange を通知しないので、アプリの保存の経路を再現できない
+        let scrollView = BodyTextView.scrollableTextView()
+        let textView = try #require(scrollView.documentView as? BodyTextView)
+        textView.isRichText = true
+        textView.allowsUndo = true
+        textView.delegate = controller
+        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 320, height: 200),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = scrollView
+        await controller.load(into: textView)
+        let undo = try #require(textView.undoManager)
+        undo.groupsByEvent = false
+        return (controller, textView, window, undo)
+    }
+
+    /// エージェントや同期が、開いている親の画面の外で子メモのタイトルを変える。アプリでは差し替えをイベントの単位で記録する
+    private func retitle(_ child: NoteID, to title: String, in store: NoteStore, controller: EditorController,
+                         textView: NSTextView, undo: UndoManager) async throws {
+        let revision = try #require(try await store.note(child)).revision
+        _ = try await store.save(Body([.text(title)]), for: child, basedOn: revision)
+        undo.beginUndoGrouping()
+        await controller.library.syncDidApply()
+        for _ in 0..<50 where !textView.string.contains(title) { await Task.yield() }
+        undo.endUndoGrouping()
+    }
+
     @Test func undoAfterTheLinkTitleFollowsTheChildRemovesOnlyTheTypedText() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try NoteStore(directory: directory)
         let child = NoteID()
         _ = try await store.save(Body([.text("子")]), for: child, basedOn: nil)
-        let (_, _, controller, textView) = try await openEditor(
-            showing: Body([.text("前 "), .link(text: "子", url: NoteLink.url(for: child)), .text(" 後")]), in: store)
-        // 取り消しの記録はウィンドウの UndoManager に入る。画面に出さず、前面にもしない
-        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 320, height: 200),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.contentView = textView
-        textView.allowsUndo = true
-        let undo = try #require(textView.undoManager)
-        undo.groupsByEvent = false
+        let link = NoteLink.url(for: child)
+        let before = Body([.text("前 "), .link(text: "子", url: link), .text(" 後")])
+        let (controller, textView, window, undo) = try await openUndoableEditor(showing: before, in: store)
         undo.beginUndoGrouping()
         textView.setSelectedRange(NSRange(location: textView.string.utf16.count, length: 0))
         textView.insertText("追記", replacementRange: NSRange(location: NSNotFound, length: 0))
         undo.endUndoGrouping()
 
-        // エージェントや同期が、開いている親の画面の外で子メモのタイトルを変える。アプリでは差し替えをイベントの単位で記録する
-        let revision = try #require(try await store.note(child)).revision
-        _ = try await store.save(Body([.text("長くなった子のタイトル")]), for: child, basedOn: revision)
-        undo.beginUndoGrouping()
-        await controller.library.syncDidApply()
-        for _ in 0..<50 where !textView.string.contains("長くなった") { await Task.yield() }
-        undo.endUndoGrouping()
+        try await retitle(child, to: "長くなった子のタイトル", in: store, controller: controller, textView: textView, undo: undo)
         #expect(textView.string == "前 長くなった子のタイトル 後追記")
 
         while undo.canUndo && textView.string.hasSuffix("追記") { undo.undo() }
-        #expect(textView.string.hasSuffix(" 後"), "入力した文字だけを取り消し、リンクの表示名を壊さない")
-        #expect(!textView.string.contains("長くなった") || textView.string == "前 長くなった子のタイトル 後")
+        let expected = [before, Body([.text("前 "), .link(text: "長くなった子のタイトル", url: link), .text(" 後")])]
+        let shown = BodyText.body(from: try #require(textView.textStorage))
+        #expect(expected.contains(shown), "入力した文字だけを取り消し、リンク先と表示名を壊さない")
+        #expect(controller.session.shown == shown, "取り消した後の本文を下書きにする")
+        withExtendedLifetime(window) {}
+    }
+
+    @Test func markdownLinkPastedAfterTheLinkTitleShrinksIsConverted() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory)
+        let child = NoteID()
+        _ = try await store.save(Body([.text("とても長い子のタイトル")]), for: child, basedOn: nil)
+        let link = NoteLink.url(for: child)
+        let long = Run.link(text: "とても長い子のタイトル", url: link)
+        // 表示名は 20 文字までなので、縮む文字数が貼り付けるリンクより多くなるようリンクを 3 つ並べる
+        let body = Body([long, .text(" "), long, .text(" "), long])
+        let (controller, textView, window, undo) = try await openUndoableEditor(showing: body, in: store)
+        try await retitle(child, to: "短", in: store, controller: controller, textView: textView, undo: undo)
+
+        textView.setSelectedRange(NSRange(location: textView.string.utf16.count, length: 0))
+        undo.beginUndoGrouping()
+        textView.insertText("[b](https://e.com/b)", replacementRange: NSRange(location: NSNotFound, length: 0))
+        undo.endUndoGrouping()
+        #expect(BodyText.body(from: try #require(textView.textStorage)).runs
+                == [.link(text: "短", url: link), .text(" "), .link(text: "短", url: link), .text(" "), .link(text: "短", url: link),
+                    .link(text: "b", url: URL(string: "https://e.com/b")!)])
+        withExtendedLifetime(window) {}
+    }
+
+    @Test func undoAndRedoOfTheLinkTitleFollowingTheChildDoNotCreateADraft() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory)
+        let child = NoteID()
+        _ = try await store.save(Body([.text("子")]), for: child, basedOn: nil)
+        let link = NoteLink.url(for: child)
+        let before = Body([.text("前 "), .link(text: "子", url: link), .text(" 後")])
+        let (controller, textView, window, undo) = try await openUndoableEditor(showing: before, in: store)
+        let storage = try #require(textView.textStorage)
+
+        try await retitle(child, to: "新しい題", in: store, controller: controller, textView: textView, undo: undo)
+        let after = Body([.text("前 "), .link(text: "新しい題", url: link), .text(" 後")])
+        #expect(BodyText.body(from: storage) == after)
+        #expect(controller.session.draft == nil, "差し替えは保存しない")
+
+        undo.undo()
+        #expect(BodyText.body(from: storage) == before)
+        #expect(controller.session.draft == nil, "差し替えの取り消しも保存しない")
+        undo.redo()
+        #expect(BodyText.body(from: storage) == after)
+        #expect(controller.session.draft == nil, "差し替えのやり直しも保存しない")
+        withExtendedLifetime(window) {}
+    }
+
+    @Test func shorteningTheTitleOfALinkInsideTheSelectionKeepsTheSameTextSelected() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory)
+        let child = NoteID()
+        _ = try await store.save(Body([.text("とても長い子のタイトル")]), for: child, basedOn: nil)
+        let body = Body([.text("前 "), .link(text: "とても長い子のタイトル", url: NoteLink.url(for: child)), .text(" 後 残り")])
+        let (controller, textView, window, undo) = try await openUndoableEditor(showing: body, in: store)
+        textView.setSelectedRange((textView.string as NSString).range(of: "前 とても長い子のタイトル 後"))
+
+        try await retitle(child, to: "短", in: store, controller: controller, textView: textView, undo: undo)
+
+        #expect(textView.string == "前 短 後 残り")
+        #expect(textView.selectedRange() == (textView.string as NSString).range(of: "前 短 後"))
         withExtendedLifetime(window) {}
     }
 }
