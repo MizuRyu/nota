@@ -118,6 +118,23 @@ struct MCPReaderTests {
         #expect((list["items"] as? [[String: Any]])?.allSatisfy { $0["parent_id"] != nil } == true)
     }
 
+    @Test("nota_read_note の Markdown の本文は、字下げの行の先頭の空白が文字参照のままで、索引の本文と一致しない")
+    func indentedMarkdownKeepsCharacterReference() async throws {
+        let original = "段落\n\n    字下げ"
+        let (_, note) = try await exported(original)
+
+        let read = try content(call("nota_read_note", ["id": note.id.description]))
+        let markdown = body(of: try #require(read["markdown"] as? String))
+        let indexed = try workspace.query("SELECT body FROM note WHERE id = ?", note.id.description).first?.first
+
+        #expect(markdown == "段落\n\n&#32;   字下げ")
+        #expect(indexed == original)
+        // 読み手が文字参照を復号せずに nota_update_note の text へ渡すと、`&#32;` が文字のまま保存される。復号を誰が担うかは判断待ち
+        withKnownIssue("Markdown の文字参照を、MCP の応答と読み手のどちらで復号するかが未決定") {
+            #expect(markdown == indexed)
+        }
+    }
+
     @Test func readAndListIncludeStatusAndLink() async throws {
         let (store, note) = try await exported()
         try await store.updateMetadata(for: note.id, agentStatus: .some(.needsAnswer), sessionLink: .some("https://example.com/s/1"))

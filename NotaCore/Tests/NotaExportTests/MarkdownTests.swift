@@ -99,14 +99,18 @@ struct MarkdownTests {
 
         let parsed = try AttributedString(markdown: body(of: document), options: .init(interpretedSyntax: .full))
         #expect(!parsed.runs.contains { $0.presentationIntent?.components.contains { $0.kind == .codeBlock(languageHint: nil) } == true })
-        let visible = String(parsed.characters).filter { !$0.isWhitespace }
         let texts = runs.map { run in
             switch run {
             case .text(let text), .link(let text, _): text
             case .image: ""
             }
         }
-        #expect(visible == texts.joined().filter { !$0.isWhitespace })
+        // `.full` の解釈は段落の間に区切りの文字を入れない。字下げの空白とタブは、桁数と並びまで残る
+        #expect(String(parsed.characters) == texts.joined().replacing("\n\n", with: ""))
+        let urls = runs.compactMap { run in
+            if case .link(_, let url) = run { url } else { nil }
+        }
+        #expect(parsed.runs.compactMap(\.link) == urls)
     }
 
     @Test("E18 字下げの先頭の空白だけが文字参照になり、4 桁未満の字下げと空白だけの行は変わらない")
@@ -124,5 +128,15 @@ struct MarkdownTests {
 
         #expect(body(of: document) == "前\n<!-- missing-attachment: \(image) -->\n後")
         #expect(!document.contains("!["))
+    }
+
+    @Test("E04 E18 字下げの後に未受信の画像の印とリンクが続く行は、字下げの先頭の空白が文字参照になり、印とリンクの記法は変わらない")
+    func missingAttachmentAfterIndentation() throws {
+        let image = AttachmentID(contentOf: SampleNote.image)
+        let url = try #require(URL(string: "https://example.com"))
+
+        let document = markdown(for: note(.text("段落\n\n    "), .image(image), .link(text: "店のページ", url: url))) { _ in nil }
+
+        #expect(body(of: document) == "段落\n\n&#32;   <!-- missing-attachment: \(image) -->[店のページ](<https://example.com>)")
     }
 }

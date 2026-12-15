@@ -59,6 +59,31 @@ struct ExportTests {
         #expect(try workspace.modificationDates() == before)
     }
 
+    @Test("E18 字下げを文字参照にしない旧形式のファイルは、次の書き出しで 1 回だけ書き直され、その次の再実行では written が 0 になる")
+    func legacyIndentation() async throws {
+        let store = try workspace.open()
+        let id = NoteID()
+        _ = try await store.save(text("段落\n\n    字下げ\n\tタブ"), for: id, basedOn: nil)
+        _ = try await workspace.export(from: store)
+        let current = try workspace.contents(of: "notes/\(id).md")
+        let legacy = current.replacing("&#32;", with: " ").replacing("&#9;", with: "\t")
+        #expect(legacy != current)
+        try Data(legacy.utf8).write(to: workspace.file("notes/\(id).md"))
+        try workspace.backdate()
+
+        let first = try await workspace.export(from: store)
+
+        #expect(first == ExportSummary(notes: 1, written: 1, removed: 0, missingAttachments: 0))
+        #expect(try workspace.contents(of: "notes/\(id).md") == current)
+        try workspace.backdate()
+        let before = try workspace.modificationDates()
+
+        let second = try await workspace.export(from: store)
+
+        #expect(second == ExportSummary(notes: 1, written: 0, removed: 0, missingAttachments: 0))
+        #expect(try workspace.modificationDates() == before)
+    }
+
     @Test("E07 メモの編集の後の再実行で、そのメモのファイルだけが更新され、古い本文が残らない")
     func edited() async throws {
         let store = try workspace.open()
