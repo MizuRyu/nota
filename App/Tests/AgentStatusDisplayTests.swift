@@ -1,7 +1,6 @@
 import Foundation
 import NotaModel
 import Testing
-@testable import Nota
 
 struct AgentStatusDisplayTests {
     @Test func doneShowsOnlyCheckmark() {
