@@ -51,11 +51,11 @@ Mac と iPhone 間で iCloud 同期を使う場合は、有料の Apple Develope
 ### MCP Server (`nota-mcp`)
 
 ```sh
-cd NotaCore
-swift build -c release --product nota-mcp
-mkdir -p ~/.local/bin
-cp .build/release/nota-mcp ~/.local/bin/nota-mcp
+scripts/install-nota-mcp.sh --check   # 索引の形式が新しい nota-mcp と合うかだけ確かめる
+scripts/install-nota-mcp.sh           # ビルドし、既存を退避して ~/.local/bin/nota-mcp を置き換える
 ```
+
+スクリプトは `NotaCore` で `swift build -c release --product nota-mcp` を実行し、置き換える前に新旧の版と、書き出し済みの索引（`~/.local/share/nota/export/index.sqlite`）の `schema_version` を表示します。索引の形式が新しい `nota-mcp` の読む形式と異なるときは置き換えずに止まります。先に Nota アプリを同じ版に更新して書き出し直してください。既存の実行ファイルは `nota-mcp.bak-<日時>` として残り、稼働中の MCP クライアントは再接続するまで旧版を使います。配置先は `NOTA_MCP_BIN_DIR`、索引の場所は `NOTA_EXPORT_DIR` で変えられます。
 
 接続設定やプロンプトはアプリ設定の **MCP** タブからコピーできます（既定は読み取り専用、トグルで書き込み許可）。
 Agent Skill は [.agents/skills/nota/SKILL.md](.agents/skills/nota/SKILL.md) に同梱しています。
