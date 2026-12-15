@@ -10,10 +10,10 @@ A session appears in a dated window only if it recorded when its runs ended. Ses
 
 | window | runs | gave up | median seconds | longest | median round trips | median seconds each |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Last 7 days | 94 | 0% | 26 | 230 | 1 | 16.0 |
-| Last 30 days | 94 | 0% | 26 | 230 | 1 | 16.0 |
-| Last year | 94 | 0% | 26 | 230 | 1 | 16.0 |
-| All time | 94 | 0% | 26 | 230 | 1 | 16.0 |
+| Last 7 days | 95 | 0% | 26 | 230 | 1 | 16.0 |
+| Last 30 days | 95 | 0% | 26 | 230 | 1 | 16.0 |
+| Last year | 95 | 0% | 26 | 230 | 1 | 16.0 |
+| All time | 95 | 0% | 26 | 230 | 1 | 16.0 |
 
 **Gave up** is every ending that is not `completed` — a ceiling reached, a person asking, a provider hanging up, a loop cut short. Each one is a mechanism deciding the run should not continue, which is worth watching whether or not it was right.
 
@@ -21,13 +21,13 @@ What is left over is not the same as work delivered. `completed` is the core say
 
 | ended because | runs |
 | --- | ---: |
-| `completed` | 94 |
+| `completed` | 95 |
 
 ## Last 7 days
 
 46 sessions.
 
-**Ran to an end without a report:** 3 of 46 sessions whose last run the core recorded as `completed` — 6.5%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
+**Ran to an end without a report:** 4 of 46 sessions whose last run the core recorded as `completed` — 8.7%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
 
 **25,984,810 tokens** over 77 runs that reported them, **99.1% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
 
@@ -36,7 +36,7 @@ What is left over is not the same as work delivered. `completed` is the core say
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 205,497 | 580,193 | 3,215,497 | 3,215,497 | 25,984,810 |
-| messages per session | 12 | 27 | 87 | 87 | 765 |
+| messages per session | 12 | 27 | 87 | 87 | 771 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -51,7 +51,7 @@ What is left over is not the same as work delivered. `completed` is the core say
 | --- | ---: | ---: | ---: | ---: |
 | `bash` | 51 | 4 | 1 | 7.8% |
 | `grep` | 10 | 0 | 0 | 0% |
-| `create_pr` | 7 | 1 | 0 | 14.3% |
+| `create_pr` | 9 | 2 | 0 | 22.2% |
 | `get_branch` | 7 | 0 | 0 | 0% |
 | `get_check_runs` | 6 | 1 | 0 | 16.7% |
 | `check_merge_readiness` | 5 | 0 | 0 | 0% |
@@ -86,7 +86,7 @@ No skill recorded.
 
 46 sessions.
 
-**Ran to an end without a report:** 3 of 46 sessions whose last run the core recorded as `completed` — 6.5%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
+**Ran to an end without a report:** 4 of 46 sessions whose last run the core recorded as `completed` — 8.7%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
 
 **25,984,810 tokens** over 77 runs that reported them, **99.1% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
 
@@ -95,7 +95,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 205,497 | 580,193 | 3,215,497 | 3,215,497 | 25,984,810 |
-| messages per session | 12 | 27 | 87 | 87 | 765 |
+| messages per session | 12 | 27 | 87 | 87 | 771 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -110,7 +110,7 @@ No skill recorded.
 | --- | ---: | ---: | ---: | ---: |
 | `bash` | 51 | 4 | 1 | 7.8% |
 | `grep` | 10 | 0 | 0 | 0% |
-| `create_pr` | 7 | 1 | 0 | 14.3% |
+| `create_pr` | 9 | 2 | 0 | 22.2% |
 | `get_branch` | 7 | 0 | 0 | 0% |
 | `get_check_runs` | 6 | 1 | 0 | 16.7% |
 | `check_merge_readiness` | 5 | 0 | 0 | 0% |
@@ -145,7 +145,7 @@ No skill recorded.
 
 46 sessions.
 
-**Ran to an end without a report:** 3 of 46 sessions whose last run the core recorded as `completed` — 6.5%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
+**Ran to an end without a report:** 4 of 46 sessions whose last run the core recorded as `completed` — 8.7%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
 
 **25,984,810 tokens** over 77 runs that reported them, **99.1% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
 
@@ -154,7 +154,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 205,497 | 580,193 | 3,215,497 | 3,215,497 | 25,984,810 |
-| messages per session | 12 | 27 | 87 | 87 | 765 |
+| messages per session | 12 | 27 | 87 | 87 | 771 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -169,7 +169,7 @@ No skill recorded.
 | --- | ---: | ---: | ---: | ---: |
 | `bash` | 51 | 4 | 1 | 7.8% |
 | `grep` | 10 | 0 | 0 | 0% |
-| `create_pr` | 7 | 1 | 0 | 14.3% |
+| `create_pr` | 9 | 2 | 0 | 22.2% |
 | `get_branch` | 7 | 0 | 0 | 0% |
 | `get_check_runs` | 6 | 1 | 0 | 16.7% |
 | `check_merge_readiness` | 5 | 0 | 0 | 0% |
@@ -204,7 +204,7 @@ No skill recorded.
 
 46 sessions.
 
-**Ran to an end without a report:** 3 of 46 sessions whose last run the core recorded as `completed` — 6.5%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
+**Ran to an end without a report:** 4 of 46 sessions whose last run the core recorded as `completed` — 8.7%. These are not runs that gave up: nothing stopped them, they simply ended without writing a closing line, so the work is in a saved session and nowhere a person or the next agent reads.
 
 **25,984,810 tokens** over 77 runs that reported them, **99.1% of it prompt** — what the agents were made to read, not what they wrote. Anything spent on making runs cheaper belongs on that side. No money here, deliberately: of the four providers only one reports a cost, and a price table goes quietly stale and then prints confident wrong numbers.
 
@@ -213,7 +213,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 205,497 | 580,193 | 3,215,497 | 3,215,497 | 25,984,810 |
-| messages per session | 12 | 27 | 87 | 87 | 765 |
+| messages per session | 12 | 27 | 87 | 87 | 771 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -228,7 +228,7 @@ No skill recorded.
 | --- | ---: | ---: | ---: | ---: |
 | `bash` | 51 | 4 | 1 | 7.8% |
 | `grep` | 10 | 0 | 0 | 0% |
-| `create_pr` | 7 | 1 | 0 | 14.3% |
+| `create_pr` | 9 | 2 | 0 | 22.2% |
 | `get_branch` | 7 | 0 | 0 | 0% |
 | `get_check_runs` | 6 | 1 | 0 | 16.7% |
 | `check_merge_readiness` | 5 | 0 | 0 | 0% |
