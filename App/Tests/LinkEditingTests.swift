@@ -9,13 +9,13 @@ struct LinkEditingTests {
     private let directory = FileManager.default.temporaryDirectory.appending(path: "LinkEditingTests-\(UUID().uuidString)")
     private let url = URL(string: "https://x.com/alice/status/123")!
 
-    private func open(title: @escaping (XPost, URL) async -> String?) async throws -> (EditorController, NSTextView) {
+    private func open(textView: NSTextView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200)),
+                      title: @escaping (XPost, URL) async -> String?) async throws -> (EditorController, NSTextView) {
         let library = Library(store: try NoteStore(directory: directory))
         try await library.newNote()
         let session = library.openSession(for: try #require(library.selection))
         let controller = EditorController(library: library, session: session)
         controller.linkTitle = title
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
         textView.isRichText = true
         textView.delegate = controller
         await controller.load(into: textView)
@@ -84,11 +84,13 @@ struct LinkEditingTests {
 
     @Test func undoAndRedoStepThroughTheMarkdownLinkConversion() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
-        let (controller, textView) = try await open { _, _ in nil }
         // 取り消しの記録はウィンドウの UndoManager に入る。画面に出さず、前面にもしない
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 320, height: 200),
                               styleMask: [.borderless], backing: .buffered, defer: false)
-        window.contentView = textView
+        // why: 素の NSTextView は取り消しとやり直しで textDidChange を通知しないので、アプリと同じ BodyTextView で確かめる
+        let scrollView = BodyTextView.scrollableTextView()
+        window.contentView = scrollView
+        let (controller, textView) = try await open(textView: try #require(scrollView.documentView as? BodyTextView)) { _, _ in nil }
         textView.allowsUndo = true
         let undo = try #require(textView.undoManager)
         undo.groupsByEvent = false
@@ -108,6 +110,7 @@ struct LinkEditingTests {
         }
         #expect(undone.first?.hasPrefix("[別名](https://example.com/a") == true, "取り消した変換を変換し直さない")
         #expect(textView.string.isEmpty)
+        #expect(controller.session.shown?.runs.isEmpty == true, "取り消した後の本文を下書きにする")
         var redone: [String] = []
         while undo.canRedo {
             undo.redo()
@@ -115,6 +118,7 @@ struct LinkEditingTests {
         }
         #expect(redone.dropLast() == undone.dropLast().reversed())
         #expect(runs(textView) == [link])
+        #expect(controller.session.shown?.runs == [link], "やり直した後の本文を下書きにする")
         withExtendedLifetime((controller, window)) {}
     }
 
