@@ -2257,7 +2257,7 @@
   {
     "path": "sessions/pr-48/reviewer.json",
     "agent": "reviewer",
-    "messages": 15,
+    "messages": 19,
     "calls": 3,
     "failed": 0,
     "refused": 0,
@@ -2295,6 +2295,28 @@
         "seconds": 7,
         "ended_because": "completed",
         "messages": 15,
+        "compactions": 0,
+        "iterations": 2,
+        "server_calls": {},
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-16T03:04:28Z",
+        "ended": "2026-12-16T03:04:32Z",
+        "seconds": 4,
+        "ended_because": "completed",
+        "messages": 17,
+        "compactions": 0,
+        "iterations": 2,
+        "server_calls": {},
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-16T03:04:33Z",
+        "ended": "2026-12-16T03:04:39Z",
+        "seconds": 6,
+        "ended_because": "completed",
+        "messages": 19,
         "compactions": 0,
         "iterations": 2,
         "server_calls": {},
