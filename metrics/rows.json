@@ -2253,5 +2253,53 @@
         "loop_recoveries": 0
       }
     ]
+  },
+  {
+    "path": "sessions/pr-48/reviewer.json",
+    "agent": "reviewer",
+    "messages": 15,
+    "calls": 3,
+    "failed": 0,
+    "refused": 0,
+    "skills": [],
+    "reported": true,
+    "tools": {
+      "get_pr_diff": 1,
+      "check_merge_readiness": 1,
+      "grep": 1
+    },
+    "acts": {},
+    "runs": [
+      {
+        "started": "2026-12-16T03:00:38Z",
+        "ended": "2026-12-16T03:00:56Z",
+        "seconds": 18,
+        "ended_because": "completed",
+        "messages": 13,
+        "compactions": 0,
+        "iterations": 3,
+        "server_calls": {
+          "files_readonly": {
+            "grep": 1
+          },
+          "github": {
+            "check_merge_readiness": 1,
+            "get_pr_diff": 1
+          }
+        },
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-16T03:00:57Z",
+        "ended": "2026-12-16T03:01:04Z",
+        "seconds": 7,
+        "ended_because": "completed",
+        "messages": 15,
+        "compactions": 0,
+        "iterations": 2,
+        "server_calls": {},
+        "loop_recoveries": 0
+      }
+    ]
   }
 ]
