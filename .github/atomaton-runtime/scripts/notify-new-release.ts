@@ -384,6 +384,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -1856,29 +1857,44 @@ var ref = defineScript(import.meta.url);
 var UPGRADE_DOC = `https://github.com/${UPSTREAM_REPOSITORY}/blob/main/docs/runtime/tasks/move-to-a-newer-release.md`;
 function handProcedureCommands(tag) {
   return [
-    "# A branch: the extract below replaces every path the release ships, and some are yours.",
+    "# A branch: the extract below replaces the machinery, and some of it may be yours.",
     "git switch -c take-release",
     "",
     "# The release this tree is on, read from the commit: the extract replaces the manifest.",
     "base=$(git show HEAD:.github/atomaton-release.json | jq -r .version)",
     `gh release download ${tag} -R ${UPSTREAM_REPOSITORY} -p ${ASSET_NAME}`,
-    `unzip -o ${ASSET_NAME}   # the archive holds .github/, so run this at the repository root`,
     `gh release download "$base" -R ${UPSTREAM_REPOSITORY} -p ${ASSET_NAME} -O atomaton-base.zip`,
+    'n=$(mktemp -d) && unzip -q atomaton-delivery.zip -d "$n"',
     'd=$(mktemp -d) && unzip -q atomaton-base.zip -d "$d"',
     "",
-    "# Every path this tree had written itself: it differs from the release it came from.",
-    "# The base release first: whether it shipped the path says what the path was, and",
-    "# only then does HEAD say what this tree did with it.",
+    "# The machinery is the release's: overwrite it. The definitions are not extracted.",
+    `unzip -o ${ASSET_NAME} '.github/atomaton-runtime/*' '.github/workflows/*' .github/atomaton-release.json   # run at the repository root`,
+    "",
+    "# Every path of the release, by what it is. A definition is merged three ways against the",
+    "# release this tree came from; markers are left where the two sides disagree. A machinery",
+    "# path this tree had written itself is named: the extract replaced it.",
     "jq -r '.files[]' .github/atomaton-release.json | while IFS= read -r p; do",
-    '  if [ ! -f "$d/$p" ]; then',
-    '    if git show "HEAD:$p" > /dev/null 2>&1; then echo "yours where the release adds one: $p"; fi',
-    '  elif ! git show "HEAD:$p" > /dev/null 2>&1; then echo "deleted here: $p"',
-    '  elif ! git show "HEAD:$p" | cmp -s - "$d/$p"; then echo "changed here: $p"',
-    "  fi",
+    '  case "$p" in',
+    "    .github/atomaton/config.yaml|.github/atomaton/prompt-template.md|.github/atomaton/README.md|\\",
+    "    .github/atomaton/agent-definitions/*|.github/atomaton/delegates/*|.github/atomaton/skills/*|.github/atomaton/rulesets/*)",
+    '      if [ ! -f "$d/$p" ]; then',
+    '        if git show "HEAD:$p" > /dev/null 2>&1; then echo "added on both sides: $p"; else mkdir -p "$(dirname "$p")" && cp "$n/$p" "$p"; fi',
+    '      elif ! git show "HEAD:$p" > /dev/null 2>&1; then',
+    '        cmp -s "$d/$p" "$n/$p" || echo "deleted here, changed in the release: $p"',
+    '      elif git show "HEAD:$p" | cmp -s - "$d/$p"; then cp "$n/$p" "$p"',
+    '      else git merge-file -L ours -L base -L theirs "$p" "$d/$p" "$n/$p" || echo "conflict, markers in the file: $p"',
+    "      fi ;;",
+    "    *)",
+    '      if [ ! -f "$d/$p" ]; then',
+    '        if git show "HEAD:$p" > /dev/null 2>&1; then echo "yours where the release adds one: $p"; fi',
+    '      elif ! git show "HEAD:$p" > /dev/null 2>&1; then echo "deleted here: $p"',
+    '      elif ! git show "HEAD:$p" | cmp -s - "$d/$p"; then echo "changed here: $p"',
+    "      fi ;;",
+    "  esac",
     "done",
     "",
     "# Your copy of each is still in the commit: git show HEAD:<path>, or git checkout HEAD -- <path>",
-    `rm -rf "$d" atomaton-base.zip ${ASSET_NAME}`
+    `rm -rf "$n" "$d" atomaton-base.zip ${ASSET_NAME}`
   ];
 }
 var MAX_RELEASES = 20;
@@ -1928,14 +1944,14 @@ function noticeBody(input) {
   if (input.plan === null) {
     lines.push(`What this update would touch here: not computed \u2014 ${input.planWhy}.`, "", "Nothing has been changed for you: this is a notice, and the upgrade is a decision.", "", "Comment **`!upgrade`** on this issue, or run the **Atomaton Update** workflow from the Actions tab.", "");
   } else {
-    lines.push(verdictSentence(input.localVersion, input.latestVersion, input.plan.localDifferences.length), "", "Nothing has been changed for you: this is a notice, and the upgrade is a decision.", "", "Comment **`!upgrade`** on this issue, or run the **Atomaton Update** workflow from the Actions tab.", "The update overwrites `.github/` with the release's own files on a branch, and merges it itself only", "when this tree differs from its release nowhere. A path that does differ is not lost: the release's", "copy stands there, one follow-up issue names every such path with where your copy still is, and the", "update's pull request waits for the commits that write them back.", "");
+    lines.push(verdictSentence(input.localVersion, input.latestVersion, input.plan.localDifferences.length), "", "Nothing has been changed for you: this is a notice, and the upgrade is a decision.", "", "Comment **`!upgrade`** on this issue, or run the **Atomaton Update** workflow from the Actions tab.", "The update overwrites the machinery \u2014 the runtime and the workflows \u2014 with the release's own files on a", "branch, and opens a second pull request stacked on it with your definitions (the config, the agent", "definitions, the skills, the prompt template) merged three ways against the release your tree came from.", "A definition that merges cleanly lands without anyone; one that conflicts is committed with markers, and", "the agent named in `agents.on_update_conflict` is asked to resolve it on that pull request. A machinery", "path your tree had edited is not lost: the release's copy stands there, and one follow-up issue names", "it with where your copy still is.", "");
     const plan = input.plan;
     lines.push("What it would do on this tree:", "", "| | |", "| --- | --- |", `| Files updated (this tree never changed them) | ${plan.take.length} |`, `| Files added | ${plan.add.length} |`, `| Files removed (unmodified here) | ${plan.deleted.length} |`, `| Paths where this tree differs from ${input.localVersion} | ${plan.localDifferences.length} |`, "");
     if (plan.localDifferences.length > 0) {
       lines.push("These are the paths an overwrite would replace. Your copy of each is still in the branch's", "history, and the follow-up issue says which commit holds it:", "", ...plan.localDifferences.slice(0, 10).map((entry) => `- \`${entry.path}\` (upstream ${entry.upstream})`), ...plan.localDifferences.length > 10 ? [`- \u2026and ${plan.localDifferences.length - 10} more`] : [], "");
     }
   }
-  lines.push("**Or by hand.** This is the update's own route, run yourself: the release's files", "overwrite the delivery tree, and the paths this tree had written itself are the ones", "that overwrite replaced. Your copy of each is still in the commit, so nothing is lost \u2014", "what is missing is the decision, per path. What by hand does not give you is the pull", "request, the checks run on it, the record of what was decided, and the follow-up issue", "that names the replaced paths for you \u2014 the section below is the paths upstream", "stopped shipping, which this route does not delete either:", "", "```bash", ...handProcedureCommands(input.latestVersion), "```", "", `What a restore is, and which files an upgrade replaces: [move to a newer release](${UPGRADE_DOC}).`, "", "## Files upstream no longer ships", "");
+  lines.push("**Or by hand.** This is the update's own route, run yourself: the release's machinery", "overwrites yours, and your definitions are merged three ways against the release your tree", "came from. The machinery paths this tree had written itself are the ones the overwrite", "replaced, and your copy of each is still in the commit, so nothing is lost \u2014 what is missing", "is the decision, per path, and the resolution of any definition the merge left markers in.", "What by hand does not give you is the two pull requests, the checks run on them, the record", "of what was decided, and the follow-up issue that names the replaced paths for you \u2014 the", "section below is the paths upstream stopped shipping, which this route does not delete either:", "", "```bash", ...handProcedureCommands(input.latestVersion), "```", "", `What a restore is, and which files an upgrade replaces: [move to a newer release](${UPGRADE_DOC}).`, "", "## Files upstream no longer ships", "");
   if (input.removed === null) {
     lines.push(`Not computed: ${input.removedWhy}`, "", `Compare by hand \u2014 [the page](${UPGRADE_DOC}) has the command.`);
   } else if (input.removed.length === 0) {

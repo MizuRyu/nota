@@ -663,6 +663,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -1123,6 +1124,9 @@ function pathPatternProblem(pattern) {
   }
   return "";
 }
+
+// src/domain/delivery/required-check.ts
+var CHECK_JOB_NAME = "atomaton-check";
 
 // src/domain/delivery/merge-readiness.ts
 var HEAD_WILL_CHANGE = new Set([
@@ -2600,9 +2604,6 @@ function listSessionRefs(dir) {
 var OPS_LOG_PATH = process.env.ATOMATON_OPS_LOG ?? "/tmp/atomaton_ops.log";
 // src/adapters/github/branch-placement.ts
 var NO_BRANCH_MESSAGE = "This run is on a detached checkout with no local branch, so there is no branch to push: " + "commit_and_push and create_pr cannot publish this run's work. Report the work on the issue instead.";
-
-// src/domain/delivery/required-check.ts
-var CHECK_JOB_NAME = "atomaton-check";
 
 // src/entrypoints/machinery/lib/handoff-validation.ts
 var COMMIT_IS_FINAL = new Set(["CLEAN", "UNSTABLE", "BLOCKED"]);

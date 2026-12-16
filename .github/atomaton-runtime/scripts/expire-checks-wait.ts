@@ -894,6 +894,9 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
+// src/domain/delivery/required-check.ts
+var CHECK_JOB_NAME = "atomaton-check";
+
 // src/domain/delivery/merge-readiness.ts
 var HEAD_WILL_CHANGE = new Set([
   "not-open",
@@ -919,6 +922,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -2532,9 +2536,6 @@ function standingVerdict(runs, name) {
   return runs.some((run) => run.name === name) ? verdictFor(runs, name) : { name, standing: "absent", stale: false };
 }
 
-// src/domain/delivery/required-check.ts
-var CHECK_JOB_NAME = "atomaton-check";
-
 // src/entrypoints/machinery/lib/pr-head-branch.ts
 function prHead(pr) {
   return {
@@ -3181,6 +3182,58 @@ function siblingsOn(repo, parent) {
   };
 }
 
+// src/entrypoints/machinery/lib/update-branch.ts
+function definitionsOrdinalOn(update, branch) {
+  if (!isUpdateBranch(update))
+    return;
+  const first = `${update}-definitions`;
+  if (branch === first)
+    return 1;
+  const rest = branch.startsWith(`${first}-`) ? branch.slice(first.length + 1) : "";
+  return /^\d+$/.test(rest) ? Number(rest) : undefined;
+}
+function isUpdateBranch(branch) {
+  return branch.startsWith("atomaton/update-") && !/-definitions(?:-\d+)?$/.test(branch);
+}
+
+// src/entrypoints/machinery/lib/definitions-pending.ts
+function definitionsPendingIn(listed, updateBranch) {
+  let newest;
+  for (const row of listed) {
+    const number = Number(row.number ?? 0);
+    if (!Number.isInteger(number) || number <= 0)
+      continue;
+    if (row.isCrossRepository !== false)
+      continue;
+    const ordinal = definitionsOrdinalOn(updateBranch, String(row.headRefName ?? ""));
+    if (ordinal === undefined)
+      continue;
+    if (newest === undefined || ordinal > newest.ordinal)
+      newest = { ordinal, number };
+  }
+  return newest?.number;
+}
+function definitionsPendingOn(repo, updateBranch) {
+  if (!isUpdateBranch(updateBranch))
+    return;
+  const result = ghRead("pr", "list", "--repo", repo, "--base", updateBranch, "--state", "open", "--json", "number,headRefName,isCrossRepository");
+  if (result.code !== 0) {
+    const why = (result.stderr || result.stdout).split(`
+`)[0] ?? "";
+    console.error(`WARN could not list the pull requests into ${updateBranch}: ${why || `gh exited ${result.code}`}; ` + "reading it as no definitions pending");
+    return;
+  }
+  let decoded;
+  try {
+    decoded = JSON.parse(result.stdout || "[]");
+  } catch {
+    return;
+  }
+  if (!Array.isArray(decoded))
+    return;
+  return definitionsPendingIn(decoded, updateBranch);
+}
+
 // src/entrypoints/machinery/expire-checks-wait.ts
 var ref = defineScript(import.meta.url);
 var WHY = {
@@ -3262,6 +3315,13 @@ function checksWaitReturnRecord(head, claim, takenDown) {
 `);
 }
 function checksWaitWrite(state) {
+  const pending = state.definitionsPending;
+  if (pending !== undefined) {
+    return {
+      write: "none",
+      why: `#${pending} carries this update's definitions and has not merged into this branch yet, so ` + "what the checks measured is the new machinery against the old definitions \u2014 not a verdict, " + "and not a wait to hand to a person"
+    };
+  }
   const anchor = waitAnchor(state.standing, state.ask, state.why);
   const verdict = handbackStands({
     standing: state.standing,
@@ -3323,13 +3383,20 @@ function main() {
   }
   const num = Number(number);
   let head = "";
+  let headRef = "";
   try {
-    const pr = readPullRequest(repo, num, ["headRefOid"]);
-    if (pr.known)
+    const pr = readPullRequest(repo, num, [
+      "headRefOid",
+      "headRefName"
+    ]);
+    if (pr.known) {
       head = (pr.value.headRefOid ?? "").trim();
+      headRef = (pr.value.headRefName ?? "").trim();
+    }
   } catch (e) {
     console.error(`::warning::could not read #${num}'s head: ${e.message}`);
   }
+  const definitionsPending = isUpdateBranch(headRef) ? definitionsPendingOn(repo, headRef) : undefined;
   const standing = threadStandingOn({ repo, number, checks: why === "no-conclusion", runLiveness: true });
   const namedRun = Number((values["ci-run"] ?? "").trim());
   const ciRun = Number.isInteger(namedRun) && namedRun > 0 ? { id: String(namedRun), ...readRunState(repo, namedRun) } : undefined;
@@ -3340,7 +3407,8 @@ function main() {
     ask: askValue ? Number(askValue) : undefined,
     head,
     why,
-    ciRun
+    ciRun,
+    definitionsPending
   });
   if (decision.write === "none") {
     console.error(`::warning::the expiry on #${num} stands down: ${decision.why}`);

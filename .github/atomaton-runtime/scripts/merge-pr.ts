@@ -724,6 +724,9 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
+// src/domain/delivery/required-check.ts
+var CHECK_JOB_NAME = "atomaton-check";
+
 // src/domain/delivery/merge-readiness.ts
 var HEAD_WILL_CHANGE = new Set([
   "not-open",
@@ -784,6 +787,49 @@ function explainRequiredChecks(signals) {
     }
   }
   return blockers;
+}
+function machineryCheckBlockers(signals) {
+  const why = `the machinery merges only a head "${CHECK_JOB_NAME}" has passed, and no rule of this pull request's base ` + "requires it: a ruleset names the contexts it wants and covers the default branch only, so on a base it " + "does not cover the check on the head is what stands in";
+  const check = checkOn(signals.checks, CHECK_JOB_NAME);
+  if (check.standing === "absent") {
+    if (signals.activeRuns.length > 0) {
+      return [
+        {
+          kind: "checks-pending",
+          detail: `"${CHECK_JOB_NAME}" has not registered on this head yet; ` + `${describeActiveRuns(signals.activeRuns)} unfinished on it, and dispatching CI would duplicate it. ` + why
+        }
+      ];
+    }
+    return [
+      {
+        kind: "checks-missing",
+        detail: `the head commit carries no "${CHECK_JOB_NAME}" run, so nothing has validated what this merge would land. ${why}`
+      }
+    ];
+  }
+  if (check.stale === true) {
+    return [
+      {
+        kind: "checks-stale",
+        detail: `"${CHECK_JOB_NAME}" on this head is an older verdict than CI's own run of that name, so the run ` + `that speaks for it is not CI's answer. ${why}`
+      }
+    ];
+  }
+  switch (check.standing) {
+    case "passing":
+      return [];
+    case "pending":
+      return [{ kind: "checks-pending", detail: `"${CHECK_JOB_NAME}" is ${check.evidence?.status ?? "pending"}. ${why}` }];
+    case "failing": {
+      const where = check.detailsUrl ? ` (${check.detailsUrl})` : "";
+      return [
+        {
+          kind: "checks-failing",
+          detail: `"${CHECK_JOB_NAME}" concluded ${check.evidence?.conclusion ?? "failure"}${where}. ${why}`
+        }
+      ];
+    }
+  }
 }
 function stoodDown(blocker) {
   return { ready: false, blockers: [blocker], needsCiDispatch: false, needsValidationDispatch: false };
@@ -877,6 +923,9 @@ function decideMergeReadiness(standing, declared, actor) {
       detail: `required check "${context}" on the head commit is an older verdict than CI's own run of that name, ` + "which concluded passing later; the ruleset reads the mirror and not that run, so this merge is " + "refused until the mirror is written again with the newer conclusion"
     });
   }
+  if (actor === "machinery" && !signals.requiredChecks.includes(CHECK_JOB_NAME)) {
+    blockers.push(...machineryCheckBlockers(signals));
+  }
   if (actor === "agent" && !signals.authoredByAgent) {
     blockers.push({
       kind: "human-authored",
@@ -943,6 +992,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;

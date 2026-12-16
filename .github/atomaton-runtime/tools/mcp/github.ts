@@ -18375,6 +18375,34 @@ var GET_BRANCH_SCHEMA = objectType({
 var GET_CHECK_RUNS_SCHEMA = objectType({
   ref: stringType().min(1).describe("Commit SHA, branch name, or tag whose GitHub check runs should be returned.")
 });
+var LIST_WORKFLOW_RUNS_SCHEMA = objectType({
+  workflow: stringType().min(1).optional().describe("Workflow file name (for example 'atomaton-check.yml') or numeric workflow id. Omit for every workflow."),
+  branch: stringType().min(1).optional().describe("Only runs whose head branch is this."),
+  status: enumType([
+    "queued",
+    "in_progress",
+    "completed",
+    "waiting",
+    "requested",
+    "pending",
+    "success",
+    "failure",
+    "cancelled",
+    "skipped",
+    "timed_out",
+    "action_required",
+    "neutral",
+    "stale"
+  ]).optional().describe("A run status (queued, in_progress, completed ...) or a conclusion (success, failure, cancelled ...)."),
+  limit: positiveInt("Maximum runs to return, newest first. Defaults to 10; maximum 50.").max(50).optional()
+});
+var GET_WORKFLOW_RUN_SCHEMA = objectType({
+  run_id: positiveInt("Workflow run id, as `list_workflow_runs` returns it as `id`.")
+});
+var GET_JOB_LOG_SCHEMA = objectType({
+  job_id: positiveInt("Job id, as `get_workflow_run` returns it in `jobs[].id`."),
+  end_line: positiveInt("Read the window that ENDS at this log line (1-based, inclusive) instead of at the end of the log. " + "A truncated result names the value that reads the part before it.").optional()
+});
 var SYNC_BRANCH_SCHEMA = objectType({
   branch: stringType().optional().describe("Branch to synchronize. Defaults to the current Atomaton branch.")
 });
@@ -18465,6 +18493,9 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
+// src/domain/delivery/required-check.ts
+var CHECK_JOB_NAME = "atomaton-check";
+
 // src/domain/delivery/merge-readiness.ts
 var HEAD_WILL_CHANGE = new Set([
   "not-open",
@@ -18525,6 +18556,49 @@ function explainRequiredChecks(signals) {
     }
   }
   return blockers;
+}
+function machineryCheckBlockers(signals) {
+  const why = `the machinery merges only a head "${CHECK_JOB_NAME}" has passed, and no rule of this pull request's base ` + "requires it: a ruleset names the contexts it wants and covers the default branch only, so on a base it " + "does not cover the check on the head is what stands in";
+  const check = checkOn(signals.checks, CHECK_JOB_NAME);
+  if (check.standing === "absent") {
+    if (signals.activeRuns.length > 0) {
+      return [
+        {
+          kind: "checks-pending",
+          detail: `"${CHECK_JOB_NAME}" has not registered on this head yet; ` + `${describeActiveRuns(signals.activeRuns)} unfinished on it, and dispatching CI would duplicate it. ` + why
+        }
+      ];
+    }
+    return [
+      {
+        kind: "checks-missing",
+        detail: `the head commit carries no "${CHECK_JOB_NAME}" run, so nothing has validated what this merge would land. ${why}`
+      }
+    ];
+  }
+  if (check.stale === true) {
+    return [
+      {
+        kind: "checks-stale",
+        detail: `"${CHECK_JOB_NAME}" on this head is an older verdict than CI's own run of that name, so the run ` + `that speaks for it is not CI's answer. ${why}`
+      }
+    ];
+  }
+  switch (check.standing) {
+    case "passing":
+      return [];
+    case "pending":
+      return [{ kind: "checks-pending", detail: `"${CHECK_JOB_NAME}" is ${check.evidence?.status ?? "pending"}. ${why}` }];
+    case "failing": {
+      const where = check.detailsUrl ? ` (${check.detailsUrl})` : "";
+      return [
+        {
+          kind: "checks-failing",
+          detail: `"${CHECK_JOB_NAME}" concluded ${check.evidence?.conclusion ?? "failure"}${where}. ${why}`
+        }
+      ];
+    }
+  }
 }
 function stoodDown(blocker) {
   return { ready: false, blockers: [blocker], needsCiDispatch: false, needsValidationDispatch: false };
@@ -18618,6 +18692,9 @@ function decideMergeReadiness(standing, declared, actor) {
       detail: `required check "${context}" on the head commit is an older verdict than CI's own run of that name, ` + "which concluded passing later; the ruleset reads the mirror and not that run, so this merge is " + "refused until the mirror is written again with the newer conclusion"
     });
   }
+  if (actor === "machinery" && !signals.requiredChecks.includes(CHECK_JOB_NAME)) {
+    blockers.push(...machineryCheckBlockers(signals));
+  }
   if (actor === "agent" && !signals.authoredByAgent) {
     blockers.push({
       kind: "human-authored",
@@ -18684,6 +18761,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -24705,6 +24783,71 @@ function getCheckRuns(a) {
   const d = ghJsonOrThrow("api", `repos/${REPO}/commits/${a.ref}/check-runs`);
   return JSON.stringify((d?.check_runs ?? []).map((run) => pick2(run, ["name", "status", "conclusion", "html_url"])));
 }
+function listWorkflowRuns(a) {
+  const limit = a.limit ?? 10;
+  const query = [`per_page=${limit}`];
+  if (a.branch)
+    query.push(`branch=${encodeURIComponent(a.branch)}`);
+  if (a.status)
+    query.push(`status=${a.status}`);
+  const base = a.workflow ? `actions/workflows/${encodeURIComponent(a.workflow)}/runs` : "actions/runs";
+  const d = ghJsonOrThrow("api", `repos/${REPO}/${base}?${query.join("&")}`);
+  const runs = (d?.workflow_runs ?? []).map((run) => pick2(run, ["id", "name", "status", "conclusion", "head_branch", "head_sha", "created_at", "html_url"]));
+  const { kept, omitted } = fitItems(runs);
+  const total = d?.total_count ?? runs.length;
+  const note = omitted > 0 ? `${omitted} of the ${runs.length} runs fetched are not shown to stay within the output budget; ask for a smaller limit.` : total > runs.length ? `Showing the newest ${runs.length} of ${total} matching runs; narrow with workflow, branch or status to reach older ones.` : undefined;
+  return JSON.stringify({ limit, total, returned: kept.length, ...note ? { note } : {}, runs: kept });
+}
+var MAX_STEPS_PER_JOB = 40;
+function getWorkflowRun(a) {
+  const run = ghJsonOrThrow("api", `repos/${REPO}/actions/runs/${a.run_id}`);
+  const d = ghJsonOrThrow("api", `repos/${REPO}/actions/runs/${a.run_id}/jobs?per_page=100`);
+  const jobs = (d?.jobs ?? []).map((job) => {
+    const steps = (job.steps ?? []).map((s) => pick2(s, ["name", "status", "conclusion"]));
+    const failed = steps.filter((s) => s.conclusion === "failure").map((s) => s.name);
+    return {
+      ...pick2(job, ["id", "name", "status", "conclusion"]),
+      failed_steps: failed,
+      steps: steps.slice(0, MAX_STEPS_PER_JOB),
+      ...steps.length > MAX_STEPS_PER_JOB ? { steps_note: `${steps.length - MAX_STEPS_PER_JOB} further steps not listed; failed_steps names the failing ones.` } : {}
+    };
+  });
+  const { kept, omitted } = fitItems(jobs);
+  const total = d?.total_count ?? jobs.length;
+  const note = omitted > 0 || total > jobs.length ? `Showing ${kept.length} of ${total} jobs; the rest are not shown.` : undefined;
+  return JSON.stringify({
+    ...pick2(run, ["id", "name", "status", "conclusion", "head_branch", "head_sha", "created_at", "html_url"]),
+    jobs: kept,
+    ...note ? { note } : {}
+  });
+}
+function getJobLog(a) {
+  const { code, stdout, stderr } = gh("api", `repos/${REPO}/actions/jobs/${a.job_id}/logs`);
+  if (code)
+    mcpFail(stderr || stdout);
+  const lines = stdout.split(`
+`).map((line) => line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, ""));
+  const total = lines.length;
+  const end = Math.min(a.end_line ?? total, total);
+  let used = 0;
+  let start = end;
+  while (start > 0) {
+    const length = (lines[start - 1] ?? "").length + 1;
+    if (used + length > TOOL_OUTPUT_BUDGET && start < end)
+      break;
+    used += length;
+    start -= 1;
+  }
+  const body = capText(lines.slice(start, end).join(`
+`), TOOL_OUTPUT_BUDGET, "tail").text;
+  const header = `job ${a.job_id} log, lines ${start + 1}-${end} of ${total}`;
+  const before = start > 0 ? `
+[lines 1-${start} not shown; get_job_log(job_id: ${a.job_id}, end_line: ${start}) reads the part before this]` : "";
+  const after = end < total ? `
+[lines ${end + 1}-${total} follow this window]` : "";
+  return `${header}${before}
+${body}${after}`;
+}
 function getPrReviews(a) {
   const d = readPullRequestOrThrow(REPO, prContextNumber(a), "reviews");
   const reviews = (d?.reviews ?? []).map((review) => {
@@ -25066,6 +25209,24 @@ var { tools: TOOLS, dispatch: rawDispatch } = buildMcpTools([
     handler: mergeBaseIntoBranch
   }),
   defineMcpTool({ name: "get_check_runs", description: "Retrieve GitHub Actions and other check runs for a commit, branch, or tag. Use this to verify CI status after pushing or before merge decisions. Returns one object per check with `name`, `status`, `conclusion` and `html_url` -- follow the URL for a failing check's log, which is not included. Does not wait for incomplete checks.", schema: GET_CHECK_RUNS_SCHEMA, handler: getCheckRuns }),
+  defineMcpTool({
+    name: "list_workflow_runs",
+    description: "List GitHub Actions workflow runs in this repository, newest first, optionally for one workflow file, branch or status. " + "Returns {limit, total, returned, runs}; each run is {id, name, status, conclusion, head_branch, head_sha, created_at, html_url}. " + "`limit` defaults to 10, maximum 50. `total` is GitHub's count of the same filter, and a `note` says when the list is a page of it or was cut to fit the output budget. " + "Use get_workflow_run with a run's `id` for its jobs and steps. Read-only.",
+    schema: LIST_WORKFLOW_RUNS_SCHEMA,
+    handler: listWorkflowRuns
+  }),
+  defineMcpTool({
+    name: "get_workflow_run",
+    description: "Read one workflow run and its jobs. Returns the run's {id, name, status, conclusion, head_branch, head_sha, created_at, html_url} and `jobs`, each with {id, name, status, conclusion, failed_steps, steps}, " + "where `steps` are {name, status, conclusion} (at most 40 per job; `failed_steps` always names the failing ones). A `note` says when jobs were not all shown. " + "Use get_job_log with a job's `id` for its log. Read-only.",
+    schema: GET_WORKFLOW_RUN_SCHEMA,
+    handler: getWorkflowRun
+  }),
+  defineMcpTool({
+    name: "get_job_log",
+    description: "Read the log of one workflow job as text: a header naming the line range, then the lines, with GitHub's per-line timestamps removed. " + "At most about 8,000 characters come back and they are the END of the log, where a failure is; the log is cut from the start, " + "and the text says so and names the `end_line` that reads the part before it. Pass `end_line` to read a window ending there. " + "Fails when the log has expired (GitHub keeps them for a limited time) or the token cannot read Actions. Read-only.",
+    schema: GET_JOB_LOG_SCHEMA,
+    handler: getJobLog
+  }),
   defineMcpTool({
     name: "check_merge_readiness",
     description: "Report whether a pull request can be merged right now, and every reason it cannot. Read the `blockers` array rather than assuming a fixed set: kinds include failing, pending and absent required checks, merge conflicts, a branch behind its base, branch protection, draft state, a human author, a change under a governed path, a condition this project declared in `merge.gates`, and merge policy. Call this before merge_pr, and to explain a refused merge. When the only thing missing is a CI run on the head commit, this dispatches CI and says so \u2014 re-check afterwards rather than merging blind. A required check whose mirror on the head commit holds an older verdict than CI's own run of the same name is `checks-stale`: that dispatches a validation, which moves the check run the ruleset actually reads, so re-check the same way. A required check that has not registered yet while a workflow run for the head commit is still going is `checks-pending`, not `checks-missing`: the run in flight will create it, and nothing is dispatched. Read-only apart from that dispatch.",

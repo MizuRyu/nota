@@ -577,6 +577,9 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
+// src/domain/delivery/required-check.ts
+var CHECK_JOB_NAME = "atomaton-check";
+
 // src/domain/delivery/merge-readiness.ts
 var HEAD_WILL_CHANGE = new Set([
   "not-open",
@@ -602,6 +605,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -3935,9 +3939,6 @@ function holdAnnouncing(repo, prNumber, head) {
   return;
 }
 
-// src/domain/delivery/required-check.ts
-var CHECK_JOB_NAME = "atomaton-check";
-
 // src/entrypoints/machinery/lib/pr-head-branch.ts
 function prHead(pr) {
   return {
@@ -4139,6 +4140,66 @@ function siblingsOn(repo, parent) {
     })),
     pullRequests: links.pullRequests.map((pr) => ({ number: pr.number, state: pr.state }))
   };
+}
+
+// src/entrypoints/machinery/lib/update-branch.ts
+function definitionsOrdinalOn(update, branch) {
+  if (!isUpdateBranch(update))
+    return;
+  const first = `${update}-definitions`;
+  if (branch === first)
+    return 1;
+  const rest = branch.startsWith(`${first}-`) ? branch.slice(first.length + 1) : "";
+  return /^\d+$/.test(rest) ? Number(rest) : undefined;
+}
+function isUpdateBranch(branch) {
+  return branch.startsWith("atomaton/update-") && !/-definitions(?:-\d+)?$/.test(branch);
+}
+
+// src/entrypoints/machinery/lib/definitions-pending.ts
+function definitionsPendingIn(listed, updateBranch) {
+  let newest;
+  for (const row of listed) {
+    const number = Number(row.number ?? 0);
+    if (!Number.isInteger(number) || number <= 0)
+      continue;
+    if (row.isCrossRepository !== false)
+      continue;
+    const ordinal = definitionsOrdinalOn(updateBranch, String(row.headRefName ?? ""));
+    if (ordinal === undefined)
+      continue;
+    if (newest === undefined || ordinal > newest.ordinal)
+      newest = { ordinal, number };
+  }
+  return newest?.number;
+}
+function definitionsPendingOn(repo, updateBranch) {
+  if (!isUpdateBranch(updateBranch))
+    return;
+  const result = ghRead("pr", "list", "--repo", repo, "--base", updateBranch, "--state", "open", "--json", "number,headRefName,isCrossRepository");
+  if (result.code !== 0) {
+    const why = (result.stderr || result.stdout).split(`
+`)[0] ?? "";
+    console.error(`WARN could not list the pull requests into ${updateBranch}: ${why || `gh exited ${result.code}`}; ` + "reading it as no definitions pending");
+    return;
+  }
+  let decoded;
+  try {
+    decoded = JSON.parse(result.stdout || "[]");
+  } catch {
+    return;
+  }
+  if (!Array.isArray(decoded))
+    return;
+  return definitionsPendingIn(decoded, updateBranch);
+}
+function definitionsPendingOnPullRequest(repo, number) {
+  const read = readPullRequest(repo, number, "headRefName");
+  if (!read.known) {
+    console.error(`WARN ${read.why}; reading #${number} as no definitions pending`);
+    return;
+  }
+  return definitionsPendingOn(repo, (read.value.headRefName ?? "").trim());
 }
 
 // src/entrypoints/machinery/lib/turn-labels.ts
@@ -4355,6 +4416,13 @@ function escalate(args) {
 function patrolNode(repo, node) {
   const number = node.number;
   const type = node.pull_request === undefined ? "issue" : "pr";
+  if (type === "pr") {
+    const pending = definitionsPendingOnPullRequest(repo, number);
+    if (pending !== undefined) {
+      log7(`#${number}: #${pending} carries this update's definitions and has not merged into this branch yet \u2014 ` + "nothing is restarted or escalated here");
+      return "skipped";
+    }
+  }
   const standing = threadStandingOn({ repo, number, nodeClosed: false });
   if (!standing.readable)
     return "skipped";

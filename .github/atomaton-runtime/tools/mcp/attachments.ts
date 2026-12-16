@@ -18129,9 +18129,12 @@ async function fetchAttachment(a) {
 var FETCH_ATTACHMENT_DESCRIPTION = "Fetch one file a person attached to an issue and save it under /tmp, so a document can be opened, edited and " + "delivered (`publish_draft`) instead of pasted into the conversation. It reads " + "`https://github.com/user-attachments/files/<id>/<name>` and `https://private-user-images.githubusercontent.com/...` " + "and refuses every other host. It carries no credential \u2014 what it fetches is what an anonymous reader gets \u2014 and " + "the 302 GitHub answers is followed inside this call, because the signed URL it points at expires in five minutes " + "and a Location kept for a second call would already be dead. Returns the saved `path`, the decoded `bytes`, the " + "`content_type` and the `source_url`. A body over 25MB \u2014 the attachment ceiling \u2014 is refused and nothing is " + "written: `content-length` is checked first and the count is kept as the body streams, so up to the ceiling is held " + "in memory and the read is abandoned at the first chunk past it. A 200 carrying HTML is refused the same way \u2014 a " + "page rather than a document, and a path to it would be a path to a web page. `filename` names the saved file, since " + "an asset URL's last segment is often a generic `default.docx` while the comment shows the name it was attached as. " + "An attachment on a private repository is not measured: no credential is sent, so it comes back refused, and whether " + "GitHub answers a 404 or a page is unknown.";
 
 // src/entrypoints/tools/mcp/lib/attachments/publish-draft.ts
-import { mkdtempSync, rmSync, statSync as statSync3 } from "fs";
+import { mkdtempSync, readFileSync as readFileSync2, rmSync, statSync as statSync3, writeFileSync as writeFileSync2 } from "fs";
 import { tmpdir } from "os";
 import { isAbsolute, join as join2, resolve as resolve2, sep as sep2 } from "path";
+import { createRequire } from "module";
+import { spawnSync } from "child_process";
+import { deflateSync } from "zlib";
 
 // src/adapters/runner/config.ts
 import { readFileSync } from "fs";
@@ -18202,6 +18205,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -19147,13 +19151,23 @@ function extensionOf(target) {
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
+var VIDEO_EXTENSIONS = ["mp4", "webm"];
+function labelFor(target) {
+  const name = target.slice(target.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return escapeLabel(dot <= 0 ? name : name.slice(0, dot));
+}
 function inlineImageFor(repo, branch, target) {
   if (!INLINE_IMAGE_EXTENSIONS.includes(extensionOf(target)))
     return null;
-  const name = target.slice(target.lastIndexOf("/") + 1);
-  const dot = name.lastIndexOf(".");
   const raw = rawUrlFor(repo, branch, target);
-  return { raw_url: raw, markdown: `![${escapeLabel(dot <= 0 ? name : name.slice(0, dot))}](${raw})` };
+  return { raw_url: raw, markdown: `![${labelFor(target)}](${raw})` };
+}
+function thumbnailTargetFor(target) {
+  return VIDEO_EXTENSIONS.includes(extensionOf(target)) ? `${target}.thumb.png` : null;
+}
+function markdownForVideo(repo, branch, target, thumbnail) {
+  return `[![${labelFor(target)}](${rawUrlFor(repo, branch, thumbnail)})](${blobUrlFor(repo, branch, target)})`;
 }
 function indexInfoFor(entries) {
   return entries.map((entry) => `${DRAFT_FILE_MODE} blob ${entry.blob}	${entry.target}\x00`).join("");
@@ -19235,6 +19249,177 @@ function commitAt(treeish) {
   mustSucceed(resolved, `resolve '${treeish}'`);
   return resolved.stdout.trim();
 }
+var FFMPEG_PACKAGE = "@ffmpeg-installer/ffmpeg";
+function ffmpegBinary() {
+  let installer;
+  try {
+    installer = createRequire(import.meta.url)(FFMPEG_PACKAGE);
+  } catch (error) {
+    const said = (error instanceof Error ? error.message : String(error)).split(`
+`)[0];
+    throw new Error(`${FFMPEG_PACKAGE} could not be loaded, so no frame could be taken out of the video: ${said}`);
+  }
+  const binary = installer?.path;
+  if (typeof binary !== "string" || binary === "") {
+    throw new Error(`${FFMPEG_PACKAGE} was loaded but named no binary, so no frame could be taken out of the video`);
+  }
+  return binary;
+}
+var FFMPEG_TIMEOUT_MS = Number(process.env.ATOMATON_FFMPEG_TIMEOUT_MS) || 30000;
+function ffmpegCommand() {
+  const fake = (process.env.ATOMATON_FAKE_FFMPEG ?? "").trim();
+  return fake ? [process.execPath, fake] : [ffmpegBinary()];
+}
+function ffmpeg(what, args) {
+  const [command, ...prefix] = ffmpegCommand();
+  const result = spawnSync(command, [...prefix, "-nostdin", "-y", ...args], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: FFMPEG_TIMEOUT_MS
+  });
+  if (result.error) {
+    const timedOut = result.error.code === "ETIMEDOUT";
+    throw new Error(timedOut ? `ffmpeg did not finish within ${FFMPEG_TIMEOUT_MS / 1000}s to ${what}` : `ffmpeg could not be started to ${what}: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const said = (result.stderr ?? "").trim().split(`
+`).filter(Boolean).slice(-2).join(" ");
+    throw new Error(`ffmpeg could not ${what}: ${said || `it exited ${result.status}`}`);
+  }
+}
+function writeVideoThumbnail(source, destination, scratch) {
+  const frame = join2(scratch, "frame.png");
+  ffmpeg("take the video's first frame", ["-v", "error", "-i", source, "-frames:v", "1", "-f", "image2", frame]);
+  const { width, height } = pngSize(readFileSync2(frame));
+  const button = join2(scratch, "play.png");
+  writeFileSync2(button, playButtonPng(Math.max(16, Math.round(Math.min(width, height) * 0.2))));
+  ffmpeg("composite the play button", [
+    "-v",
+    "error",
+    "-i",
+    frame,
+    "-i",
+    button,
+    "-filter_complex",
+    "[0:v][1:v]overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2",
+    "-frames:v",
+    "1",
+    "-f",
+    "image2",
+    destination
+  ]);
+}
+function videoThumbnailsFor(drafts, scratch) {
+  const out = new Map;
+  const videos = drafts.filter((draft) => thumbnailTargetFor(draft.target) !== null);
+  videos.forEach((video, index) => {
+    const target = thumbnailTargetFor(video.target);
+    if (drafts.some((other) => other.target === target)) {
+      out.set(video.target, {
+        notice: `no thumbnail: '${target}' is a file this call already publishes, so a thumbnail there would overwrite it.`
+      });
+      return;
+    }
+    const source = join2(scratch, `thumb-${index}.png`);
+    try {
+      writeVideoThumbnail(video.source, source, scratch);
+      out.set(video.target, { target, source });
+    } catch (error) {
+      out.set(video.target, { notice: `no thumbnail: ${error.message}` });
+    }
+  });
+  return out;
+}
+var PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+function crc32(bytes) {
+  let crc = 4294967295;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0;bit < 8; bit += 1)
+      crc = crc & 1 ? crc >>> 1 ^ 3988292384 : crc >>> 1;
+  }
+  return (crc ^ 4294967295) >>> 0;
+}
+function pngChunk(type, data) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const typed = Buffer.concat([Buffer.from(type, "latin1"), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(typed));
+  return Buffer.concat([length, typed, crc]);
+}
+function pngBytes(width, height, rgba) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const stride = width * 4 + 1;
+  const rows = Buffer.alloc(stride * height);
+  for (let y = 0;y < height; y += 1) {
+    rgba.copy(rows, y * stride + 1, y * width * 4, (y + 1) * width * 4);
+  }
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(rows)),
+    pngChunk("IEND", Buffer.alloc(0))
+  ]);
+}
+function playButtonPng(size) {
+  const rgba = Buffer.alloc(size * size * 4);
+  const centre = size / 2;
+  const radius = size / 2;
+  const samples = 3;
+  const total = samples * samples;
+  for (let y = 0;y < size; y += 1) {
+    for (let x = 0;x < size; x += 1) {
+      let disc = 0;
+      let triangle = 0;
+      for (let sy = 0;sy < samples; sy += 1) {
+        for (let sx = 0;sx < samples; sx += 1) {
+          const px = x + (sx + 0.5) / samples;
+          const py = y + (sy + 0.5) / samples;
+          if ((px - centre) ** 2 + (py - centre) ** 2 > radius ** 2)
+            continue;
+          disc += 1;
+          if (insidePlayGlyph(px, py, size))
+            triangle += 1;
+        }
+      }
+      if (disc === 0)
+        continue;
+      const discAlpha = disc / total * 0.45;
+      const triangleAlpha = triangle / total * 0.95;
+      const alpha = triangleAlpha + discAlpha * (1 - triangleAlpha);
+      if (alpha <= 0)
+        continue;
+      const value = Math.round(255 * triangleAlpha / alpha);
+      const offset = (y * size + x) * 4;
+      rgba[offset] = value;
+      rgba[offset + 1] = value;
+      rgba[offset + 2] = value;
+      rgba[offset + 3] = Math.round(alpha * 255);
+    }
+  }
+  return pngBytes(size, size, rgba);
+}
+function insidePlayGlyph(x, y, size) {
+  const left = size * 0.36;
+  const right = size * 0.72;
+  const top = size * 0.3;
+  const bottom = size * 0.7;
+  if (x < left || x > right)
+    return false;
+  const half = (bottom - top) / 2 * (1 - (x - left) / (right - left));
+  return Math.abs(y - size / 2) <= half;
+}
+function pngSize(bytes) {
+  if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    throw new Error("the frame is not a PNG, so its size is unknown and no thumbnail could be made from it");
+  }
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
 async function publishDraft(a) {
   const repo = resolveRepo();
   const branch = getDocsBranch();
@@ -19257,8 +19442,13 @@ async function publishDraft(a) {
   const tmp = mkdtempSync(join2(tmpdir(), "atomaton-publish-"));
   try {
     const index = join2(tmp, "index");
+    const thumbnails = videoThumbnailsFor(drafts, tmp);
+    const published = [
+      ...drafts,
+      ...[...thumbnails.values()].flatMap((thumbnail) => ("source" in thumbnail) ? [{ source: thumbnail.source, target: thumbnail.target }] : [])
+    ];
     const blobs = [];
-    for (const draft of drafts) {
+    for (const draft of published) {
       const hashed = gitRun("hash-object", "-w", "--no-filters", "--", draft.source);
       mustSucceed(hashed, `write ${draft.source} into the object store`);
       blobs.push({ blob: hashed.stdout.trim(), target: draft.target });
@@ -19279,7 +19469,7 @@ async function publishDraft(a) {
     mustSucceed(staged, "stage the drafts");
     const tree = gitInIndex(index, ["write-tree"]);
     mustSucceed(tree, "write the tree");
-    const missing = drafts.filter((draft) => gitRun("cat-file", "-e", `${tree.stdout}:${draft.target}`).code !== 0);
+    const missing = published.filter((draft) => gitRun("cat-file", "-e", `${tree.stdout}:${draft.target}`).code !== 0);
     if (missing.length > 0) {
       throw new Error(`git did not accept ${missing.map((draft) => `'${draft.target}'`).join(", ")} into the tree, so nothing ` + `was pushed. A target must be a relative path with no '..' and nothing under .git.`);
     }
@@ -19300,22 +19490,33 @@ async function publishDraft(a) {
       const raced = /non-fast-forward|fetch first/i.test(output);
       throw new Error(raced ? `something else pushed to '${branch}' between the read and the write, so this commit was refused ` + `rather than dropping theirs \u2014 git said: "${output}". Run it again; the drafts are still on disk.` : `could not push '${branch}': ${output}`);
     }
-    log(`publish ${branch} ${commitSha.slice(0, 12)} ${drafts.length} file(s)`);
+    log(`publish ${branch} ${commitSha.slice(0, 12)} ${published.length} file(s)`);
     return JSON.stringify({
       branch,
       commit_sha: commitSha,
       created: base === undefined,
-      files: drafts.map((draft) => ({
-        target: draft.target,
-        blob_url: blobUrlFor(repo, branch, draft.target),
-        ...inlineImageFor(repo, branch, draft.target) ?? {}
-      }))
+      files: drafts.map((draft) => {
+        const blob = { target: draft.target, blob_url: blobUrlFor(repo, branch, draft.target) };
+        const image = inlineImageFor(repo, branch, draft.target);
+        if (image)
+          return { ...blob, ...image };
+        const thumbnail = thumbnails.get(draft.target);
+        if (!thumbnail)
+          return blob;
+        if (!("source" in thumbnail))
+          return { ...blob, notice: thumbnail.notice };
+        return {
+          ...blob,
+          thumbnail_target: thumbnail.target,
+          markdown: markdownForVideo(repo, branch, draft.target, thumbnail.target)
+        };
+      })
     }, null, 2);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 }
-var PUBLISH_DRAFT_DESCRIPTION = "Publish documents onto an orphan branch and report the branch, the commit and a blob URL per file. An IMAGE " + `(${INLINE_IMAGE_EXTENSIONS.join(", ")}) also gets ` + "`raw_url` and `markdown`: a comment renders " + "`![alt](raw_url)` in place, so the picture shows the way a native attachment does \u2014 where the blob URL is a link " + "labelled with itself. Paste that markdown, not the blob one. A VIDEO gets neither: a raw URL is an image reference " + "and GitHub turns a URL into a player only for its own attachment host, so publish a video and link its blob URL. " + "A raw URL is not as stable as a native attachment: the same path always resolves to what the branch holds now, so " + "replacing the file changes what an old comment shows and rewriting the branch breaks the link. " + "The branch is this repository's own setting \u2014 `tools.servers.attachments.settings.branch` in config.yaml, " + "default `business-docs` \u2014 and is deliberately not an argument: naming a branch from the outside is what let a " + "publish land on somebody's work branch. " + "The branch is created as a root commit the first time and appended to by fast-forward afterwards, so a document's " + "history accumulates and a diff can be read. Nothing is checked out: the commit is built from objects and pushed as " + "a refspec, so the run's work tree, HEAD and index are untouched. Publishing onto the remote's default branch is " + "refused \u2014 an orphan branch is safe because it is not the reviewed one.";
+var PUBLISH_DRAFT_DESCRIPTION = "Publish documents onto an orphan branch and report the branch, the commit and a blob URL per file. An IMAGE " + `(${INLINE_IMAGE_EXTENSIONS.join(", ")}) also gets ` + "`raw_url` and `markdown`: a comment renders " + "`![alt](raw_url)` in place, so the picture shows the way a native attachment does \u2014 where the blob URL is a link " + "labelled with itself. Paste that markdown, not the blob one. A VIDEO " + `(${VIDEO_EXTENSIONS.join(", ")}) also gets ` + "`thumbnail_target` and `markdown`: its first frame is published in the same commit as " + "`<target>.thumb.png` with a play button composited on it, and `[![alt](thumbnail raw URL)](video blob URL)` shows " + "the thumbnail and opens the video \u2014 the blob view plays it, where the raw host refuses a reader of a private " + "repository. The thumbnail is made with ffmpeg, which the runner installs with the other shipped packages; " + "where it is missing the video is published alone and its entry carries `notice` saying why there is no " + "thumbnail, so link the blob URL as before rather than pasting nothing. " + "A raw URL is not as stable as a native attachment: the same path always resolves to what the branch holds now, so " + "replacing the file changes what an old comment shows and rewriting the branch breaks the link. " + "The branch is this repository's own setting \u2014 `tools.servers.attachments.settings.branch` in config.yaml, " + "default `business-docs` \u2014 and is deliberately not an argument: naming a branch from the outside is what let a " + "publish land on somebody's work branch. " + "The branch is created as a root commit the first time and appended to by fast-forward afterwards, so a document's " + "history accumulates and a diff can be read. Nothing is checked out: the commit is built from objects and pushed as " + "a refspec, so the run's work tree, HEAD and index are untouched. Publishing onto the remote's default branch is " + "refused \u2014 an orphan branch is safe because it is not the reviewed one.";
 
 // src/entrypoints/tools/mcp/attachments.ts
 hardenCredentialHolder(log);
@@ -19345,6 +19546,7 @@ export {
   PUBLISH_DRAFT_SCHEMA,
   REQUEST_ABORT_MS,
   UPLOAD_LIMIT_BYTES,
+  VIDEO_EXTENSIONS,
   attachmentPathFor,
   attachmentUrlAllowed,
   attachmentUrlFrom,
@@ -19354,6 +19556,10 @@ export {
   indexInfoFor,
   inlineImageFor,
   isSingleImage,
+  markdownForVideo,
+  playButtonPng,
+  pngSize,
   rawUrlFor,
-  resolveDraftFiles
+  resolveDraftFiles,
+  thumbnailTargetFor
 };

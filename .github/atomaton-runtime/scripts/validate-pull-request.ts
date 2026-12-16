@@ -818,6 +818,16 @@ function decideValidationOutcome(input) {
       summary: handedOn ? headline : `${headline}${askFor(engineerAgent)}`
     };
   }
+  const childProblems = input.childProblems ?? [];
+  if (childProblems.length > 0) {
+    const count = `${childProblems.length} problem${childProblems.length === 1 ? "" : "s"}`;
+    const headline = `this definitions pull request does not carry what the update's machinery wrote on it ` + `(${count}), so CI was not run.`;
+    return {
+      verdict: "child-invalid",
+      ...next,
+      summary: handedOn ? headline : `${headline}${askFor(engineerAgent)}`
+    };
+  }
   const deliverableProblems = input.deliverableProblems ?? [];
   if (deliverableProblems.length > 0) {
     const count = `${deliverableProblems.length} problem${deliverableProblems.length === 1 ? "" : "s"}`;
@@ -857,6 +867,12 @@ function decideValidationOutcome(input) {
       handOver: { lead, clause },
       summary: `${lead} ${clause}`
     };
+  }
+  const pending = input.definitionsPending;
+  if (pending !== undefined) {
+    const lead = `CI concluded ${normalised}.`;
+    const clause = `This is not the final verdict: #${pending} carries this update's definitions and has not merged into ` + `this branch yet, so what ran is the new machinery against the definitions this tree still has. ` + `Nothing was dispatched, and this commit is checked again once #${pending} merges.`;
+    return { verdict: "failed", handOver: { lead, clause }, summary: `${lead} ${clause}` };
   }
   if (handedOn) {
     return { verdict: "failed", ...next, summary: `CI concluded ${normalised}.` };
@@ -1287,6 +1303,9 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
+// src/domain/delivery/required-check.ts
+var CHECK_JOB_NAME = "atomaton-check";
+
 // src/domain/delivery/merge-readiness.ts
 var HEAD_WILL_CHANGE = new Set([
   "not-open",
@@ -1312,6 +1331,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -3782,6 +3802,182 @@ function findConflictMarkers(root) {
   return found.sort();
 }
 
+// src/domain/machinery/machinery-code.ts
+var MACHINERY_CODE_ROOTS = [RUNTIME_ROOT, ".github/workflows"];
+function isMachineryCodePath(path) {
+  return MACHINERY_CODE_ROOTS.some((root) => path.startsWith(`${root}/`));
+}
+var MACHINERY_OVERWRITE_EXCEPTIONS = [RELEASE_MANIFEST];
+function isOverwrittenByUpdate(path) {
+  return isMachineryCodePath(path) || MACHINERY_OVERWRITE_EXCEPTIONS.includes(path);
+}
+
+// src/entrypoints/machinery/lib/git-read.ts
+var OVERWRITE_TRAILER = "Atomaton-Overwrite";
+var FROM_TRAILER = "Atomaton-From";
+function git(root, args) {
+  const run = Bun.spawnSync({ cmd: ["git", "-C", root, ...args], stdout: "pipe", stderr: "pipe" });
+  return {
+    code: run.exitCode ?? 1,
+    bytes: run.stdout ?? Buffer.alloc(0),
+    text: run.stdout?.toString("utf8") ?? "",
+    stderr: run.stderr?.toString("utf8") ?? ""
+  };
+}
+function gitOrFail(root, args, what) {
+  const result = git(root, args);
+  if (result.code !== 0) {
+    return { why: `could not ${what}: ${result.stderr.trim() || `git exited ${result.code}`}` };
+  }
+  return { stdout: result.text };
+}
+function trailerOf(root, commit, key) {
+  const read = git(root, ["log", "-1", `--format=%(trailers:key=${key},valueonly)`, commit]);
+  return read.code === 0 ? read.text.trim() : "";
+}
+
+// src/entrypoints/machinery/lib/stacked-update.ts
+var MERGE_BASE_TRAILER = "Atomaton-Merge-Base";
+var CONFLICTS_TRAILER = "Atomaton-Conflicts";
+var NO_CONFLICTS = "none";
+var MACHINERY_COMMIT_NAME = "atomaton[bot]";
+var MACHINERY_COMMIT_EMAIL = "atomaton[bot]@users.noreply.github.com";
+
+// src/entrypoints/machinery/lib/child-pull-request.ts
+function trailerValues(root, commit, key) {
+  const value = trailerOf(root, commit, key);
+  return value === "" ? [] : value.split(`
+`).map((line) => line.trim());
+}
+function readChildTrailers(root, commit) {
+  const [mergeBase, ...furtherBases] = trailerValues(root, commit, MERGE_BASE_TRAILER);
+  const conflicts = trailerValues(root, commit, CONFLICTS_TRAILER);
+  if (mergeBase === undefined || mergeBase === "" || furtherBases.length > 0)
+    return null;
+  if (conflicts.length === 0)
+    return null;
+  if (conflicts.includes(NO_CONFLICTS)) {
+    return conflicts.length === 1 ? { mergeBase, conflicts: [] } : null;
+  }
+  if (conflicts.some((path) => path === ""))
+    return null;
+  return { mergeBase, conflicts: [...new Set(conflicts)].sort() };
+}
+function short(sha) {
+  return sha.slice(0, 7);
+}
+function childPullRequestProblems(request) {
+  const { root, base, head } = request;
+  if (base.trim() === "" || head.trim() === "") {
+    return [
+      "the pull request's own commits could not be read (its base or head SHA is missing), " + "so the record of what the merge conflicted on was not checked"
+    ];
+  }
+  const fork = git(root, ["merge-base", base, head]);
+  const forkSha = fork.code === 0 ? fork.text.trim() : "";
+  if (forkSha === "") {
+    return [
+      `the commit this branch was cut from (${short(base)}) is not in this pull request's ` + "checkout, so the record of what the merge conflicted on could not be found"
+    ];
+  }
+  const own = git(root, ["rev-list", "--reverse", `${forkSha}..${head}`]);
+  if (own.code !== 0) {
+    return [
+      `the commits above ${short(forkSha)} could not be read ` + `(${(own.stderr.trim() || `git exited ${own.code}`).split(`
+`)[0]}), so the record of what the merge ` + "conflicted on could not be found"
+    ];
+  }
+  const first = own.text.split(`
+`).map((line) => line.trim()).filter(Boolean)[0] ?? "";
+  if (first === "") {
+    return [
+      "this branch carries no commit of its own above the branch it was cut from, so the " + "record of what the merge conflicted on is nowhere"
+    ];
+  }
+  const problems = [];
+  const record = readChildTrailers(root, first);
+  if (record === null) {
+    problems.push(`the first commit of this branch (${short(first)}) carries no readable ` + `${MERGE_BASE_TRAILER}/${CONFLICTS_TRAILER} record, so what the merge conflicted on is unknown`);
+  } else {
+    for (const path of record.conflicts) {
+      if (request.markers.includes(path)) {
+        problems.push(`\`${path}\` is listed as conflicted and still carries conflict markers`);
+      }
+    }
+  }
+  const author = git(root, ["log", "-1", "--format=%an%n%ae", first]);
+  const [name = "", email = ""] = author.code === 0 ? author.text.split(`
+`).map((line) => line.trim()) : [];
+  if (name !== MACHINERY_COMMIT_NAME || email !== MACHINERY_COMMIT_EMAIL) {
+    problems.push(`the first commit of this branch (${short(first)}) was made by ` + `${name === "" ? "nobody this checkout can name" : `\`${name} <${email}>\``}, not by the ` + `machinery (\`${MACHINERY_COMMIT_NAME}\`), so its conflict list is not the merge's own word`);
+  }
+  const changed = git(root, ["diff", "--name-only", "--no-renames", `${forkSha}...${head}`]);
+  if (changed.code !== 0) {
+    problems.push(`what this branch changes could not be read ` + `(${(changed.stderr.trim() || `git exited ${changed.code}`).split(`
+`)[0]}), so it is not known ` + "whether it touches the machinery");
+  } else {
+    for (const path of changed.text.split(`
+`).map((line) => line.trim()).filter(Boolean)) {
+      if (isOverwrittenByUpdate(path)) {
+        problems.push(`\`${path}\` is the machinery's, and a definitions pull request may not change the code ` + "that judges it");
+      }
+    }
+  }
+  return problems;
+}
+
+// src/entrypoints/machinery/lib/update-branch.ts
+function definitionsOrdinalOn(update, branch) {
+  if (!isUpdateBranch(update))
+    return;
+  const first = `${update}-definitions`;
+  if (branch === first)
+    return 1;
+  const rest = branch.startsWith(`${first}-`) ? branch.slice(first.length + 1) : "";
+  return /^\d+$/.test(rest) ? Number(rest) : undefined;
+}
+function isUpdateBranch(branch) {
+  return branch.startsWith("atomaton/update-") && !/-definitions(?:-\d+)?$/.test(branch);
+}
+
+// src/entrypoints/machinery/lib/definitions-pending.ts
+function definitionsPendingIn(listed, updateBranch) {
+  let newest;
+  for (const row of listed) {
+    const number = Number(row.number ?? 0);
+    if (!Number.isInteger(number) || number <= 0)
+      continue;
+    if (row.isCrossRepository !== false)
+      continue;
+    const ordinal = definitionsOrdinalOn(updateBranch, String(row.headRefName ?? ""));
+    if (ordinal === undefined)
+      continue;
+    if (newest === undefined || ordinal > newest.ordinal)
+      newest = { ordinal, number };
+  }
+  return newest?.number;
+}
+function definitionsPendingOn(repo, updateBranch) {
+  if (!isUpdateBranch(updateBranch))
+    return;
+  const result = ghRead("pr", "list", "--repo", repo, "--base", updateBranch, "--state", "open", "--json", "number,headRefName,isCrossRepository");
+  if (result.code !== 0) {
+    const why = (result.stderr || result.stdout).split(`
+`)[0] ?? "";
+    console.error(`WARN could not list the pull requests into ${updateBranch}: ${why || `gh exited ${result.code}`}; ` + "reading it as no definitions pending");
+    return;
+  }
+  let decoded;
+  try {
+    decoded = JSON.parse(result.stdout || "[]");
+  } catch {
+    return;
+  }
+  if (!Array.isArray(decoded))
+    return;
+  return definitionsPendingIn(decoded, updateBranch);
+}
+
 // src/adapters/runner/agent-definitions.ts
 import { readdirSync as readdirSync3 } from "fs";
 function agentDefinitionsDir() {
@@ -3797,9 +3993,6 @@ function definedAgents(defDir = agentDefinitionsDir()) {
     return [];
   }
 }
-
-// src/domain/delivery/required-check.ts
-var CHECK_JOB_NAME = "atomaton-check";
 
 // src/entrypoints/machinery/lib/flags.ts
 function isTrue(value) {
@@ -4427,30 +4620,6 @@ function planUpdate(base, target, baseFiles, targetFiles, ours) {
   };
 }
 
-// src/entrypoints/machinery/lib/git-read.ts
-var OVERWRITE_TRAILER = "Atomaton-Overwrite";
-var FROM_TRAILER = "Atomaton-From";
-function git(root, args) {
-  const run = Bun.spawnSync({ cmd: ["git", "-C", root, ...args], stdout: "pipe", stderr: "pipe" });
-  return {
-    code: run.exitCode ?? 1,
-    bytes: run.stdout ?? Buffer.alloc(0),
-    text: run.stdout?.toString("utf8") ?? "",
-    stderr: run.stderr?.toString("utf8") ?? ""
-  };
-}
-function gitOrFail(root, args, what) {
-  const result = git(root, args);
-  if (result.code !== 0) {
-    return { why: `could not ${what}: ${result.stderr.trim() || `git exited ${result.code}`}` };
-  }
-  return { stdout: result.text };
-}
-function trailerOf(root, commit, key) {
-  const read = git(root, ["log", "-1", `--format=%(trailers:key=${key},valueonly)`, commit]);
-  return read.code === 0 ? read.text.trim() : "";
-}
-
 // src/entrypoints/machinery/lib/release-files.ts
 import { existsSync as existsSync2, mkdtempSync, readFileSync as readFileSync4, readdirSync as readdirSync4, rmSync } from "fs";
 import { tmpdir } from "os";
@@ -4803,11 +4972,14 @@ function postReport(repo, number, headSha, text, what) {
     log7(`WARN could not post the ${what} comment: ${posted.stderr}`);
 }
 function reportFailure(repo, number, headSha, runUrl, summary, details = [], runLabel = "Failing run") {
+  const runId = process.env.GITHUB_RUN_ID;
+  const validateRunUrl = runId ? `https://github.com/${repo}/actions/runs/${runId}` : "";
   postReport(repo, number, headSha, [
     `Atomaton: ${summary}`,
     ...details.length > 0 ? ["", ...details.map((detail) => `- ${detail}`)] : [],
     "",
-    runUrl ? `${runLabel}: ${runUrl}` : ""
+    runUrl ? `${runLabel}: ${runUrl}` : "",
+    runUrl && validateRunUrl ? `To re-check, re-run this validation, not the run above (re-running that alone does not update the pull request's \`atomaton-check\`): ${validateRunUrl}` : ""
   ].filter(Boolean).join(`
 `), "failure");
 }
@@ -5126,14 +5298,24 @@ function main() {
     log7(`the release's own check found the definitions inconsistent (${definitionsProblems.length} problem(s)); ` + "CI will not be dispatched");
     deliverableProblems.push(...definitionsProblems);
   }
-  const prRead = readPullRequest(repo, Number(values.number), ["headRefOid", "baseRefName"]);
+  const prRead = readPullRequest(repo, Number(values.number), ["headRefOid", "baseRefName", "baseRefOid"]);
   if (!prRead.known)
     log7(prRead.why);
   const headSha = prRead.known ? prRead.value.headRefOid ?? "" : "";
   const baseRef = prRead.known ? prRead.value.baseRefName ?? "" : "";
+  const baseSha = prRead.known ? prRead.value.baseRefOid ?? "" : "";
   if (!headSha) {
     log7("could not read the pull request's head SHA");
     process.exit(1);
+  }
+  const childProblems = isUpdateBranch(baseRef) ? childPullRequestProblems({ root: headTree, base: baseSha, head: headSha, markers: conflictMarkers }) : [];
+  if (childProblems.length > 0) {
+    log7(`this pull request does not carry what the machinery wrote on it (${childProblems.length} ` + "problem(s)); CI will not be dispatched");
+  }
+  const headRef = (values.branch ?? "").trim();
+  const definitionsPending = isUpdateBranch(headRef) ? definitionsPendingOn(repo, headRef) : undefined;
+  if (definitionsPending !== undefined) {
+    log7(`${headRef} waits on #${definitionsPending} for its definitions, so a red here is not the final verdict; ` + "no agent will be dispatched on it");
   }
   const required = readBranchRules(repo, baseRef);
   if (!required.known) {
@@ -5147,7 +5329,7 @@ function main() {
   } else if (requiredContexts.length === 0) {
     log7(`::warning::${baseRef} requires no status checks, so CI results gate nothing here. ` + "Import .github/atomaton/rulesets/main.json if that was not intended.");
   }
-  const ci = machineryProblems.length > 0 || deliverableProblems.length > 0 || cannotCheck !== "" ? { conclusion: "", runId: 0, runStatus: "", runUrl: "", refused: "" } : runCiAndWait(repo, values.number ?? "", workflow, branch, headSha, Number(values["timeout-seconds"] ?? "") || checksWaitMinutes() * 60, isTrue(values["asked-by-person"]));
+  const ci = machineryProblems.length > 0 || deliverableProblems.length > 0 || cannotCheck !== "" || childProblems.length > 0 ? { conclusion: "", runId: 0, runStatus: "", runUrl: "", refused: "" } : runCiAndWait(repo, values.number ?? "", workflow, branch, headSha, Number(values["timeout-seconds"] ?? "") || checksWaitMinutes() * 60, isTrue(values["asked-by-person"]));
   const { conclusion, runId, runStatus, runUrl } = ci;
   const runLabel = runStatusLabel(conclusion, runStatus);
   let hold;
@@ -5173,6 +5355,8 @@ function main() {
     deliverableProblems,
     machineryProblems,
     deliverableExempt: updateExempt,
+    childProblems,
+    definitionsPending,
     cannotCheck,
     dispatchRefused: ci.refused,
     ciRunStatus: runStatus
@@ -5190,7 +5374,7 @@ function main() {
       reportConflictMarkers(repo, values.number ?? "", headSha, conflictMarkers, outcome.verdict !== "passed" ? runUrl : "", outcome.verdict !== "passed" ? runLabel : "");
     }
   } else if (outcome.verdict !== "passed") {
-    reportFailure(repo, values.number ?? "", headSha, runUrl, brief, [...machineryProblems, ...deliverableProblems], runLabel);
+    reportFailure(repo, values.number ?? "", headSha, runUrl, brief, [...machineryProblems, ...deliverableProblems, ...childProblems], runLabel);
   }
   if (outcome.next === undefined && isTrue(values["asked-by-person"]) && Number.isInteger(askId) && askId > 0) {
     closeAsk({ repo, number: values.number ?? "", askId, closing: { kind: "never-run", reason: outcome.summary }, log: log7 });
