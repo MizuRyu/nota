@@ -151,9 +151,11 @@ final class Library {
         .text("\n\n行頭または空白のあとで `;` を入力するか、`⌘K` を押すとコマンドパレットが開きます。\n---\n"),
     ])
 
-    func updateMetadata(for id: NoteID, isPinned: Bool? = nil, folder: String?? = nil, agentFlag: String?? = nil) {
+    func updateMetadata(for id: NoteID, isPinned: Bool? = nil, folder: String?? = nil, agentFlag: String?? = nil,
+                        agentStatus: AgentStatus?? = nil) {
         write { [self] store in
-            guard let change = try await store.updateMetadata(for: id, isPinned: isPinned, folder: folder, agentFlag: agentFlag),
+            guard let change = try await store.updateMetadata(for: id, isPinned: isPinned, folder: folder, agentFlag: agentFlag,
+                                                              agentStatus: agentStatus),
                   let session = sessions[id], session.revision == change.previous else { return }
             // 同じ本文を表示中なら、下書きを残して保存の基準だけを新しい版に進める。
             didLoad(change.note, in: session)
