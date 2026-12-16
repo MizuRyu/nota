@@ -205,7 +205,7 @@ struct AutomationLabelMenu: View {
                     Label(current.name, systemImage: current.symbol).tag(Optional(current.id))
                 }
                 ForEach(settings.automationLabels) { label in
-                    Label(label.name, systemImage: label.symbol).foregroundStyle(label.color).tag(Optional(label.id))
+                    Label { Text(label.name) } icon: { Image.menuSymbol(label.symbol, color: label.color) }.tag(Optional(label.id))
                 }
             }
             .pickerStyle(.inline)
@@ -238,7 +238,7 @@ struct AgentStatusMenu: View {
             Picker("対応状況", selection: Binding(get: { status }, set: { library.updateMetadata(for: id, agentStatus: .some($0)) })) {
                 Text("なし").tag(AgentStatus?.none)
                 ForEach(AgentStatus.allCases, id: \.self) { item in
-                    Label(item.menuTitle, systemImage: "circle.fill").foregroundStyle(item.color).tag(Optional(item))
+                    Label { Text(item.menuTitle) } icon: { Image.menuSymbol("circle.fill", color: item.color) }.tag(Optional(item))
                 }
             }
             .pickerStyle(.inline)
@@ -253,6 +253,21 @@ struct AgentStatusMenu: View {
         }
         .help(status?.menuTitle ?? "対応状況")
         .tint(status?.color)
+    }
+}
+
+/// メニューは SF Symbol を単色の型として描き、項目ごとの foregroundStyle を無視して全項目をメニューの tint で塗る。
+/// 色を焼き込んだ画像にして、項目ごとの色を残す
+extension Image {
+    static func menuSymbol(_ name: String, color: Color) -> Image {
+        #if os(macOS)
+        let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [NSColor(color)]))
+        return symbol.map(Image.init(nsImage:)) ?? Image(systemName: name)
+        #else
+        let symbol = UIImage(systemName: name)?.withTintColor(UIColor(color), renderingMode: .alwaysOriginal)
+        return symbol.map(Image.init(uiImage:)) ?? Image(systemName: name)
+        #endif
     }
 }
 
