@@ -1,5 +1,5 @@
-import Foundation
 import NotaModel
+import SwiftUI
 
 extension AgentStatus {
     /// 一覧と詳細に出す控えめな表記。「完了」だけは文字を出さず ✓ にする
@@ -9,6 +9,16 @@ extension AgentStatus {
         case .working: "対応中"
         case .needsAnswer: "要回答"
         case .done: "✓"
+        }
+    }
+
+    /// 一覧を流し見して「要回答」を見つけられるよう、状態ごとに文字色を分ける
+    var color: Color {
+        switch self {
+        case .investigating: .blue // ui-lint-allow:[raw-color] 対応状況「調査中」の識別色
+        case .working: .orange // ui-lint-allow:[raw-color] 対応状況「対応中」の識別色
+        case .needsAnswer: .red // ui-lint-allow:[raw-color] 対応状況「要回答」の識別色
+        case .done: .green // ui-lint-allow:[raw-color] 対応状況「完了」の識別色
         }
     }
 }

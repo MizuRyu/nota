@@ -1,5 +1,5 @@
-import Foundation
 import NotaModel
+import SwiftUI
 import Testing
 
 struct AgentStatusDisplayTests {
@@ -8,6 +8,10 @@ struct AgentStatusDisplayTests {
         #expect(AgentStatus.working.displayText == "対応中")
         #expect(AgentStatus.needsAnswer.displayText == "要回答")
         #expect(AgentStatus.done.displayText == "✓")
+    }
+
+    @Test func eachStatusHasItsOwnColor() {
+        #expect(Set(AgentStatus.allCases.map(\.color)).count == AgentStatus.allCases.count)
     }
 
     @Test func sessionLinkOpensOnlyWebURLs() {

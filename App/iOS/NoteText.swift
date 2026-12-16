@@ -232,8 +232,9 @@ private final class BodyTextView: UITextView, UIGestureRecognizerDelegate {
         statusButton.isEnabled = statusURL != nil
         statusButton.titleLabel?.font = .preferredFont(forTextStyle: .caption1)
         statusButton.setTitle(status?.displayText, for: .normal)
-        statusButton.setTitleColor(.secondaryLabel, for: .normal)
-        statusButton.setTitleColor(.secondaryLabel, for: .disabled)
+        let color = status.map { UIColor($0.color) } ?? .secondaryLabel
+        statusButton.setTitleColor(color, for: .normal)
+        statusButton.setTitleColor(color, for: .disabled)
         header.spacing = 6
     }
 

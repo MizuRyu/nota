@@ -53,9 +53,11 @@ struct NoteRow: View {
                 Text(dateFormat.format(note.modifiedAt))
                     .foregroundStyle(isActiveYellowSelection ? .white : .primary) // ui-lint-allow:[raw-color] アンバーの選択背景に重ねる文字色
                     .layoutPriority(1)
-                // why: 状態はラベル(label1〜3)とは別物なので、強調色やバッジを使わず日時と同じ見た目の文字だけにする
+                // why: 状態はラベル(label1〜3)とは別物なので、カプセルにせず文字色だけで区別する
                 if let status = note.agentStatus {
-                    Text(secondLine.isEmpty ? status.displayText : "\(status.displayText) ·")
+                    let label = Text(status.displayText)
+                        .foregroundStyle(isActiveYellowSelection ? .white : status.color) // ui-lint-allow:[raw-color] アンバーの選択背景に重ねる文字色
+                    (secondLine.isEmpty ? label : Text("\(label) ·"))
                         .foregroundStyle(isActiveYellowSelection ? .white : .primary) // ui-lint-allow:[raw-color] アンバーの選択背景に重ねる文字色
                         .fixedSize()
                         .layoutPriority(1)

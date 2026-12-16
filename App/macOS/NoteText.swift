@@ -174,7 +174,8 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
         statusButton.isEnabled = statusURL != nil
         statusButton.attributedTitle = NSAttributedString(
             string: status?.displayText ?? "",
-            attributes: [.font: NSFont.preferredFont(forTextStyle: .caption1), .foregroundColor: NSColor.secondaryLabelColor])
+            attributes: [.font: NSFont.preferredFont(forTextStyle: .caption1),
+                         .foregroundColor: status.map { NSColor($0.color) } ?? NSColor.secondaryLabelColor])
         header.spacing = 6
     }
 
