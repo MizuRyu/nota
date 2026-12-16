@@ -69,8 +69,14 @@ public struct Body: Equatable, Sendable {
         return try! JSONSerialization.data(withJSONObject: objects, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
-    public var title: String {
-        displayText.split(whereSeparator: \.isNewline)
+    public var title: String { Self.title(ofText: displayText) }
+
+    /// 画面に表示される文字（`displayText`）を伏せ字化した本文などから題名を作るための入口
+    public var plainText: String { displayText }
+
+    /// 本文の先頭の空でない行。伏せ字化後の本文からも同じ規則で題名を作れる
+    public static func title(ofText text: String) -> String {
+        text.split(whereSeparator: \.isNewline)
             .lazy
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty } ?? ""
