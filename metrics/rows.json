@@ -2214,5 +2214,44 @@
         "started": "2026-12-13T15:22:52Z"
       }
     ]
+  },
+  {
+    "path": "sessions/pr-48/engineer.json",
+    "agent": "engineer",
+    "messages": 12,
+    "calls": 3,
+    "failed": 0,
+    "refused": 0,
+    "skills": [],
+    "reported": true,
+    "tools": {
+      "get_issue": 1,
+      "bash": 1,
+      "commit_and_push": 1
+    },
+    "acts": {
+      "edit": 1
+    },
+    "runs": [
+      {
+        "started": "2026-12-16T02:58:36Z",
+        "ended": "2026-12-16T02:58:53Z",
+        "seconds": 17,
+        "ended_because": "completed",
+        "messages": 12,
+        "compactions": 0,
+        "iterations": 4,
+        "server_calls": {
+          "github": {
+            "commit_and_push": 1,
+            "get_issue": 1
+          },
+          "shell": {
+            "bash": 1
+          }
+        },
+        "loop_recoveries": 0
+      }
+    ]
   }
 ]
