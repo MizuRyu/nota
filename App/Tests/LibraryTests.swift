@@ -117,6 +117,25 @@ struct LibraryTests {
         #expect(library.folders.isEmpty && session.agentFlag == nil && session.revision != saved.revision)
     }
 
+    @Test func humanCanSetChangeAndClearAgentStatusWithoutTouchingSessionLink() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (library, store, note) = try await acceptedNote()
+        let link = "https://example.com/s/1"
+        try await store.updateMetadata(for: note.id, agentStatus: .some(.working), sessionLink: .some(link))
+        library.updateMetadata(for: note.id, agentStatus: .some(.needsAnswer))
+        await library.written()
+        var saved = try #require(try await store.note(note.id))
+        #expect(saved.agentStatus == .needsAnswer && saved.sessionLink == link)
+        library.updateMetadata(for: note.id, agentStatus: .some(nil))
+        await library.written()
+        saved = try #require(try await store.note(note.id))
+        #expect(saved.agentStatus == nil && saved.sessionLink == link)
+        library.updateMetadata(for: note.id, agentStatus: .some(.done))
+        await library.written()
+        saved = try #require(try await store.note(note.id))
+        #expect(saved.agentStatus == .done && saved.sessionLink == link)
+    }
+
     @Test func savingAnEditOfAVersionReplacedBySyncKeepsTheServerBodyAndSelectsACopy() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, loaded) = try await acceptedNote()

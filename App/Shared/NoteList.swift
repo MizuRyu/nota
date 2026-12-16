@@ -63,6 +63,7 @@ struct NoteSections: View {
                                 pin(note)
                                 move(note)
                                 AutomationLabelMenu(library: library, id: note.id, flag: note.agentFlag)
+                                AgentStatusMenu(library: library, id: note.id, status: note.agentStatus)
                                 Divider()
                                 delete(note)
                             }
@@ -222,6 +223,36 @@ struct AutomationLabelMenu: View {
         }
         .help(current?.name ?? "ラベル")
         .tint(current?.color)
+    }
+}
+
+/// 対応状況を人が設定・変更・解除するメニュー。sessionLink には触れない
+struct AgentStatusMenu: View {
+    let library: Library
+    let id: NoteID
+    let status: AgentStatus?
+    var iconOnly: Bool = false
+
+    var body: some View {
+        Menu {
+            Picker("対応状況", selection: Binding(get: { status }, set: { library.updateMetadata(for: id, agentStatus: .some($0)) })) {
+                Text("なし").tag(AgentStatus?.none)
+                ForEach(AgentStatus.allCases, id: \.self) { item in
+                    Label(item.menuTitle, systemImage: "circle.fill").foregroundStyle(item.color).tag(Optional(item))
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            if iconOnly {
+                Image(systemName: status == nil ? "flag" : "flag.fill")
+                    .foregroundStyle(status?.color ?? .secondary)
+                    .accessibilityLabel(status?.menuTitle ?? "対応状況")
+            } else {
+                Label(status?.menuTitle ?? "対応状況", systemImage: status == nil ? "flag" : "flag.fill")
+            }
+        }
+        .help(status?.menuTitle ?? "対応状況")
+        .tint(status?.color)
     }
 }
 

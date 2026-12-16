@@ -12,6 +12,14 @@ extension AgentStatus {
         }
     }
 
+    /// メニューで選ぶときの名前。一覧用の表記では「完了」が ✓ だけになり選択肢として読めない
+    var menuTitle: String {
+        switch self {
+        case .done: "完了"
+        default: displayText
+        }
+    }
+
     /// 一覧を流し見して「要回答」を見つけられるよう、状態ごとに文字色を分ける
     var color: Color {
         switch self {

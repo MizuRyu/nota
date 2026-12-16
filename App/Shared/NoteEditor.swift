@@ -62,6 +62,9 @@ struct NoteEditor: View {
                 if let session {
                     AutomationLabelMenu(library: library, id: session.note, flag: session.agentFlag, iconOnly: true)
                         .disabled(session.revision == nil)
+                    AgentStatusMenu(library: library, id: session.note,
+                                    status: library.notes.first(where: { $0.id == session.note })?.agentStatus, iconOnly: true)
+                        .disabled(session.revision == nil)
                 }
             }
             .onAppear {
