@@ -6,7 +6,7 @@
 # commands in .github/atomaton/config.yaml, under `checks` or `deploy`. That
 # file is yours, it survives upgrades, and an
 # agent can write it -- GitHub refuses to let one write a workflow.
-# See docs/pipeline/overview.md, "The pipeline as commands".
+# See docs/how-to/set-up-ci-and-deploy.md.
 #
 # Upstream: https://github.com/yuma-seno/atomaton
 
@@ -74,6 +74,7 @@ jobs:
         shell: bash
         env:
           ATOMATON_DEPLOY_REF: ${{ inputs.ref || github.ref }}
+          ATOMATON_RUNS_ON: ${{ github.event.repository.private && vars.ATOMATON_RUNS_ON || '' }}
           ATOMATON_DEPLOY_TRIGGER: ${{ inputs.trigger }}
           ATOMATON_DEPLOY_TARGET_INPUT: ${{ inputs.target }}
           ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -491,7 +492,7 @@ jobs:
             echo "::endgroup::"
           done
   dispatch-new-tags:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: ${{ fromJSON(needs.plan-deploy.outputs.wait_minutes) }}
     permissions:
       contents: read

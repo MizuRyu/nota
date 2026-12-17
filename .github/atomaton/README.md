@@ -7,7 +7,7 @@ Three things first.
 
 **Edit `config.yaml`.** It is the one file here you are expected to change, and
 almost everything you will want is a setting in it —
-[what `config.yaml` accepts](https://github.com/yuma-seno/atomaton/blob/main/docs/config/reference.md).
+[what `config.yaml` accepts](https://github.com/yuma-seno/atomaton/blob/main/docs/reference/config.md).
 
 **A change takes effect on the next run.** There is nothing to build, install or
 restart: once it is merged, the next agent to start is already working under the
@@ -57,13 +57,16 @@ themselves.
 | --- | --- | --- |
 | `agent-prompt-surface` | `security/` | An audit covers an agent, its prompts, or its tool configuration. |
 | `customer-doc` | `docs/` | A run must deliver a document a customer will open — a docx report, a pptx deck or an xlsx estimate. |
+| `diagram` | `design/` | A run needs an explanatory figure — a loop, a before/after, a branch, a message exchange, a breakdown, or numbers as the headline — rendered from a JSON spec to SVG. |
 | `environment` | `engineering/` | Something needed is not installed, an install fails, or the work tree is broken. |
+| `explainer-video` | `design/` | A run must deliver a short narrated explainer video — a concept, a flow, a mechanism — as an MP4. |
 | `gh-actions-surface` | `security/` | An audit covers CI and workflow files. |
 | `invariant-shape` | `engineering/` | A design or review touches a boundary, a handover, a permission, or a value other code will trust. |
 | `japanese` | `writing/` | Writing for a person in Japanese — the report, a question, a pull request body. |
 | `on-demand-audit` | `security/` | Asked to run a security audit, or dispatching one — the procedure both ends follow. |
 | `pipeline-setup` | `delivery/` | `checks` is empty, a pull request comes back with no required check, or nothing deploys on merge. |
 | `reference-repos` | `research/` | The answer may live in another repository — a prior implementation, a worked example, or the discussion that decided it. |
+| `screenshot` | `design/` | A run must deliver a raster image — a summary card, a comparison table, or a step list as PNG — rendered from HTML with a system Chrome. |
 | `secrets-in-a-check` | `engineering/` | A check you were asked for needs a real credential to mean anything. |
 | `vector-design` | `design/` | A run makes a mark as vector art — a logo, an icon, a mascot, an illustration — written by hand and rendered to be looked at. |
 | `visual-design` | `design/` | A run designs visual work for a product or a document: the brief, judging candidates, and what a handover names. |
@@ -74,7 +77,7 @@ upgrade will not fight you for it. The ones above are defaults the template also
 expects you to tune. Adding an agent or a skill is one new definition — a `.md`
 file for an agent, a directory holding a `SKILL.md` for a skill — and the paths and
 the frontmatter are in
-[the documentation](https://github.com/yuma-seno/atomaton/blob/main/docs/agents/overview.md).
+[the documentation](https://github.com/yuma-seno/atomaton/blob/main/docs/reference/agents.md).
 
 ## What is not here
 
@@ -121,7 +124,7 @@ added.
 | `web` | Fetches a URL. Searching the web is a skill, not a tool. |
 | `search` | Ranked search over this repository's issues and code. |
 | `atomaton` | Atomaton's own operations: sub-issues, handoffs, stopping a run. |
-| `attachments` | The two directions a file moves. `fetch_attachment` saves a file a person attached under /tmp, so a document can be opened and edited — and then published — instead of being pasted into the conversation; it reads only GitHub's two attachment hosts and sends no credential. `publish_draft` puts drafts on a branch and returns a blob URL for each — plus, for an image, a raw URL and the `![alt](raw_url)` markdown that a comment renders in place. It is the whole delivery path for a file a run produces: GitHub's own upload endpoint refuses the token a run holds — `uploads.github.com` answers 404 to every POST from an Actions installation token, which is measured — so nothing is uploaded. |
+| `attachments` | The two directions a file moves. `fetch_attachment` saves a file a person attached under /tmp, so a document can be opened and edited — and then published — instead of being pasted into the conversation; it reads only GitHub's two attachment hosts and sends no credential. `publish_draft` puts drafts on a branch and returns a blob URL for each — plus, for an image, a raw URL and the `![alt](raw_url)` markdown that a comment renders in place, and, for a video, a thumbnail of its first frame with a play button on it and the markdown that shows it and links the video. The thumbnail is made with ffmpeg, which the runner installs with the other packages the shipped servers need; where it is missing the video is published alone and its answer says so. It is the whole delivery path for a file a run produces: GitHub's own upload endpoint refuses the token a run holds — `uploads.github.com` answers 404 to every POST from an Actions installation token, which is measured — so nothing is uploaded. |
 | `atomaton_env` | Rebuilding the run's environment, and concluding the run's own issue. |
 | `delegate` | Runs one small piece of work in a sub-run and returns what it found. Offers the writing folders from `delegates.yaml`. |
 | `delegate_readonly` | The same, with a sub-run that reads and searches and cannot change anything. |

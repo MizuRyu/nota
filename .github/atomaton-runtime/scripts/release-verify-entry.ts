@@ -2,8 +2,8 @@
 // @bun
 
 // src/entrypoints/machinery/release-verify-entry.ts
-import { existsSync as existsSync2, readFileSync as readFileSync3, writeFileSync } from "fs";
-import { join as join2 } from "path";
+import { existsSync as existsSync2, mkdirSync, readFileSync as readFileSync3, writeFileSync } from "fs";
+import { dirname, join as join2, relative, resolve } from "path";
 import { parseArgs } from "util";
 
 // src/domain/machinery/machinery-layout.ts
@@ -13,6 +13,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -260,17 +261,30 @@ function verificationEntry(root, release = releaseFiles) {
   if (!assets.files.files.has(named)) {
     return { why: `${claimed.version}'s release names ${named} as its verification entry and its asset does not carry it` };
   }
-  return { entry: named };
+  return { entry: named, files: assets.files };
+}
+function extractRelease(files, dir) {
+  const target = resolve(dir);
+  for (const [path, content] of files.files) {
+    if (path !== RELEASE_MANIFEST && !path.startsWith(`${RUNTIME_ROOT}/`))
+      continue;
+    const to = resolve(target, path);
+    if (relative(target, to).startsWith(".."))
+      continue;
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, content);
+  }
 }
 function main() {
   const { values } = parseArgs({
     args: Bun.argv.slice(2),
-    options: { root: { type: "string" }, entry: { type: "string" } }
+    options: { root: { type: "string" }, entry: { type: "string" }, dir: { type: "string" } }
   });
   const root = values.root?.trim() ?? "";
   const out = values.entry?.trim() ?? "";
-  if (!root || !out) {
-    console.error("usage: release-verify-entry.ts --root <tree> --entry <file>");
+  const dir = values.dir?.trim() ?? "";
+  if (!root || !out || !dir) {
+    console.error("usage: release-verify-entry.ts --root <tree> --entry <file> --dir <directory>");
     process.exit(1);
   }
   const answered = verificationEntry(root);
@@ -278,6 +292,7 @@ function main() {
     console.error(`[atomaton-release-verify-entry] no verification entry: ${answered.why}`);
     process.exit(1);
   }
+  extractRelease(answered.files, dir);
   writeFileSync(out, `${answered.entry}
 `);
   console.log(`[atomaton-release-verify-entry] the release names ${answered.entry} as its verification entry`);
@@ -285,6 +300,7 @@ function main() {
 if (import.meta.main)
   main();
 export {
+  extractRelease,
   ref,
   verificationEntry
 };

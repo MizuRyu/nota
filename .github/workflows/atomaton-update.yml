@@ -6,7 +6,7 @@
 # commands in .github/atomaton/config.yaml, under `checks` or `deploy`. That
 # file is yours, it survives upgrades, and an
 # agent can write it -- GitHub refuses to let one write a workflow.
-# See docs/pipeline/overview.md, "The pipeline as commands".
+# See docs/how-to/set-up-ci-and-deploy.md.
 #
 # Upstream: https://github.com/yuma-seno/atomaton
 
@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   update:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 60
     steps:
       - name: Checkout the default branch, the tree the update lands on

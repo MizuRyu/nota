@@ -38,10 +38,112 @@ function runGh(args, env) {
   refuseDispatch(args);
   return run([...ghCommand(), ...args], env);
 }
+function ghRead(...args) {
+  return retryRead(args, () => gh(...args));
+}
+var READ_RETRY_DELAY_MS = [2000, 6000];
+function retryRead(argv, attempt) {
+  let result = attempt();
+  for (const delay of READ_RETRY_DELAY_MS) {
+    if (result.code === 0 || !looksTransient(result))
+      return result;
+    console.error(`::warning::gh ${argv.slice(0, 2).join(" ")} failed transiently, retrying: ${result.stderr || result.stdout}`);
+    Bun.sleepSync(delay);
+    result = attempt();
+  }
+  return result;
+}
+function looksTransient(result) {
+  const text = `${result.stderr} ${result.stdout}`;
+  if (/HTTP (429|5[0-9][0-9])(?![0-9])/.test(text))
+    return true;
+  return /(timeout|timed out|connection reset|unexpected EOF|TLS handshake|temporary failure)/i.test(text);
+}
+function graphqlArgs(query, variables) {
+  const args = ["api", "graphql", "-f", `query=${query}`];
+  for (const [key, value] of Object.entries(variables)) {
+    args.push("-F", `${key}=${value}`);
+  }
+  return args;
+}
+function graphqlResult({ code, stdout, stderr }) {
+  if (code !== 0) {
+    throw new Error(`GraphQL query failed: ${stderr || stdout.slice(0, 200)}`);
+  }
+  const result = JSON.parse(stdout);
+  if (result.errors) {
+    throw new Error(`GraphQL errors: ${JSON.stringify(result.errors)}`);
+  }
+  return result.data;
+}
+function ghGraphqlRead(query, variables = {}) {
+  return graphqlResult(ghRead(...graphqlArgs(query, variables)));
+}
+function gitRun(...args) {
+  return run(["git", ...args]);
+}
+
+// src/adapters/github/parent-issue.ts
+function log(message) {
+  console.error(`[atomaton-parent] ${message}`);
+}
+function parentIssueOf(repo, issue) {
+  const [owner, name] = repo.split("/", 2);
+  if (!owner || !name) {
+    const why = `'${repo}' is not an owner/name repository, so #${issue}'s parent could not be asked for`;
+    log(`WARN ${why}`);
+    return { known: false, why };
+  }
+  try {
+    const data = ghGraphqlRead("query($owner:String!,$repo:String!,$num:Int!){repository(owner:$owner,name:$repo){issue(number:$num){parent{number}}}}", { owner, repo: name, num: issue });
+    return { known: true, parent: data.repository.issue.parent?.number ?? 0 };
+  } catch (error) {
+    const why = `could not read the parent of #${issue}: ${error.message}`;
+    log(`WARN ${why}`);
+    return { known: false, why };
+  }
+}
+var MAX_PARENT_HOPS = 6;
+
+// src/domain/work/issue-branch.ts
+function newestFirst(owned) {
+  return [...owned].sort((a, b) => b.ordinal - a.ordinal);
+}
+function ordinalToResume(owned) {
+  return newestFirst(owned).find((branch) => !branch.merged)?.ordinal;
+}
+
+// src/domain/machinery/update-follow-up.ts
+var FOLLOW_UP_MARKER_PREFIX = "<!-- atomaton:follow-up:";
+var UPDATE_BRANCH_PREFIX = "atomaton/update-";
+function isUpdateBranch(name) {
+  return name.startsWith(UPDATE_BRANCH_PREFIX);
+}
+function followUpBranchOf(body) {
+  if (!body.startsWith(FOLLOW_UP_MARKER_PREFIX))
+    return "";
+  const end = body.indexOf(" -->");
+  if (end < 0)
+    return "";
+  const named = body.slice(FOLLOW_UP_MARKER_PREFIX.length, end);
+  const at = named.lastIndexOf("@");
+  const branch = at < 0 ? "" : named.slice(0, at);
+  return isUpdateBranch(branch) && !/\s/.test(branch) ? branch : "";
+}
 
 // src/adapters/github/branch-names.ts
 var BRANCH_PREFIX = "atomaton/issue-";
 var OWNED_SUFFIX = /^-(\d+)$/;
+function branchNameFor(issue, ordinal) {
+  const base = `${BRANCH_PREFIX}${issue}`;
+  return ordinal <= 1 ? base : `${base}-${ordinal}`;
+}
+function branchOfIssue(issue) {
+  return branchNameFor(issue, 1);
+}
+function isIssueBranch(name) {
+  return name.startsWith(BRANCH_PREFIX);
+}
 function ordinalOfBranch(name, issue) {
   const base = `${BRANCH_PREFIX}${issue}`;
   if (!name.startsWith(base))
@@ -56,23 +158,15 @@ function matchingRefsPath(repo, issue) {
   return `repos/${repo}/git/matching-refs/heads/${BRANCH_PREFIX}${issue}`;
 }
 
-// src/domain/work/issue-branch.ts
-function newestFirst(owned) {
-  return [...owned].sort((a, b) => b.ordinal - a.ordinal);
-}
-function ordinalToResume(owned) {
-  return newestFirst(owned).find((branch) => !branch.merged)?.ordinal;
-}
-
 // src/adapters/github/issue-branches.ts
-function log(message) {
+function log2(message) {
   console.error(`[atomaton-issue-branch] ${message}`);
 }
 function listedIssueBranches(repo, issueNumber) {
   const refs = gh("api", matchingRefsPath(repo, issueNumber));
   if (refs.code) {
     const why = `could not list the branches of #${issueNumber}: ${(refs.stderr || refs.stdout).trim()}`;
-    log(`WARN ${why}`);
+    log2(`WARN ${why}`);
     return { known: false, why };
   }
   let listed;
@@ -84,7 +178,7 @@ function listedIssueBranches(repo, issueNumber) {
     }));
   } catch {
     const why = `the branch list for #${issueNumber} was not valid JSON`;
-    log(`WARN ${why}`);
+    log2(`WARN ${why}`);
     return { known: false, why };
   }
   return {
@@ -127,7 +221,7 @@ function pullRequestsFrom(repo, branch) {
   const prs = gh("api", `repos/${repo}/pulls?state=all&per_page=100&head=${owner}:${branch}`);
   if (prs.code) {
     const why = `could not read pull requests for ${branch}: ${(prs.stderr || prs.stdout).trim()}`;
-    log(`WARN ${why}`);
+    log2(`WARN ${why}`);
     return { known: false, why };
   }
   try {
@@ -143,7 +237,7 @@ function pullRequestsFrom(repo, branch) {
     };
   } catch {
     const why = `pull request list for ${branch} was not valid JSON`;
-    log(`WARN ${why}`);
+    log2(`WARN ${why}`);
     return { known: false, why };
   }
 }
@@ -221,6 +315,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -353,6 +448,8 @@ function resolveRunsOn(configured) {
     return { labels: [DEFAULT_RUNNER], problems: [] };
   if (typeof configured === "string") {
     const label = configured.trim();
+    if (label.startsWith("["))
+      return resolveJsonRunsOn(label);
     if (!label)
       return { labels: [DEFAULT_RUNNER], problems: ["runs_on is empty; using " + DEFAULT_RUNNER] };
     return { labels: [label], problems: [] };
@@ -369,6 +466,23 @@ function resolveRunsOn(configured) {
     return { labels, problems };
   }
   return { labels: [DEFAULT_RUNNER], problems: [`runs_on must be a string or a list of strings; using ${DEFAULT_RUNNER}`] };
+}
+function resolveJsonRunsOn(text) {
+  const fallback = (problem) => ({ labels: [DEFAULT_RUNNER], problems: [`${problem}; using ${DEFAULT_RUNNER}`] });
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return fallback("runs_on is not valid JSON");
+  }
+  if (!Array.isArray(parsed))
+    return fallback("runs_on must be a JSON array of strings");
+  if (parsed.length === 0)
+    return fallback("runs_on is an empty list");
+  if (!parsed.every((entry) => typeof entry === "string" && entry.trim())) {
+    return fallback("runs_on has entries that are not non-empty strings");
+  }
+  return { labels: parsed.map((entry) => entry.trim()), problems: [] };
 }
 
 // src/domain/delivery/wave-plan.ts
@@ -485,7 +599,7 @@ function resolveDeclaredJobs(raw, rules) {
     const timeoutMinutes = readWhole(entry.timeout_minutes, { key: "timeout_minutes", fallback: rules.defaultTimeoutMinutes, min: 1, max: MAX_TIMEOUT_MINUTES }, where, problems);
     if (timeoutMinutes === null)
       return;
-    const runner = resolveRunsOn(entry.runs_on);
+    const runner = resolveRunsOn(entry.runs_on ?? rules.defaultRunner);
     for (const problem of runner.problems)
       problems.push(`${where}: ${problem}`);
     seen.add(name);
@@ -527,9 +641,9 @@ var CHECKS = {
   secrets: CHECK_JOB_RESERVED,
   defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
 };
-function resolveChecks(section, keys) {
+function resolveChecks(section, keys, defaultRunner) {
   const container = typeof section === "object" && section !== null ? section : {};
-  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys });
+  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys, defaultRunner });
 }
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
@@ -744,14 +858,14 @@ var TRIGGERS = Object.keys(DEPLOY_ARMS);
 function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function resolveDeployJobs(deploy, keys) {
+function resolveDeployJobs(deploy, keys, defaultRunner) {
   const section = isRecord3(deploy) ? deploy : {};
   const problems = [];
   const jobs = [];
   const seen = new Set;
   for (const trigger of TRIGGERS) {
     const arm = DEPLOY_ARMS[trigger];
-    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key] });
+    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key], defaultRunner });
     problems.push(...resolved.problems);
     for (const job of resolved.jobs) {
       if (seen.has(job.name)) {
@@ -766,7 +880,7 @@ function resolveDeployJobs(deploy, keys) {
 }
 
 // src/domain/delivery/declared-config.ts
-var NEW_RELEASE_MODES = ["issue", "pr", "pr-agent"];
+var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
@@ -818,7 +932,7 @@ var CONFIG_SCHEMA = {
       }
     },
     patrol: { children: { mode: null } },
-    agents: { children: { on_config_finding: null, on_update_conflict: null, on_agent_issue: null } },
+    agents: { children: { on_config_finding: null, on_agent_issue: null } },
     tools: {
       children: {
         secrets: null,
@@ -951,14 +1065,6 @@ function configProblems(facts) {
       continue;
     problems.push(`\`${rule.path}\` is '${String(value)}', which is not a ${rule.noun}. ` + `Set ${valueList(rule.values)} (the first is the default).`);
   }
-  const mode = valueAt(config, "update.on_new_release");
-  const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
-  if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
-  }
-  if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
-    problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
-  }
   if (workflowFiles.length > 0) {
     const present = new Set(workflowFiles);
     for (const [section, fallback] of [
@@ -1074,6 +1180,116 @@ function getBaseBranch(fallback = "") {
   }
 }
 
+// src/adapters/github/branch-reads.ts
+function log3(message) {
+  console.error(`[atomaton-branch-reads] ${message}`);
+}
+function readOriginBranch(branch) {
+  const { code, stdout, stderr } = gitRun("ls-remote", "--heads", "origin", `refs/heads/${branch}`);
+  if (code !== 0) {
+    const why = `could not read '${branch}' from origin: ${stderr || stdout || `git ls-remote exited ${code}`}`;
+    log3(`WARN ${why}`);
+    return { known: false, why };
+  }
+  const wanted = `refs/heads/${branch}`;
+  for (const line of stdout.split(`
+`)) {
+    const [sha, ref] = line.trim().split(/\s+/);
+    if (ref === wanted && sha)
+      return { known: true, present: true, sha };
+  }
+  return { known: true, present: false };
+}
+// src/adapters/github/branch-placement.ts
+function log4(message) {
+  console.error(`[atomaton-github] ${message}`);
+}
+var NO_BRANCH_MESSAGE = "This run is on a detached checkout with no local branch, so there is no branch to push: " + "commit_and_push and create_pr cannot publish this run's work. Report the work on the issue instead.";
+function cutPlanOf(repo, issue, hops = 0) {
+  const found = parentIssueOf(repo, issue);
+  if (!found.known)
+    return { kind: "unknown", why: found.why };
+  if (!found.parent)
+    return { kind: "base" };
+  const work = workBranchOf(repo, found.parent);
+  if (!work.known)
+    return planUnknown(work.why);
+  const parentBranch = work.branch;
+  if (!parentBranch)
+    return { kind: "base" };
+  if (work.present)
+    return { kind: "branch", name: parentBranch };
+  if (parentBranch !== branchOfIssue(found.parent)) {
+    return planUnknown(`#${found.parent}'s work went into ${parentBranch} and no branch above that is there`);
+  }
+  if (hops >= MAX_PARENT_HOPS) {
+    return planUnknown(`the issues above #${issue} are nested deeper than ${MAX_PARENT_HOPS} (or form a cycle)`);
+  }
+  const from = cutPlanOf(repo, found.parent, hops + 1);
+  if (from.kind === "unknown")
+    return from;
+  return { kind: "create", parentBranch, from };
+}
+function planUnknown(why) {
+  log4(`WARN ${why}; cutting from the base branch instead`);
+  return { kind: "unknown", why };
+}
+function startOf(plan) {
+  let at = plan;
+  while (at.kind === "create")
+    at = at.from;
+  return at;
+}
+function deliveryPathOf(repo, from) {
+  const path = [from];
+  while (path.length <= MAX_PARENT_HOPS) {
+    const branch = path[path.length - 1];
+    const read = readOriginBranch(branch);
+    if (!read.known)
+      return { known: false, why: read.why };
+    const prs = pullRequestsFrom(repo, branch);
+    if (!prs.known)
+      return { known: false, why: prs.why };
+    const landed = read.present ? prs.merged.find((pr) => landingAt(pr, read.sha)) : prs.merged[0];
+    if (!landed)
+      return { known: true, path, present: read.present };
+    if (!isIssueBranch(landed.base))
+      return { known: true, path: [...path, ""], present: true };
+    if (path.includes(landed.base))
+      break;
+    path.push(landed.base);
+  }
+  const why = `the branches above ${from} form a chain longer than ${MAX_PARENT_HOPS} (or a cycle), so where its work lives is unknown`;
+  log4(`WARN ${why}`);
+  return { known: false, why };
+}
+function workBranchOf(repo, issue) {
+  const listed = listedIssueBranches(repo, issue);
+  if (!listed.known)
+    return { known: false, why: listed.why };
+  const newest = newestFirst(listed.branches)[0]?.ordinal;
+  const owned = newest === undefined ? [branchOfIssue(issue)] : Array.from({ length: newest }, (_, at) => branchNameFor(issue, newest - at));
+  const answer = deliveryPathOf(repo, owned[0]);
+  if (!answer.known)
+    return { known: false, why: answer.why };
+  let earlier = [];
+  if (newest !== undefined && newest > 1) {
+    const first = deliveryPathOf(repo, branchOfIssue(issue));
+    if (!first.known)
+      return { known: false, why: first.why };
+    earlier = first.path.filter((branch) => branch !== "");
+  }
+  const branch = answer.path[answer.path.length - 1];
+  const stops = new Set([...earlier, ...owned.slice(1), ...answer.path.slice(0, -1)]);
+  stops.delete(branch);
+  return {
+    known: true,
+    branch,
+    present: answer.present,
+    chain: [...stops, branch]
+  };
+}
+
 // src/entrypoints/machinery/lib/script-ref.ts
 import { basename } from "path";
 import { fileURLToPath } from "url";
@@ -1110,8 +1326,42 @@ ${body}${delimiter}
 
 // src/entrypoints/machinery/resolve-issue-branch.ts
 var ref = defineScript(import.meta.url);
-function log2(message) {
+function log5(message) {
   console.error(`[atomaton-issue-branch] ${message}`);
+}
+function followUpBranch(repo, issue) {
+  const read = ghRead("api", `repos/${repo}/issues/${issue}`);
+  if (read.code !== 0)
+    return "";
+  let parsed;
+  try {
+    parsed = JSON.parse(read.stdout || "{}");
+  } catch {
+    return "";
+  }
+  if (typeof parsed.body !== "string" || parsed.state !== undefined && parsed.state !== "open")
+    return "";
+  const branch = followUpBranchOf(parsed.body);
+  if (!branch)
+    return "";
+  const refs = ghRead("api", `repos/${repo}/git/matching-refs/heads/${branch}`);
+  if (refs.code !== 0) {
+    log5(`could not read ${branch} on origin; ignoring the follow-up marker`);
+    return "";
+  }
+  try {
+    const listed = JSON.parse(refs.stdout || "[]");
+    if (listed.some((entry) => entry.ref === `refs/heads/${branch}`))
+      return branch;
+  } catch {}
+  log5(`${branch} is not on origin; ignoring the follow-up marker`);
+  return "";
+}
+function stackBranch(repo, issue) {
+  const start = startOf(cutPlanOf(repo, issue));
+  if (start.kind === "unknown")
+    log5(`${start.why}; starting from the base branch`);
+  return start.kind === "branch" ? start.name : "";
 }
 function main() {
   const { values } = parseArgs({
@@ -1121,17 +1371,23 @@ function main() {
   const repo = (values.repo ?? "").trim();
   const issue = Number(values.issue);
   let branch = "";
+  let stack = "";
   if (repo && Number.isInteger(issue) && issue > 0) {
-    const listed = collectIssueBranches(repo, issue);
-    if (listed.known)
-      branch = resumableBranch(listed.branches);
-    else
-      log2(`${listed.why}; staying on the base branch`);
+    branch = followUpBranch(repo, issue);
+    if (!branch) {
+      const listed = collectIssueBranches(repo, issue);
+      if (listed.known)
+        branch = resumableBranch(listed.branches);
+      else
+        log5(`${listed.why}; staying on the base branch`);
+      if (listed.known && !branch)
+        stack = stackBranch(repo, issue);
+    }
   } else {
-    log2("missing --repo or --issue; staying on the base branch");
+    log5("missing --repo or --issue; staying on the base branch");
   }
-  log2(branch ? `resuming ${branch}` : "no branch to resume; starting from the base branch");
-  writeStepOutput({ branch, base: branch === "" ? getBaseBranch() : "" });
+  log5(branch ? `resuming ${branch}` : stack ? `no branch to resume; starting detached on ${stack}` : "no branch to resume; starting from the base branch");
+  writeStepOutput({ branch, stack, base: branch === "" && stack === "" ? getBaseBranch() : "" });
 }
 if (import.meta.main)
   main();

@@ -874,6 +874,9 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
+// src/domain/delivery/required-check.ts
+var CHECK_JOB_NAME = "atomaton-check";
+
 // src/domain/delivery/merge-readiness.ts
 var HEAD_WILL_CHANGE = new Set([
   "not-open",
@@ -899,6 +902,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -1031,6 +1035,8 @@ function resolveRunsOn(configured) {
     return { labels: [DEFAULT_RUNNER], problems: [] };
   if (typeof configured === "string") {
     const label = configured.trim();
+    if (label.startsWith("["))
+      return resolveJsonRunsOn(label);
     if (!label)
       return { labels: [DEFAULT_RUNNER], problems: ["runs_on is empty; using " + DEFAULT_RUNNER] };
     return { labels: [label], problems: [] };
@@ -1047,6 +1053,23 @@ function resolveRunsOn(configured) {
     return { labels, problems };
   }
   return { labels: [DEFAULT_RUNNER], problems: [`runs_on must be a string or a list of strings; using ${DEFAULT_RUNNER}`] };
+}
+function resolveJsonRunsOn(text) {
+  const fallback = (problem) => ({ labels: [DEFAULT_RUNNER], problems: [`${problem}; using ${DEFAULT_RUNNER}`] });
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return fallback("runs_on is not valid JSON");
+  }
+  if (!Array.isArray(parsed))
+    return fallback("runs_on must be a JSON array of strings");
+  if (parsed.length === 0)
+    return fallback("runs_on is an empty list");
+  if (!parsed.every((entry) => typeof entry === "string" && entry.trim())) {
+    return fallback("runs_on has entries that are not non-empty strings");
+  }
+  return { labels: parsed.map((entry) => entry.trim()), problems: [] };
 }
 
 // src/domain/delivery/wave-plan.ts
@@ -1170,7 +1193,7 @@ function resolveDeclaredJobs(raw, rules) {
     const timeoutMinutes = readWhole(entry.timeout_minutes, { key: "timeout_minutes", fallback: rules.defaultTimeoutMinutes, min: 1, max: MAX_TIMEOUT_MINUTES }, where, problems);
     if (timeoutMinutes === null)
       return;
-    const runner = resolveRunsOn(entry.runs_on);
+    const runner = resolveRunsOn(entry.runs_on ?? rules.defaultRunner);
     for (const problem of runner.problems)
       problems.push(`${where}: ${problem}`);
     seen.add(name);
@@ -1212,9 +1235,9 @@ var CHECKS = {
   secrets: CHECK_JOB_RESERVED,
   defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
 };
-function resolveChecks(section, keys) {
+function resolveChecks(section, keys, defaultRunner) {
   const container = typeof section === "object" && section !== null ? section : {};
-  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys });
+  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys, defaultRunner });
 }
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
@@ -1470,14 +1493,14 @@ var TRIGGERS = Object.keys(DEPLOY_ARMS);
 function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function resolveDeployJobs(deploy, keys) {
+function resolveDeployJobs(deploy, keys, defaultRunner) {
   const section = isRecord3(deploy) ? deploy : {};
   const problems = [];
   const jobs = [];
   const seen = new Set;
   for (const trigger of TRIGGERS) {
     const arm = DEPLOY_ARMS[trigger];
-    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key] });
+    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key], defaultRunner });
     problems.push(...resolved.problems);
     for (const job of resolved.jobs) {
       if (seen.has(job.name)) {
@@ -1492,7 +1515,7 @@ function resolveDeployJobs(deploy, keys) {
 }
 
 // src/domain/delivery/declared-config.ts
-var NEW_RELEASE_MODES = ["issue", "pr", "pr-agent"];
+var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 function isMergePolicy(value) {
@@ -1533,7 +1556,7 @@ var CONFIG_SCHEMA = {
       }
     },
     patrol: { children: { mode: null } },
-    agents: { children: { on_config_finding: null, on_update_conflict: null, on_agent_issue: null } },
+    agents: { children: { on_config_finding: null, on_agent_issue: null } },
     tools: {
       children: {
         secrets: null,
@@ -1666,14 +1689,6 @@ function configProblems(facts) {
       continue;
     problems.push(`\`${rule.path}\` is '${String(value)}', which is not a ${rule.noun}. ` + `Set ${valueList(rule.values)} (the first is the default).`);
   }
-  const mode = valueAt(config, "update.on_new_release");
-  const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
-  if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
-  }
-  if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
-    problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
-  }
   if (workflowFiles.length > 0) {
     const present = new Set(workflowFiles);
     for (const [section, fallback] of [
@@ -1800,8 +1815,8 @@ function getGovernedPaths() {
 function getMergeGates() {
   return resolveMergeGates(loadConfig().merge?.gates);
 }
-function getChecks() {
-  return resolveChecks(loadConfig().checks);
+function getChecks(defaultRunner) {
+  return resolveChecks(loadConfig().checks, undefined, defaultRunner);
 }
 function checksWaitMinutes() {
   try {
@@ -2048,13 +2063,13 @@ function askStanding(comments, readers, askId) {
     return "newer-ask";
   return actedOnSomethingElse ? "moved-past" : "newest";
 }
-function shapedThread(comments, readers) {
+function shapedThread(comments, readers, lockReleased = false) {
   const kept = [];
   const events = [];
   let openClaim;
   let openClaimRun;
   for (const entry of comments) {
-    if (entry.isHuman && (openClaim !== undefined || whoseTurn(events) === "agent"))
+    if (entry.isHuman && !lockReleased && (openClaim !== undefined || whoseTurn(events) === "agent"))
       continue;
     kept.push(entry);
     if (!entry.quoted) {
@@ -2081,8 +2096,8 @@ function shapedThread(comments, readers) {
     ...openClaim !== undefined ? { openClaim: { ask: openClaim, run: openClaimRun ?? 0 } } : {}
   };
 }
-function latestRequest(body, comments, readers) {
-  const { comments: kept } = shapedThread(comments, readers);
+function latestRequest(body, comments, readers, lockReleased = false) {
+  const { comments: kept } = shapedThread(comments, readers, lockReleased);
   const answered = new Set;
   for (const entry of kept) {
     if (entry.quoted)
@@ -2228,14 +2243,17 @@ function listComments(repo, number) {
   return flat;
 }
 function readComments(repo, number, excludeCommentId) {
+  return shapedThread(listEntries(repo, number, excludeCommentId), readers);
+}
+function listEntries(repo, number, excludeCommentId) {
   const excluded = String(excludeCommentId ?? "").trim();
-  const comments = listComments(repo, number).filter((comment) => String(comment.id) !== excluded).map((comment) => ({ id: comment.id, ...shapeComment(comment) }));
-  return shapedThread(comments, readers);
+  return listComments(repo, number).filter((comment) => String(comment.id) !== excluded).map((comment) => ({ id: comment.id, ...shapeComment(comment) }));
 }
 function readThread(repo, number, excludeCommentId) {
   const issue = ghRead("api", `repos/${repo}/issues/${number}`, "--jq", ".body");
   mustSucceed(issue, `read #${number}`);
-  return { body: issue.stdout ?? "", shaped: readComments(repo, number, excludeCommentId) };
+  const entries = listEntries(repo, number, excludeCommentId);
+  return { body: issue.stdout ?? "", entries, shaped: shapedThread(entries, readers) };
 }
 function lockOf(entries, shaped) {
   const park = shaped.events[shaped.events.length - 1] === "waiting" ? newestWaiting(entries) : undefined;
@@ -2327,8 +2345,10 @@ function readThreadRequest(repo, number) {
   return requestRead(repo, number, readers);
 }
 function requestRead(repo, number, forAgent) {
-  const { body, shaped } = readThread(repo, number);
-  return { newest: latestRequest(body, shaped.comments, forAgent), hold: holdHealed(repo, number, shaped) };
+  const { body, entries, shaped } = readThread(repo, number);
+  const hold = holdHealed(repo, number, shaped);
+  const released = hold.kind === "free" && threadHold(shaped.events, shaped.openClaim).kind !== "free";
+  return { newest: latestRequest(body, released ? entries : shaped.comments, forAgent, released), hold };
 }
 function holdHealed(repo, number, shaped) {
   const hold = threadHold(shaped.events, shaped.openClaim);
@@ -3587,9 +3607,6 @@ function standingVerdict(runs, name) {
   return runs.some((run) => run.name === name) ? verdictFor(runs, name) : { name, standing: "absent", stale: false };
 }
 
-// src/domain/delivery/required-check.ts
-var CHECK_JOB_NAME = "atomaton-check";
-
 // src/adapters/github/pull-request.ts
 function viewArgs(repo, number, fields) {
   const json = typeof fields === "string" ? fields : fields.join(",");
@@ -4286,12 +4303,22 @@ function refusalHandover(repo, number, refusal) {
     Bun.sleepSync(delay);
   }
 }
+function handoffNode(repo, type, number) {
+  if (type !== "issue")
+    return number;
+  const state = readTargetState(number, repo);
+  if (!state.known || state.state === "open")
+    return number;
+  const parent = parentIssueOf(repo, number);
+  return parent.known && parent.parent > 0 ? parent.parent : number;
+}
 function main() {
   const { values } = parseArgs({
     args: Bun.argv.slice(2),
     options: {
       agent: { type: "string" },
       number: { type: "string" },
+      "to-parent": { type: "string" },
       type: { type: "string" },
       notify: { type: "string" },
       repo: { type: "string" },
@@ -4305,9 +4332,9 @@ function main() {
     }
   });
   const agent = (values.agent ?? "").trim();
-  const number = Number((values.number ?? "").trim());
+  const ownNumber = Number((values.number ?? "").trim());
   const type = (values.type ?? "").trim();
-  const context = (values.context ?? "").trim();
+  let context = (values.context ?? "").trim();
   if (!isAgentName(agent)) {
     console.error(`::error::dispatch-agent: '${agent}' is not an agent name, so nothing was dispatched.`);
     process.exit(1);
@@ -4316,10 +4343,14 @@ function main() {
     console.error(`::error::dispatch-agent: --type must be 'issue' or 'pr', not '${type}'.`);
     process.exit(1);
   }
-  if (!Number.isInteger(number) || number <= 0) {
+  if (!Number.isInteger(ownNumber) || ownNumber <= 0) {
     console.error(`::error::dispatch-agent: --number must be a positive number, not '${values.number ?? ""}'.`);
     process.exit(1);
   }
+  const number = isTrue(values["to-parent"]) ? handoffNode((values.repo ?? "").trim() || process.env.GITHUB_REPOSITORY || "", type, ownNumber) : ownNumber;
+  const redirected = number !== ownNumber;
+  if (redirected)
+    context += ` (started on its parent #${number}, because #${ownNumber} is closed)`;
   if (!context) {
     console.error("::error::dispatch-agent: --context is required; it is what a person reads if this is refused.");
     process.exit(1);
@@ -4331,7 +4362,7 @@ function main() {
     console.error(`::error::dispatch-agent: --claim-kind ${claimKind} needs the request it names ` + (claimKind === "comment" ? `(--claim-id must be the comment's id, not '${values["claim-id"] ?? ""}'), ` : `(an agent to name in the body), `) + "so nothing was dispatched.");
     process.exit(1);
   }
-  const fulfils = (values.fulfils ?? "").trim();
+  const fulfils = redirected ? "" : (values.fulfils ?? "").trim();
   const fulfilsId = Number(fulfils);
   if (fulfils !== "" && !(Number.isInteger(fulfilsId) && fulfilsId > 0)) {
     console.error(`::error::dispatch-agent: --fulfils must be the id of the comment this dispatch serves, not '${fulfils}'.`);
@@ -4348,6 +4379,7 @@ function main() {
     number,
     notify: values.notify ?? "",
     repo: (values.repo ?? "").trim() || undefined,
+    ...redirected ? { continuesChain: true } : {},
     ...claim === undefined ? { ask: (values.ask ?? "").trim() || undefined, ...fulfils === "" ? {} : { fulfils: fulfilsId } } : { claim },
     verdictPassed: values["verdict-passed"] === undefined ? undefined : isTrue(values["verdict-passed"]),
     refusalEnding
@@ -4392,6 +4424,7 @@ function main() {
 if (import.meta.main)
   main();
 export {
+  handoffNode,
   ref,
   refusalAnchor
 };

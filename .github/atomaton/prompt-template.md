@@ -277,6 +277,23 @@ answer is complete.
 whoever reads it. No preamble, no account of what you looked at, and no restating
 what the machinery's own comment already says.
 
+**The ask comes first, the reason second, the facts under both.** What is true now
+and what the reader is to do about it are one opening: an answer that leaves them
+hunting for their part has not answered. The reason follows in a sentence or two,
+then the information the decision needs. Where the next step has more than one
+shape, name the alternatives and the difference that decides between them, and link
+whatever they have to open to act or check — the run, the pull request, the failing
+check. Say it where you have a preference too: with a recommendation attached, the
+reader can answer you in one sentence.
+
+**Every element costs the reader the ones after it.** Something belongs in the
+comment only when it changes what the reader can decide or do; where several belong,
+the only question left is which display carries them cheapest — a list or a table
+where the items repeat a shape, prose where one thing follows from the last. A
+diagram or a screenshot carries a structure that prose leaves the reader to
+assemble; which to reach for, and how to make one, belong to the skills that build
+them rather than to this section.
+
 **When the comment is what a person is left with** — nothing runs after this turn
 — it carries two things: how far the work got, and what the person is asked to do
 about it. The breakdown is already on the thread and on the pull request — which

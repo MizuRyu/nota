@@ -93,6 +93,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -113,7 +114,6 @@ function isMachineryCodePath(path) {
 }
 
 // src/entrypoints/machinery/lib/git-read.ts
-var OVERWRITE_TRAILER = "Atomaton-Overwrite";
 function git(root, args) {
   const run = Bun.spawnSync({ cmd: ["git", "-C", root, ...args], stdout: "pipe", stderr: "pipe" });
   return {
@@ -361,30 +361,40 @@ function cutFromRelease(root, repo, number) {
   }
   return versionIn(shown.text, at);
 }
-function overwriteCommitOf(root, baseHead) {
-  const read = gitOrFail(root, [
-    "log",
-    "--no-color",
-    `--format=%H%x1f%(trailers:key=${OVERWRITE_TRAILER},valueonly)`,
-    "HEAD",
-    "--not",
-    baseHead
-  ], "read the pull request's own history");
-  if ("why" in read)
-    return read;
-  for (const line of read.stdout.split(`
-`)) {
-    const separator = line.indexOf("\x1F");
-    if (separator < 0)
-      continue;
-    const commit = line.slice(0, separator).trim();
-    const tag = line.slice(separator + 1).trim();
-    if (commit !== "" && tag !== "")
-      return { commit, tag };
+function isNewerRelease(candidate, than) {
+  const parse = (tag) => /^v?(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(tag.trim());
+  const a = parse(candidate);
+  const b = parse(than);
+  if (!a || !b)
+    return { why: `"${candidate}" and "${than}" are not both release tags of the form vX.Y.Z, so which is newer cannot be told` };
+  for (let i = 1;i <= 3; i++) {
+    const diff = Number(a[i]) - Number(b[i]);
+    if (diff !== 0)
+      return diff > 0;
   }
-  return {
-    why: `the branch carries no commit of its own with an \`${OVERWRITE_TRAILER}: <tag>\` trailer, so it is not an ` + "update this check can exempt: the machinery it deploys has not been shown to be any release's"
-  };
+  return a[4] === undefined && b[4] !== undefined;
+}
+var AMBIENT_CONFIG = /^(\.?bunfig\.toml|package\.json|(ts|js)config(\..+)?\.json|\.npmrc|\.env(\..+)?|bun\.lockb?|node_modules)$/;
+var AMBIENT_DIRS = ["", ".github"];
+function ambientConfig(root, rev) {
+  const entries = new Map;
+  for (const dir of AMBIENT_DIRS) {
+    const listed = gitOrFail(root, ["ls-tree", "-z", rev, ...dir === "" ? [] : [`${dir}/`]], `list ${dir || "the repository root"} in ${rev.slice(0, 12)}`);
+    if ("why" in listed)
+      return listed;
+    for (const entry of listed.stdout.split("\x00")) {
+      const tab = entry.indexOf("\t");
+      if (tab < 0)
+        continue;
+      const path = entry.slice(tab + 1);
+      if (AMBIENT_CONFIG.test(path.split("/").pop() ?? ""))
+        entries.set(path, entry.slice(0, tab));
+    }
+  }
+  return { entries };
+}
+function isMachineryOwned(path) {
+  return path.startsWith(`${RUNTIME_ROOT}/`) || path.startsWith(".github/workflows/atomaton-");
 }
 function machineryBlobs(root, commit) {
   const listed = gitOrFail(root, ["ls-tree", "-r", "-z", commit, "--", ...MACHINERY_CODE_ROOTS], `list the machinery in ${commit.slice(0, 12)}'s tree`);
@@ -419,17 +429,12 @@ function verifyOverwrite(input) {
   } else {
     log(`the release the branch was cut from was not read, so only the default branch's is compared: ${cutFrom.why}`);
   }
-  const baseHead = gitOrFail(input.baseRoot, ["rev-parse", "HEAD"], "read the base branch's head");
-  if ("why" in baseHead)
-    return refused([baseHead.why]);
-  const overwrite = overwriteCommitOf(input.root, baseHead.stdout.trim());
-  if ("why" in overwrite)
-    return refused([overwrite.why]);
   const tag = claimed.version;
-  if (overwrite.tag !== tag) {
-    return refused([
-      `the overwrite commit ${overwrite.commit.slice(0, 12)} says \`${OVERWRITE_TRAILER}: ${overwrite.tag}\`, ` + `and the tree's ${RELEASE_MANIFEST} says ${tag}: the machinery was not shown to be ${tag}'s`
-    ]);
+  const newer = isNewerRelease(tag, input.baseVersion);
+  if (typeof newer === "object")
+    return refused([newer.why]);
+  if (!newer) {
+    return refused([`${tag} is not newer than the base's ${input.baseVersion}, so this pull request would downgrade the machinery`]);
   }
   const assets = release(tag);
   if ("why" in assets)
@@ -454,27 +459,51 @@ function verifyOverwrite(input) {
   if (unreadable.length > 0) {
     return refused(unreadable.map((path) => `${path} is in ${tag}'s release manifest and not in its asset, so there is nothing to compare it with`));
   }
-  const tree = machineryBlobs(input.root, overwrite.commit);
+  const head = gitOrFail(input.root, ["rev-parse", "HEAD"], "read the pull request's head");
+  if ("why" in head)
+    return refused([head.why]);
+  const commit = head.stdout.trim();
+  const tree = machineryBlobs(input.root, commit);
   if ("why" in tree)
     return refused([tree.why]);
   const differing = [];
   for (const { path, content } of shipped) {
     const objectId = tree.blobs.get(path);
     if (objectId === undefined) {
-      differing.push(`${path} is not in the overwrite commit's tree, and ${tag}'s release ships it`);
+      differing.push(`${path} is not in the pull request's tree, and ${tag}'s release ships it`);
       continue;
     }
     const blob = git(input.root, ["cat-file", "blob", objectId]);
     if (blob.code !== 0) {
-      return refused([`could not read ${path} out of the overwrite commit: ${blob.stderr.trim() || `git exited ${blob.code}`}`]);
+      return refused([`could not read ${path} out of the pull request's tree: ${blob.stderr.trim() || `git exited ${blob.code}`}`]);
     }
     if (!blob.bytes.equals(Buffer.from(content, "utf8"))) {
       differing.push(`${path} differs from ${tag}'s release`);
     }
   }
+  const shippedPaths = new Set(listed);
+  for (const path of [...tree.blobs.keys()].sort()) {
+    if (isMachineryOwned(path) && !shippedPaths.has(path)) {
+      differing.push(`${path} is in the pull request's tree, and ${tag}'s release does not ship it`);
+    }
+  }
+  const proposed = ambientConfig(input.root, commit);
+  if ("why" in proposed)
+    return refused([proposed.why]);
+  const baseHead = gitOrFail(input.baseRoot, ["rev-parse", "HEAD"], "read the base branch's head");
+  if ("why" in baseHead)
+    return refused([baseHead.why]);
+  const current = ambientConfig(input.baseRoot, baseHead.stdout.trim());
+  if ("why" in current)
+    return refused([current.why]);
+  for (const path of [...new Set([...proposed.entries.keys(), ...current.entries.keys()])].sort()) {
+    if (proposed.entries.get(path) !== current.entries.get(path)) {
+      differing.push(`${path} differs from the base's: a runtime reads it from around the machinery, so it is part of what runs`);
+    }
+  }
   if (differing.length > 0)
     return refused(differing);
-  return { kind: "exempted", tag, commit: overwrite.commit, paths: listed.length };
+  return { kind: "exempted", tag, commit, paths: listed.length };
 }
 function writeReport(path, lines) {
   if (path)
@@ -482,7 +511,7 @@ function writeReport(path, lines) {
 `).join(""));
 }
 function exemptionSentence(verdict) {
-  return `the machinery this pull request carries is ${verdict.tag}'s, byte for byte ` + `(${verdict.paths} path(s), in the overwrite commit ${verdict.commit.slice(0, 12)})`;
+  return `the machinery this pull request carries is ${verdict.tag}'s, byte for byte ` + `(${verdict.paths} path(s), at ${verdict.commit.slice(0, 12)})`;
 }
 function reportsFor(verdict) {
   if (verdict.kind === "refused")
@@ -500,8 +529,7 @@ function main() {
       repo: { type: "string" },
       number: { type: "string" },
       report: { type: "string" },
-      exempt: { type: "string" },
-      commit: { type: "string" }
+      exempt: { type: "string" }
     }
   });
   const root = values.root?.trim() || ".";
@@ -518,7 +546,6 @@ function main() {
   const { problems, exempt } = reportsFor(verdict);
   writeReport(values.report, problems);
   writeReport(values.exempt, exempt);
-  writeReport(values.commit, verdict.kind === "exempted" ? [verdict.commit] : []);
   if (verdict.kind === "refused") {
     log(`refused (${verdict.problems.length} problem(s))`);
     for (const problem of verdict.problems)
@@ -534,8 +561,8 @@ function main() {
 if (import.meta.main)
   main();
 export {
-  OVERWRITE_TRAILER,
   exemptionSentence,
+  isNewerRelease,
   ref,
   reportsFor,
   verifyOverwrite
