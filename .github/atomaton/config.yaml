@@ -49,6 +49,14 @@ checks:
   # Naming none runs them in the pull request's tree, with no secret slots in the job
   # at all — where most checks belong, because `bun test` should read the change.
   jobs:
+    - name: ui-lint
+      commands:
+        - bun scripts/ui-lint.ts
+        - bun test scripts/ui-lint.test.ts
+    - name: macos-test
+      runs_on: macos-26
+      commands:
+        - bash scripts/ci-macos.sh
     - name: secrets
       commands:
         - bun run "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/scripts/scan-secrets.ts"
