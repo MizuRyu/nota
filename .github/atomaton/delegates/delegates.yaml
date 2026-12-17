@@ -25,8 +25,9 @@
 # `provider`, `model`, `extra_headers` and `extra_body` are in each folder's
 # `agent.md`, and editing them is the expected thing to do: one provider is not
 # another's, and neither is one model. What ships is OrcaRouter, because that is
-# what this template was built against — see `../../docs/agents/reference.md` for
-# what each field accepts.
+# what this template was built against — see
+# https://github.com/yuma-seno/atomaton/blob/main/docs/reference/agent-definition.md
+# for what each field accepts.
 #
 # ## A folder that is not listed here
 #

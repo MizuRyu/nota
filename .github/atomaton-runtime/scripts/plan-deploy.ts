@@ -1,6 +1,64 @@
 #!/usr/bin/env bun
 // @bun
 
+// src/domain/delivery/runner-label.ts
+var DEFAULT_RUNNER = "ubuntu-latest";
+function resolveRunsOn(configured) {
+  if (configured === undefined || configured === null)
+    return { labels: [DEFAULT_RUNNER], problems: [] };
+  if (typeof configured === "string") {
+    const label = configured.trim();
+    if (label.startsWith("["))
+      return resolveJsonRunsOn(label);
+    if (!label)
+      return { labels: [DEFAULT_RUNNER], problems: ["runs_on is empty; using " + DEFAULT_RUNNER] };
+    return { labels: [label], problems: [] };
+  }
+  if (Array.isArray(configured)) {
+    const labels = configured.filter((entry) => typeof entry === "string").map((entry) => entry.trim()).filter(Boolean);
+    const problems = [];
+    if (labels.length !== configured.length) {
+      problems.push("runs_on has entries that are not non-empty strings; those are ignored");
+    }
+    if (labels.length === 0) {
+      return { labels: [DEFAULT_RUNNER], problems: [...problems, `runs_on names no usable label; using ${DEFAULT_RUNNER}`] };
+    }
+    return { labels, problems };
+  }
+  return { labels: [DEFAULT_RUNNER], problems: [`runs_on must be a string or a list of strings; using ${DEFAULT_RUNNER}`] };
+}
+function resolveJsonRunsOn(text) {
+  const fallback = (problem) => ({ labels: [DEFAULT_RUNNER], problems: [`${problem}; using ${DEFAULT_RUNNER}`] });
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return fallback("runs_on is not valid JSON");
+  }
+  if (!Array.isArray(parsed))
+    return fallback("runs_on must be a JSON array of strings");
+  if (parsed.length === 0)
+    return fallback("runs_on is an empty list");
+  if (!parsed.every((entry) => typeof entry === "string" && entry.trim())) {
+    return fallback("runs_on has entries that are not non-empty strings");
+  }
+  return { labels: parsed.map((entry) => entry.trim()), problems: [] };
+}
+function runsOnOutput(labels) {
+  return JSON.stringify(labels);
+}
+function runnerFromVariable(raw) {
+  if (!raw)
+    return [DEFAULT_RUNNER];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0 && parsed.every((l) => typeof l === "string" && l.trim())) {
+      return parsed;
+    }
+  } catch {}
+  return [DEFAULT_RUNNER];
+}
+
 // src/domain/machinery/machinery-layout.ts
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
@@ -8,6 +66,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -131,34 +190,6 @@ function resolveDeclaredSecrets(raw, destination) {
     problems.push(`\`${field}\` declares ${names.length} secrets but a run carries at most ${SECRET_SLOTS}. Raising the cap needs a new release, since each slot is a line of generated workflow YAML.`);
   }
   return problems.length > 0 ? { names: [], problems } : { names, problems };
-}
-
-// src/domain/delivery/runner-label.ts
-var DEFAULT_RUNNER = "ubuntu-latest";
-function resolveRunsOn(configured) {
-  if (configured === undefined || configured === null)
-    return { labels: [DEFAULT_RUNNER], problems: [] };
-  if (typeof configured === "string") {
-    const label = configured.trim();
-    if (!label)
-      return { labels: [DEFAULT_RUNNER], problems: ["runs_on is empty; using " + DEFAULT_RUNNER] };
-    return { labels: [label], problems: [] };
-  }
-  if (Array.isArray(configured)) {
-    const labels = configured.filter((entry) => typeof entry === "string").map((entry) => entry.trim()).filter(Boolean);
-    const problems = [];
-    if (labels.length !== configured.length) {
-      problems.push("runs_on has entries that are not non-empty strings; those are ignored");
-    }
-    if (labels.length === 0) {
-      return { labels: [DEFAULT_RUNNER], problems: [...problems, `runs_on names no usable label; using ${DEFAULT_RUNNER}`] };
-    }
-    return { labels, problems };
-  }
-  return { labels: [DEFAULT_RUNNER], problems: [`runs_on must be a string or a list of strings; using ${DEFAULT_RUNNER}`] };
-}
-function runsOnOutput(labels) {
-  return JSON.stringify(labels);
 }
 
 // src/domain/delivery/wave-plan.ts
@@ -288,7 +319,7 @@ function resolveDeclaredJobs(raw, rules) {
     const timeoutMinutes = readWhole(entry.timeout_minutes, { key: "timeout_minutes", fallback: rules.defaultTimeoutMinutes, min: 1, max: MAX_TIMEOUT_MINUTES }, where, problems);
     if (timeoutMinutes === null)
       return;
-    const runner = resolveRunsOn(entry.runs_on);
+    const runner = resolveRunsOn(entry.runs_on ?? rules.defaultRunner);
     for (const problem of runner.problems)
       problems.push(`${where}: ${problem}`);
     seen.add(name);
@@ -400,14 +431,14 @@ var TRIGGERS = Object.keys(DEPLOY_ARMS);
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function resolveDeployJobs(deploy, keys) {
+function resolveDeployJobs(deploy, keys, defaultRunner) {
   const section = isRecord2(deploy) ? deploy : {};
   const problems = [];
   const jobs = [];
   const seen = new Set;
   for (const trigger of TRIGGERS) {
     const arm = DEPLOY_ARMS[trigger];
-    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key] });
+    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key], defaultRunner });
     problems.push(...resolved.problems);
     for (const job of resolved.jobs) {
       if (seen.has(job.name)) {
@@ -631,9 +662,9 @@ var CHECKS = {
   secrets: CHECK_JOB_RESERVED,
   defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
 };
-function resolveChecks(section, keys) {
+function resolveChecks(section, keys, defaultRunner) {
   const container = typeof section === "object" && section !== null ? section : {};
-  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys });
+  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys, defaultRunner });
 }
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
@@ -776,7 +807,7 @@ function resolveMergeGates(raw, keys) {
 }
 
 // src/domain/delivery/declared-config.ts
-var NEW_RELEASE_MODES = ["issue", "pr", "pr-agent"];
+var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
@@ -828,7 +859,7 @@ var CONFIG_SCHEMA = {
       }
     },
     patrol: { children: { mode: null } },
-    agents: { children: { on_config_finding: null, on_update_conflict: null, on_agent_issue: null } },
+    agents: { children: { on_config_finding: null, on_agent_issue: null } },
     tools: {
       children: {
         secrets: null,
@@ -960,14 +991,6 @@ function configProblems(facts) {
     if (rule.values.includes(value))
       continue;
     problems.push(`\`${rule.path}\` is '${String(value)}', which is not a ${rule.noun}. ` + `Set ${valueList(rule.values)} (the first is the default).`);
-  }
-  const mode = valueAt(config, "update.on_new_release");
-  const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
-  if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
-  }
-  if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
-    problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
   }
   if (workflowFiles.length > 0) {
     const present = new Set(workflowFiles);
@@ -1280,7 +1303,7 @@ function keepTagsInsideTheirBranches(repo, candidates, tagSha) {
 function main() {
   const values = parseAcrossReleases(["ref", "default-branch", "trigger", "target", "repo", "before", "after"], Bun.argv.slice(2));
   const repo = (values.repo ?? "").trim();
-  const { jobs, problems } = resolveDeployJobs(getDeploySection());
+  const { jobs, problems } = resolveDeployJobs(getDeploySection(), undefined, runnerFromVariable(process.env.ATOMATON_RUNS_ON));
   if (problems.length > 0) {
     for (const problem of problems)
       console.error(`::error::.github/atomaton/config.yaml: ${problem}`);

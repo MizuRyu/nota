@@ -6,7 +6,7 @@
 # commands in .github/atomaton/config.yaml, under `checks` or `deploy`. That
 # file is yours, it survives upgrades, and an
 # agent can write it -- GitHub refuses to let one write a workflow.
-# See docs/pipeline/overview.md, "The pipeline as commands".
+# See docs/how-to/set-up-ci-and-deploy.md.
 #
 # Upstream: https://github.com/yuma-seno/atomaton
 
@@ -41,7 +41,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         description: Atoma CLI version tag to install (e.g. v0.4.5). Use `source` to build from a checkout of yuma-seno/atoma@main.
         required: false
         type: string
-        default: v0.11.0
+        default: v0.11.1
       reload_count:
         description: How many times this work has already rebuilt its environment (set by reload_environment; leave at 0)
         required: false
@@ -91,7 +91,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         description: Atoma CLI version tag to install (e.g. v0.4.5). Use `source` to build from a checkout of yuma-seno/atoma@main.
         required: false
         type: string
-        default: v0.11.0
+        default: v0.11.1
       reload_count:
         description: How many times this work has already rebuilt its environment (set by reload_environment; leave at 0)
         required: false
@@ -109,7 +109,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         default: ''
 jobs:
   run:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && (vars.ATOMATON_RUNS_ON_AGENT || vars.ATOMATON_RUNS_ON) || '["ubuntu-latest"]') }}
     timeout-minutes: 240
     concurrency:
       group: atomaton-${{ inputs.type }}-${{ inputs.number }}
@@ -121,6 +121,17 @@ jobs:
       contents: write
       checks: read
     steps:
+      - name: Check the runner image has the tools this run needs
+        shell: bash
+        run: |
+          missing=""
+          for tool in sudo useradd visudo setfacl git gh jq curl node npm pip3; do
+            command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::this runner image lacks:$missing. Put them in the image (a self-hosted runner's image is not set up by this workflow), then run again."
+            exit 1
+          fi
       - name: Validate workflow inputs
         shell: bash
         env:
@@ -201,6 +212,7 @@ jobs:
         shell: bash
         env:
           BRANCH_NAME: ${{ steps.issue-branch.outputs.branch }}
+          STACK_BRANCH: ${{ steps.issue-branch.outputs.stack }}
           BASE_BRANCH: ${{ steps.issue-branch.outputs.base }}
         run: bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/checkout-issue-branch.ts"
         if: inputs.type == 'issue'
@@ -365,11 +377,14 @@ jobs:
               URL="https://github.com/yuma-seno/atoma/releases/download/${VERSION}/atoma-linux-x86_64"
             fi
             echo "Downloading Atoma ${VERSION} ..."
+            # Downloaded to a file this user owns and moved with sudo: a self-hosted runner is a
+            # non-root user and /usr/local/bin is root's. Hosted runners have passwordless sudo too.
+            TMP_ATOMA="$(mktemp)"
             waits=(15 60 180)
             attempt=1
             while :; do
               rc=0
-              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o /usr/local/bin/atoma -w '%{http_code}' "$URL") || rc=$?
+              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o "$TMP_ATOMA" -w '%{http_code}' "$URL") || rc=$?
               if [ "$rc" -eq 0 ] && [ "$status" = "200" ]; then
                 break
               fi
@@ -394,7 +409,10 @@ jobs:
               sleep "$wait"
               attempt=$((attempt + 1))
             done
-            chmod +x /usr/local/bin/atoma
+            # install with mode 0755 rather than mv: mv keeps this user as owner and the 0600 mktemp
+            # mode, and the tool servers run as other users that must be able to execute it.
+            sudo install -m 0755 "$TMP_ATOMA" /usr/local/bin/atoma
+            rm -f "$TMP_ATOMA"
           fi
           atoma --version
       - name: Check the resolved provider has a credential
@@ -649,7 +667,7 @@ jobs:
           #
           # Both users: the shell writes the work, and every trusted server reads and
           # changes it at the same paths. The separation is of environment blocks, not of
-          # the filesystem -- see docs/tools/boundaries.md.
+          # the filesystem -- see docs/concepts/security.md.
           sudo setfacl -R -m "u:atomaton-tools:rwX" "$GITHUB_WORKSPACE"
           sudo setfacl -R -m "u:atomaton-untrusted:rwX" "$GITHUB_WORKSPACE"
           sudo setfacl -R -d -m "u:atomaton-tools:rwX" "$GITHUB_WORKSPACE"

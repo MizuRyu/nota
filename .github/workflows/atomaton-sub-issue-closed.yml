@@ -6,7 +6,7 @@
 # commands in .github/atomaton/config.yaml, under `checks` or `deploy`. That
 # file is yours, it survives upgrades, and an
 # agent can write it -- GitHub refuses to let one write a workflow.
-# See docs/pipeline/overview.md, "The pipeline as commands".
+# See docs/how-to/set-up-ci-and-deploy.md.
 #
 # Upstream: https://github.com/yuma-seno/atomaton
 
@@ -23,7 +23,7 @@ permissions:
   checks: read
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     outputs:
       is_sub_issue: ${{ steps.check.outputs.is_sub_issue }}
@@ -48,7 +48,7 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/check-sub-issue-closure.ts"
   aggregate:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     if: needs.check.outputs.is_sub_issue == 'true'
     needs:
@@ -73,7 +73,7 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/dispatch-if-siblings-done.ts" --repo "${OWNER}/${REPO}" --parent "${PARENT}" --closed-num "${CLOSED_NUM}"
   stop-run:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     if: github.event.sender.type != 'Bot'
     steps:
@@ -96,7 +96,7 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/stop-on-close.ts" --number "${NUMBER}" --closer "${CLOSER}" --closer-type "${CLOSER_TYPE}"
   strip-turn-labels:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     steps:
       - name: Checkout the default branch, whose machinery this is
@@ -115,7 +115,7 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "closing" --number "${NUMBER}"
   prune:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     steps:
       - name: Checkout the default branch, whose machinery this is
@@ -133,3 +133,22 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/prune-atomaton-data.ts"
+  dashboard:
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the default branch, whose machinery this is
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+        uses: oven-sh/setup-bun@v2
+      - name: Write the issue tree dashboard (an issue closed)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/write-issue-tree-dashboard.ts"

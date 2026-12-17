@@ -6,7 +6,7 @@
 # commands in .github/atomaton/config.yaml, under `checks` or `deploy`. That
 # file is yours, it survives upgrades, and an
 # agent can write it -- GitHub refuses to let one write a workflow.
-# See docs/pipeline/overview.md, "The pipeline as commands".
+# See docs/how-to/set-up-ci-and-deploy.md.
 #
 # Upstream: https://github.com/yuma-seno/atomaton
 
@@ -41,7 +41,7 @@ permissions:
   checks: write
 jobs:
   machinery:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -49,7 +49,6 @@ jobs:
     outputs:
       exempt: ${{ steps.entry.outputs.exempt }}
       entry: ${{ steps.entry.outputs.entry }}
-      overwrite: ${{ steps.entry.outputs.overwrite }}
     steps:
       - name: Checkout the default branch, whose machinery this is
         uses: actions/checkout@v4
@@ -73,7 +72,7 @@ jobs:
         run: |
           STATUS=0
           bun run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" \
-            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --commit "${RUNNER_TEMP}/atomaton-overwrite-commit.txt" || STATUS=$?
+            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" || STATUS=$?
           if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
             echo "::error::the update overwrite check did not run and gave no reason; see the log above"
             exit 1
@@ -91,15 +90,23 @@ jobs:
         run: |
           NOTE="$(tr '\n' ' ' < "${RUNNER_TEMP}/atomaton-update-exempt.txt")"
           echo "exempt=${NOTE}" >> "$GITHUB_OUTPUT"
-          echo "overwrite=$(cat "${RUNNER_TEMP}/atomaton-overwrite-commit.txt")" >> "$GITHUB_OUTPUT"
           if [ -z "${NOTE}" ]; then
             echo "entry=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          bun run "./.github/atomaton-runtime/scripts/release-verify-entry.ts" --root "pr-head" --entry "${RUNNER_TEMP}/atomaton-verify-entry.txt"
+          bun run "./.github/atomaton-runtime/scripts/release-verify-entry.ts" --root "pr-head" --entry "${RUNNER_TEMP}/atomaton-verify-entry.txt" --dir "${RUNNER_TEMP}/atomaton-release-verifier"
           echo "entry=$(cat "${RUNNER_TEMP}/atomaton-verify-entry.txt")" >> "$GITHUB_OUTPUT"
+      - name: Hand the release's program to the job that runs it
+        with:
+          name: atomaton-release-verifier
+          path: ${{ runner.temp }}/atomaton-release-verifier
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+        uses: actions/upload-artifact@v4
+        if: steps.entry.outputs.exempt != ''
   definitions:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -118,7 +125,11 @@ jobs:
         with:
           ref: ${{ inputs.branch }}
           path: pr-head
-          fetch-depth: 0
+      - name: Receive the release's program, extracted from its asset
+        with:
+          name: atomaton-release-verifier
+          path: ${{ runner.temp }}/atomaton-release-verifier
+        uses: actions/download-artifact@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
@@ -126,7 +137,7 @@ jobs:
       - name: Install Atoma CLI
         shell: bash
         run: |
-          VERSION="v0.11.0"
+          VERSION="v0.11.1"
           if [ "$VERSION" = "source" ]; then
             echo "Building Atoma from source (atoma-src/) ..."
             cargo install --path atoma-src --force --locked
@@ -137,11 +148,14 @@ jobs:
               URL="https://github.com/yuma-seno/atoma/releases/download/${VERSION}/atoma-linux-x86_64"
             fi
             echo "Downloading Atoma ${VERSION} ..."
+            # Downloaded to a file this user owns and moved with sudo: a self-hosted runner is a
+            # non-root user and /usr/local/bin is root's. Hosted runners have passwordless sudo too.
+            TMP_ATOMA="$(mktemp)"
             waits=(15 60 180)
             attempt=1
             while :; do
               rc=0
-              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o /usr/local/bin/atoma -w '%{http_code}' "$URL") || rc=$?
+              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o "$TMP_ATOMA" -w '%{http_code}' "$URL") || rc=$?
               if [ "$rc" -eq 0 ] && [ "$status" = "200" ]; then
                 break
               fi
@@ -166,7 +180,10 @@ jobs:
               sleep "$wait"
               attempt=$((attempt + 1))
             done
-            chmod +x /usr/local/bin/atoma
+            # install with mode 0755 rather than mv: mv keeps this user as owner and the 0600 mktemp
+            # mode, and the tool servers run as other users that must be able to execute it.
+            sudo install -m 0755 "$TMP_ATOMA" /usr/local/bin/atoma
+            rm -f "$TMP_ATOMA"
           fi
           atoma --version
       - name: Judge this tree's definitions with the release's own verifier
@@ -174,7 +191,7 @@ jobs:
         shell: bash
         run: |
           STATUS=0
-          bun run "./.github/atomaton-runtime/scripts/verify-followed-definitions.ts" --root "pr-head" --entry "${{ needs.machinery.outputs.entry }}" --overwrite "${{ needs.machinery.outputs.overwrite }}" \
+          bun run "./.github/atomaton-runtime/scripts/verify-followed-definitions.ts" --root "pr-head" --entry "${{ needs.machinery.outputs.entry }}" --release-dir "${RUNNER_TEMP}/atomaton-release-verifier" \
             --report "${RUNNER_TEMP}/atomaton-definitions-problems.txt" || STATUS=$?
           if [ ! -s "${RUNNER_TEMP}/atomaton-definitions-problems.txt" ] && [ "$STATUS" -ne 0 ]; then
             printf '%s\n' "the release's own check did not run: see the log above" > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
@@ -182,7 +199,7 @@ jobs:
           echo "problems=$(base64 -w0 < "${RUNNER_TEMP}/atomaton-definitions-problems.txt")" >> "$GITHUB_OUTPUT"
           exit $STATUS
   validate:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 345
     concurrency:
       group: atomaton-validate-${{ inputs.number }}
@@ -215,7 +232,7 @@ jobs:
       - name: Install Atoma CLI
         shell: bash
         run: |
-          VERSION="v0.11.0"
+          VERSION="v0.11.1"
           if [ "$VERSION" = "source" ]; then
             echo "Building Atoma from source (atoma-src/) ..."
             cargo install --path atoma-src --force --locked
@@ -226,11 +243,14 @@ jobs:
               URL="https://github.com/yuma-seno/atoma/releases/download/${VERSION}/atoma-linux-x86_64"
             fi
             echo "Downloading Atoma ${VERSION} ..."
+            # Downloaded to a file this user owns and moved with sudo: a self-hosted runner is a
+            # non-root user and /usr/local/bin is root's. Hosted runners have passwordless sudo too.
+            TMP_ATOMA="$(mktemp)"
             waits=(15 60 180)
             attempt=1
             while :; do
               rc=0
-              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o /usr/local/bin/atoma -w '%{http_code}' "$URL") || rc=$?
+              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o "$TMP_ATOMA" -w '%{http_code}' "$URL") || rc=$?
               if [ "$rc" -eq 0 ] && [ "$status" = "200" ]; then
                 break
               fi
@@ -255,7 +275,10 @@ jobs:
               sleep "$wait"
               attempt=$((attempt + 1))
             done
-            chmod +x /usr/local/bin/atoma
+            # install with mode 0755 rather than mv: mv keeps this user as owner and the 0600 mktemp
+            # mode, and the tool servers run as other users that must be able to execute it.
+            sudo install -m 0755 "$TMP_ATOMA" /usr/local/bin/atoma
+            rm -f "$TMP_ATOMA"
           fi
           atoma --version
       - name: Check an update pull request's machinery against the release it overwrote from
@@ -266,7 +289,7 @@ jobs:
         run: |
           STATUS=0
           bun run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" \
-            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --commit "${RUNNER_TEMP}/atomaton-overwrite-commit.txt" || STATUS=$?
+            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" || STATUS=$?
           if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
             echo "::error::the update overwrite check did not run and gave no reason; see the log above"
             exit 1
@@ -276,6 +299,15 @@ jobs:
           else
             echo "deliverable=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Warn about runner variables that are invalid or ignored
+        shell: bash
+        env:
+          ATOMATON_RUNS_ON: ${{ vars.ATOMATON_RUNS_ON }}
+          ATOMATON_RUNS_ON_AGENT: ${{ vars.ATOMATON_RUNS_ON_AGENT }}
+          ATOMATON_RUNS_ON_WATCH: ${{ vars.ATOMATON_RUNS_ON_WATCH }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/warn-runs-on.ts" --config "pr-head/.github/atomaton/config.yaml" || true
       - name: Validate the deliverable this pull request would merge
         shell: bash
         env:

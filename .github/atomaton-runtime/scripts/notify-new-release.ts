@@ -384,6 +384,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -474,8 +475,8 @@ function defineScript(importMetaUrl) {
 
 // src/entrypoints/machinery/lib/notice-issue.ts
 var NOTICE_MARKER = "<!-- atomaton:new-release -->";
-function findOpenNotice(repo) {
-  const result = ghRead("issue", "list", "--repo", repo, "--state", "open", "--search", `"Atomaton release" in:title`, "--json", "number,body,state");
+function findOpenNotice(repo, notice = { marker: NOTICE_MARKER, titleWords: "Atomaton release" }) {
+  const result = ghRead("issue", "list", "--repo", repo, "--state", "open", "--search", `"${notice.titleWords}" in:title`, "--json", "number,body,state");
   if (result.code !== 0) {
     log(`WARN could not look for an existing notice in ${repo}: ${result.stderr.trim() || `gh exited ${result.code}`}`);
     return null;
@@ -493,7 +494,7 @@ function findOpenNotice(repo) {
   }
   const found = parsed.find((entry) => {
     const issue = entry;
-    return typeof issue.body === "string" && issue.body.includes(NOTICE_MARKER) && (issue.state === undefined || issue.state === "OPEN");
+    return typeof issue.body === "string" && issue.body.includes(notice.marker) && (issue.state === undefined || issue.state === "OPEN");
   });
   const number = Number(found?.number ?? 0);
   return Number.isInteger(number) && number > 0 ? number : 0;
@@ -810,6 +811,8 @@ function resolveRunsOn(configured) {
     return { labels: [DEFAULT_RUNNER], problems: [] };
   if (typeof configured === "string") {
     const label = configured.trim();
+    if (label.startsWith("["))
+      return resolveJsonRunsOn(label);
     if (!label)
       return { labels: [DEFAULT_RUNNER], problems: ["runs_on is empty; using " + DEFAULT_RUNNER] };
     return { labels: [label], problems: [] };
@@ -826,6 +829,23 @@ function resolveRunsOn(configured) {
     return { labels, problems };
   }
   return { labels: [DEFAULT_RUNNER], problems: [`runs_on must be a string or a list of strings; using ${DEFAULT_RUNNER}`] };
+}
+function resolveJsonRunsOn(text) {
+  const fallback = (problem) => ({ labels: [DEFAULT_RUNNER], problems: [`${problem}; using ${DEFAULT_RUNNER}`] });
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return fallback("runs_on is not valid JSON");
+  }
+  if (!Array.isArray(parsed))
+    return fallback("runs_on must be a JSON array of strings");
+  if (parsed.length === 0)
+    return fallback("runs_on is an empty list");
+  if (!parsed.every((entry) => typeof entry === "string" && entry.trim())) {
+    return fallback("runs_on has entries that are not non-empty strings");
+  }
+  return { labels: parsed.map((entry) => entry.trim()), problems: [] };
 }
 
 // src/domain/delivery/wave-plan.ts
@@ -942,7 +962,7 @@ function resolveDeclaredJobs(raw, rules) {
     const timeoutMinutes = readWhole(entry.timeout_minutes, { key: "timeout_minutes", fallback: rules.defaultTimeoutMinutes, min: 1, max: MAX_TIMEOUT_MINUTES }, where, problems);
     if (timeoutMinutes === null)
       return;
-    const runner = resolveRunsOn(entry.runs_on);
+    const runner = resolveRunsOn(entry.runs_on ?? rules.defaultRunner);
     for (const problem of runner.problems)
       problems.push(`${where}: ${problem}`);
     seen.add(name);
@@ -984,9 +1004,9 @@ var CHECKS = {
   secrets: CHECK_JOB_RESERVED,
   defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
 };
-function resolveChecks(section, keys) {
+function resolveChecks(section, keys, defaultRunner) {
   const container = typeof section === "object" && section !== null ? section : {};
-  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys });
+  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys, defaultRunner });
 }
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
@@ -1197,14 +1217,14 @@ var TRIGGERS = Object.keys(DEPLOY_ARMS);
 function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function resolveDeployJobs(deploy, keys) {
+function resolveDeployJobs(deploy, keys, defaultRunner) {
   const section = isRecord3(deploy) ? deploy : {};
   const problems = [];
   const jobs = [];
   const seen = new Set;
   for (const trigger of TRIGGERS) {
     const arm = DEPLOY_ARMS[trigger];
-    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key] });
+    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key], defaultRunner });
     problems.push(...resolved.problems);
     for (const job of resolved.jobs) {
       if (seen.has(job.name)) {
@@ -1219,7 +1239,7 @@ function resolveDeployJobs(deploy, keys) {
 }
 
 // src/domain/delivery/declared-config.ts
-var NEW_RELEASE_MODES = ["issue", "pr", "pr-agent"];
+var NEW_RELEASE_MODES = ["issue", "pr"];
 function isNewReleaseMode(value) {
   return typeof value === "string" && NEW_RELEASE_MODES.includes(value);
 }
@@ -1277,7 +1297,7 @@ var CONFIG_SCHEMA = {
       }
     },
     patrol: { children: { mode: null } },
-    agents: { children: { on_config_finding: null, on_update_conflict: null, on_agent_issue: null } },
+    agents: { children: { on_config_finding: null, on_agent_issue: null } },
     tools: {
       children: {
         secrets: null,
@@ -1409,14 +1429,6 @@ function configProblems(facts) {
     if (rule.values.includes(value))
       continue;
     problems.push(`\`${rule.path}\` is '${String(value)}', which is not a ${rule.noun}. ` + `Set ${valueList(rule.values)} (the first is the default).`);
-  }
-  const mode = valueAt(config, "update.on_new_release");
-  const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
-  if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
-  }
-  if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
-    problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
   }
   if (workflowFiles.length > 0) {
     const present = new Set(workflowFiles);
@@ -1661,9 +1673,12 @@ function log2(message) {
   console.error(`[declined-update] ${message}`);
 }
 
+// src/domain/machinery/update-follow-up.ts
+var UPDATE_BRANCH_PREFIX = "atomaton/update-";
+
 // src/entrypoints/machinery/lib/update-branch.ts
 function updateBranchFor(tag) {
-  return `atomaton/update-${tag}`;
+  return `${UPDATE_BRANCH_PREFIX}${tag}`;
 }
 
 // src/adapters/runner/ops-log.ts
@@ -1853,32 +1868,47 @@ function latestReleaseTag() {
 }
 // src/entrypoints/machinery/notify-new-release.ts
 var ref = defineScript(import.meta.url);
-var UPGRADE_DOC = `https://github.com/${UPSTREAM_REPOSITORY}/blob/main/docs/runtime/tasks/move-to-a-newer-release.md`;
+var UPGRADE_DOC = `https://github.com/${UPSTREAM_REPOSITORY}/blob/main/docs/setup/update.md`;
 function handProcedureCommands(tag) {
   return [
-    "# A branch: the extract below replaces every path the release ships, and some are yours.",
+    "# A branch: the extract below replaces the machinery, and some of it may be yours.",
     "git switch -c take-release",
     "",
     "# The release this tree is on, read from the commit: the extract replaces the manifest.",
     "base=$(git show HEAD:.github/atomaton-release.json | jq -r .version)",
     `gh release download ${tag} -R ${UPSTREAM_REPOSITORY} -p ${ASSET_NAME}`,
-    `unzip -o ${ASSET_NAME}   # the archive holds .github/, so run this at the repository root`,
     `gh release download "$base" -R ${UPSTREAM_REPOSITORY} -p ${ASSET_NAME} -O atomaton-base.zip`,
+    'n=$(mktemp -d) && unzip -q atomaton-delivery.zip -d "$n"',
     'd=$(mktemp -d) && unzip -q atomaton-base.zip -d "$d"',
     "",
-    "# Every path this tree had written itself: it differs from the release it came from.",
-    "# The base release first: whether it shipped the path says what the path was, and",
-    "# only then does HEAD say what this tree did with it.",
+    "# The machinery is the release's: overwrite it. The definitions are not extracted.",
+    `unzip -o ${ASSET_NAME} '.github/atomaton-runtime/*' '.github/workflows/*' .github/atomaton-release.json   # run at the repository root`,
+    "",
+    "# Every path of the release, by what it is. A definition is merged three ways against the",
+    "# release this tree came from; markers are left where the two sides disagree. A machinery",
+    "# path this tree had written itself is named: the extract replaced it.",
     "jq -r '.files[]' .github/atomaton-release.json | while IFS= read -r p; do",
-    '  if [ ! -f "$d/$p" ]; then',
-    '    if git show "HEAD:$p" > /dev/null 2>&1; then echo "yours where the release adds one: $p"; fi',
-    '  elif ! git show "HEAD:$p" > /dev/null 2>&1; then echo "deleted here: $p"',
-    '  elif ! git show "HEAD:$p" | cmp -s - "$d/$p"; then echo "changed here: $p"',
-    "  fi",
+    '  case "$p" in',
+    "    .github/atomaton/config.yaml|.github/atomaton/prompt-template.md|.github/atomaton/README.md|\\",
+    "    .github/atomaton/agent-definitions/*|.github/atomaton/delegates/*|.github/atomaton/skills/*|.github/atomaton/rulesets/*)",
+    '      if [ ! -f "$d/$p" ]; then',
+    '        if git show "HEAD:$p" > /dev/null 2>&1; then echo "added on both sides: $p"; else mkdir -p "$(dirname "$p")" && cp "$n/$p" "$p"; fi',
+    '      elif ! git show "HEAD:$p" > /dev/null 2>&1; then',
+    '        cmp -s "$d/$p" "$n/$p" || echo "deleted here, changed in the release: $p"',
+    '      elif git show "HEAD:$p" | cmp -s - "$d/$p"; then cp "$n/$p" "$p"',
+    '      else git merge-file -L ours -L base -L theirs "$p" "$d/$p" "$n/$p" || echo "conflict, markers in the file: $p"',
+    "      fi ;;",
+    "    *)",
+    '      if [ ! -f "$d/$p" ]; then',
+    '        if git show "HEAD:$p" > /dev/null 2>&1; then echo "yours where the release adds one: $p"; fi',
+    '      elif ! git show "HEAD:$p" > /dev/null 2>&1; then echo "deleted here: $p"',
+    '      elif ! git show "HEAD:$p" | cmp -s - "$d/$p"; then echo "changed here: $p"',
+    "      fi ;;",
+    "  esac",
     "done",
     "",
     "# Your copy of each is still in the commit: git show HEAD:<path>, or git checkout HEAD -- <path>",
-    `rm -rf "$d" atomaton-base.zip ${ASSET_NAME}`
+    `rm -rf "$n" "$d" atomaton-base.zip ${ASSET_NAME}`
   ];
 }
 var MAX_RELEASES = 20;
@@ -1928,14 +1958,14 @@ function noticeBody(input) {
   if (input.plan === null) {
     lines.push(`What this update would touch here: not computed \u2014 ${input.planWhy}.`, "", "Nothing has been changed for you: this is a notice, and the upgrade is a decision.", "", "Comment **`!upgrade`** on this issue, or run the **Atomaton Update** workflow from the Actions tab.", "");
   } else {
-    lines.push(verdictSentence(input.localVersion, input.latestVersion, input.plan.localDifferences.length), "", "Nothing has been changed for you: this is a notice, and the upgrade is a decision.", "", "Comment **`!upgrade`** on this issue, or run the **Atomaton Update** workflow from the Actions tab.", "The update overwrites `.github/` with the release's own files on a branch, and merges it itself only", "when this tree differs from its release nowhere. A path that does differ is not lost: the release's", "copy stands there, one follow-up issue names every such path with where your copy still is, and the", "update's pull request waits for the commits that write them back.", "");
+    lines.push(verdictSentence(input.localVersion, input.latestVersion, input.plan.localDifferences.length), "", "Nothing has been changed for you: this is a notice, and the upgrade is a decision.", "", "Comment **`!upgrade`** on this issue, or run the **Atomaton Update** workflow from the Actions tab.", "The update overwrites the machinery \u2014 the runtime and the workflows \u2014 with the release's own files on a", "branch and opens a pull request for it. Your definitions (the config, the agent definitions, the skills,", "the prompt template) are not touched: the pull request body shows what the release changed in them, and", "taking any of it is your own change. A machinery path your tree had edited is not lost: the release's", "copy stands there, and one follow-up issue names it with where your copy still is.", "");
     const plan = input.plan;
     lines.push("What it would do on this tree:", "", "| | |", "| --- | --- |", `| Files updated (this tree never changed them) | ${plan.take.length} |`, `| Files added | ${plan.add.length} |`, `| Files removed (unmodified here) | ${plan.deleted.length} |`, `| Paths where this tree differs from ${input.localVersion} | ${plan.localDifferences.length} |`, "");
     if (plan.localDifferences.length > 0) {
       lines.push("These are the paths an overwrite would replace. Your copy of each is still in the branch's", "history, and the follow-up issue says which commit holds it:", "", ...plan.localDifferences.slice(0, 10).map((entry) => `- \`${entry.path}\` (upstream ${entry.upstream})`), ...plan.localDifferences.length > 10 ? [`- \u2026and ${plan.localDifferences.length - 10} more`] : [], "");
     }
   }
-  lines.push("**Or by hand.** This is the update's own route, run yourself: the release's files", "overwrite the delivery tree, and the paths this tree had written itself are the ones", "that overwrite replaced. Your copy of each is still in the commit, so nothing is lost \u2014", "what is missing is the decision, per path. What by hand does not give you is the pull", "request, the checks run on it, the record of what was decided, and the follow-up issue", "that names the replaced paths for you \u2014 the section below is the paths upstream", "stopped shipping, which this route does not delete either:", "", "```bash", ...handProcedureCommands(input.latestVersion), "```", "", `What a restore is, and which files an upgrade replaces: [move to a newer release](${UPGRADE_DOC}).`, "", "## Files upstream no longer ships", "");
+  lines.push("**Or by hand.** This is the update's machinery route, run yourself, with your definitions", "merged three ways against the release your tree came from. The machinery paths this tree had written itself are the ones the overwrite", "replaced, and your copy of each is still in the commit, so nothing is lost \u2014 what is missing", "is the decision, per path, and the resolution of any definition the merge left markers in.", "What by hand does not give you is the pull request, the checks run on it, the record", "of what was decided, and the follow-up issue that names the replaced paths for you \u2014 the", "section below is the paths upstream stopped shipping, which this route does not delete either:", "", "```bash", ...handProcedureCommands(input.latestVersion), "```", "", `What a restore is, and which files an upgrade replaces: [move to a newer release](${UPGRADE_DOC}).`, "", "## Files upstream no longer ships", "");
   if (input.removed === null) {
     lines.push(`Not computed: ${input.removedWhy}`, "", `Compare by hand \u2014 [the page](${UPGRADE_DOC}) has the command.`);
   } else if (input.removed.length === 0) {

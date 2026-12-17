@@ -369,13 +369,13 @@ function whoseTurn(events) {
     return "person";
   return holderOf(handover) === "person" ? "person" : "agent";
 }
-function shapedThread(comments, readers) {
+function shapedThread(comments, readers, lockReleased = false) {
   const kept = [];
   const events = [];
   let openClaim;
   let openClaimRun;
   for (const entry of comments) {
-    if (entry.isHuman && (openClaim !== undefined || whoseTurn(events) === "agent"))
+    if (entry.isHuman && !lockReleased && (openClaim !== undefined || whoseTurn(events) === "agent"))
       continue;
     kept.push(entry);
     if (!entry.quoted) {
@@ -796,6 +796,9 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
+// src/domain/delivery/required-check.ts
+var CHECK_JOB_NAME = "atomaton-check";
+
 // src/domain/delivery/merge-readiness.ts
 var HEAD_WILL_CHANGE = new Set([
   "not-open",
@@ -856,6 +859,49 @@ function explainRequiredChecks(signals) {
     }
   }
   return blockers;
+}
+function machineryCheckBlockers(signals) {
+  const why = `the machinery merges only a head "${CHECK_JOB_NAME}" has passed, and no rule of this pull request's base ` + "requires it: a ruleset names the contexts it wants and covers the default branch only, so on a base it " + "does not cover the check on the head is what stands in";
+  const check = checkOn(signals.checks, CHECK_JOB_NAME);
+  if (check.standing === "absent") {
+    if (signals.activeRuns.length > 0) {
+      return [
+        {
+          kind: "checks-pending",
+          detail: `"${CHECK_JOB_NAME}" has not registered on this head yet; ` + `${describeActiveRuns(signals.activeRuns)} unfinished on it, and dispatching CI would duplicate it. ` + why
+        }
+      ];
+    }
+    return [
+      {
+        kind: "checks-missing",
+        detail: `the head commit carries no "${CHECK_JOB_NAME}" run, so nothing has validated what this merge would land. ${why}`
+      }
+    ];
+  }
+  if (check.stale === true) {
+    return [
+      {
+        kind: "checks-stale",
+        detail: `"${CHECK_JOB_NAME}" on this head is an older verdict than CI's own run of that name, so the run ` + `that speaks for it is not CI's answer. ${why}`
+      }
+    ];
+  }
+  switch (check.standing) {
+    case "passing":
+      return [];
+    case "pending":
+      return [{ kind: "checks-pending", detail: `"${CHECK_JOB_NAME}" is ${check.evidence?.status ?? "pending"}. ${why}` }];
+    case "failing": {
+      const where = check.detailsUrl ? ` (${check.detailsUrl})` : "";
+      return [
+        {
+          kind: "checks-failing",
+          detail: `"${CHECK_JOB_NAME}" concluded ${check.evidence?.conclusion ?? "failure"}${where}. ${why}`
+        }
+      ];
+    }
+  }
 }
 function stoodDown(blocker) {
   return { ready: false, blockers: [blocker], needsCiDispatch: false, needsValidationDispatch: false };
@@ -949,6 +995,9 @@ function decideMergeReadiness(standing, declared, actor) {
       detail: `required check "${context}" on the head commit is an older verdict than CI's own run of that name, ` + "which concluded passing later; the ruleset reads the mirror and not that run, so this merge is " + "refused until the mirror is written again with the newer conclusion"
     });
   }
+  if (actor === "machinery" && !signals.requiredChecks.includes(CHECK_JOB_NAME)) {
+    blockers.push(...machineryCheckBlockers(signals));
+  }
   if (actor === "agent" && !signals.authoredByAgent) {
     blockers.push({
       kind: "human-authored",
@@ -1015,6 +1064,7 @@ var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -1148,6 +1198,8 @@ function resolveRunsOn(configured) {
     return { labels: [DEFAULT_RUNNER], problems: [] };
   if (typeof configured === "string") {
     const label = configured.trim();
+    if (label.startsWith("["))
+      return resolveJsonRunsOn(label);
     if (!label)
       return { labels: [DEFAULT_RUNNER], problems: ["runs_on is empty; using " + DEFAULT_RUNNER] };
     return { labels: [label], problems: [] };
@@ -1164,6 +1216,23 @@ function resolveRunsOn(configured) {
     return { labels, problems };
   }
   return { labels: [DEFAULT_RUNNER], problems: [`runs_on must be a string or a list of strings; using ${DEFAULT_RUNNER}`] };
+}
+function resolveJsonRunsOn(text) {
+  const fallback = (problem) => ({ labels: [DEFAULT_RUNNER], problems: [`${problem}; using ${DEFAULT_RUNNER}`] });
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return fallback("runs_on is not valid JSON");
+  }
+  if (!Array.isArray(parsed))
+    return fallback("runs_on must be a JSON array of strings");
+  if (parsed.length === 0)
+    return fallback("runs_on is an empty list");
+  if (!parsed.every((entry) => typeof entry === "string" && entry.trim())) {
+    return fallback("runs_on has entries that are not non-empty strings");
+  }
+  return { labels: parsed.map((entry) => entry.trim()), problems: [] };
 }
 
 // src/domain/delivery/wave-plan.ts
@@ -1280,7 +1349,7 @@ function resolveDeclaredJobs(raw, rules) {
     const timeoutMinutes = readWhole(entry.timeout_minutes, { key: "timeout_minutes", fallback: rules.defaultTimeoutMinutes, min: 1, max: MAX_TIMEOUT_MINUTES }, where, problems);
     if (timeoutMinutes === null)
       return;
-    const runner = resolveRunsOn(entry.runs_on);
+    const runner = resolveRunsOn(entry.runs_on ?? rules.defaultRunner);
     for (const problem of runner.problems)
       problems.push(`${where}: ${problem}`);
     seen.add(name);
@@ -1322,9 +1391,9 @@ var CHECKS = {
   secrets: CHECK_JOB_RESERVED,
   defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
 };
-function resolveChecks(section, keys) {
+function resolveChecks(section, keys, defaultRunner) {
   const container = typeof section === "object" && section !== null ? section : {};
-  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys });
+  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys, defaultRunner });
 }
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
@@ -1583,14 +1652,14 @@ var TRIGGERS = Object.keys(DEPLOY_ARMS);
 function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function resolveDeployJobs(deploy, keys) {
+function resolveDeployJobs(deploy, keys, defaultRunner) {
   const section = isRecord3(deploy) ? deploy : {};
   const problems = [];
   const jobs = [];
   const seen = new Set;
   for (const trigger of TRIGGERS) {
     const arm = DEPLOY_ARMS[trigger];
-    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key] });
+    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key], defaultRunner });
     problems.push(...resolved.problems);
     for (const job of resolved.jobs) {
       if (seen.has(job.name)) {
@@ -1608,7 +1677,7 @@ function mergeMightDeploy(jobs, branch) {
 }
 
 // src/domain/delivery/declared-config.ts
-var NEW_RELEASE_MODES = ["issue", "pr", "pr-agent"];
+var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 function isMergePolicy(value) {
@@ -1664,7 +1733,7 @@ var CONFIG_SCHEMA = {
       }
     },
     patrol: { children: { mode: null } },
-    agents: { children: { on_config_finding: null, on_update_conflict: null, on_agent_issue: null } },
+    agents: { children: { on_config_finding: null, on_agent_issue: null } },
     tools: {
       children: {
         secrets: null,
@@ -1796,14 +1865,6 @@ function configProblems(facts) {
     if (rule.values.includes(value))
       continue;
     problems.push(`\`${rule.path}\` is '${String(value)}', which is not a ${rule.noun}. ` + `Set ${valueList(rule.values)} (the first is the default).`);
-  }
-  const mode = valueAt(config, "update.on_new_release");
-  const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
-  if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
-  }
-  if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
-    problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
   }
   if (workflowFiles.length > 0) {
     const present = new Set(workflowFiles);
@@ -2484,6 +2545,9 @@ function noticeAlreadyPosted(repo, prNumber) {
     return;
   }
 }
+
+// src/domain/machinery/update-follow-up.ts
+var UPDATE_BRANCH_PREFIX = "atomaton/update-";
 // src/adapters/github/branch-placement.ts
 var NO_BRANCH_MESSAGE = "This run is on a detached checkout with no local branch, so there is no branch to push: " + "commit_and_push and create_pr cannot publish this run's work. Report the work on the issue instead.";
 
@@ -2739,6 +2803,21 @@ function planUpdate(base, target, baseFiles, targetFiles, ours) {
     localDifferences: entries.filter((e) => e.oursModified)
   };
 }
+function restrictPlan(plan, keeps) {
+  const entries = plan.entries.filter((entry) => keeps(entry.path));
+  const by = (outcome) => entries.filter((e) => e.outcome === outcome).map((e) => e.path);
+  return {
+    base: plan.base,
+    target: plan.target,
+    entries,
+    take: by("take"),
+    add: by("add"),
+    delete: by("delete"),
+    merge: by("merge"),
+    kept: entries.filter((e) => e.outcome === "keep"),
+    localDifferences: entries.filter((e) => e.oursModified)
+  };
+}
 function leftoversOf(targetManifest, treePaths) {
   return noLongerShipped(targetManifest, treePaths);
 }
@@ -2822,6 +2901,28 @@ function updateMergeVerdict(input) {
   return { merge: true, why: "" };
 }
 
+// src/domain/machinery/machinery-code.ts
+var MACHINERY_CODE_ROOTS = [RUNTIME_ROOT, ".github/workflows"];
+function isMachineryCodePath(path) {
+  return MACHINERY_CODE_ROOTS.some((root) => path.startsWith(`${root}/`));
+}
+var MACHINERY_OVERWRITE_EXCEPTIONS = [RELEASE_MANIFEST];
+function isOverwrittenByUpdate(path) {
+  return isMachineryCodePath(path) || MACHINERY_OVERWRITE_EXCEPTIONS.includes(path);
+}
+var DEFINITION_PATHS = [
+  CONFIG_FILE,
+  AGENT_DEFINITIONS_DIR,
+  DELEGATES_DIR,
+  SKILLS_DIR,
+  PROMPT_TEMPLATE,
+  RULESETS_DIR,
+  USER_README
+];
+function isDefinitionPath(path) {
+  return DEFINITION_PATHS.some((entry) => path === entry || path.startsWith(`${entry}/`));
+}
+
 // src/entrypoints/machinery/lib/script-ref.ts
 import { basename } from "path";
 import { fileURLToPath } from "url";
@@ -2889,8 +2990,8 @@ function prOnHead(repo, branch, token) {
 
 // src/entrypoints/machinery/lib/notice-issue.ts
 var NOTICE_MARKER = "<!-- atomaton:new-release -->";
-function findOpenNotice(repo) {
-  const result = ghRead("issue", "list", "--repo", repo, "--state", "open", "--search", `"Atomaton release" in:title`, "--json", "number,body,state");
+function findOpenNotice(repo, notice = { marker: NOTICE_MARKER, titleWords: "Atomaton release" }) {
+  const result = ghRead("issue", "list", "--repo", repo, "--state", "open", "--search", `"${notice.titleWords}" in:title`, "--json", "number,body,state");
   if (result.code !== 0) {
     log6(`WARN could not look for an existing notice in ${repo}: ${result.stderr.trim() || `gh exited ${result.code}`}`);
     return null;
@@ -2908,7 +3009,7 @@ function findOpenNotice(repo) {
   }
   const found = parsed.find((entry) => {
     const issue = entry;
-    return typeof issue.body === "string" && issue.body.includes(NOTICE_MARKER) && (issue.state === undefined || issue.state === "OPEN");
+    return typeof issue.body === "string" && issue.body.includes(notice.marker) && (issue.state === undefined || issue.state === "OPEN");
   });
   const number = Number(found?.number ?? 0);
   return Number.isInteger(number) && number > 0 ? number : 0;
@@ -2960,20 +3061,61 @@ function log7(message) {
 
 // src/entrypoints/machinery/lib/update-branch.ts
 function updateBranchFor(tag) {
-  return `atomaton/update-${tag}`;
+  return `${UPDATE_BRANCH_PREFIX}${tag}`;
+}
+
+// src/entrypoints/machinery/lib/definition-diff.ts
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+var MAX_DIFF_CHARS = 40000;
+function writeSide(root, files) {
+  for (const [path, content] of files) {
+    if (!isDefinitionPath(path))
+      continue;
+    const target = join(root, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+}
+function definitionDiff(from, to) {
+  const work = mkdtempSync(join(tmpdir(), "definition-diff-"));
+  try {
+    writeSide(join(work, "old"), from);
+    writeSide(join(work, "new"), to);
+    mkdirSync(join(work, "old"), { recursive: true });
+    mkdirSync(join(work, "new"), { recursive: true });
+    const run = Bun.spawnSync({
+      cmd: ["git", "diff", "--no-index", "--no-color", "--no-prefix", "old", "new"],
+      cwd: work,
+      stdout: "pipe",
+      stderr: "pipe"
+    });
+    if ((run.exitCode ?? 2) > 1) {
+      throw new Error(`git diff failed: ${run.stderr?.toString("utf8").trim() ?? ""}`);
+    }
+    const text = run.stdout?.toString("utf8") ?? "";
+    return text.length > MAX_DIFF_CHARS ? `${text.slice(0, MAX_DIFF_CHARS)}
+\u2026 (diff truncated at ${MAX_DIFF_CHARS} characters)
+` : text;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 
 // src/entrypoints/machinery/lib/update-apply.ts
-import { mkdirSync, readdirSync as readdirSync2, rmSync, statSync as statSync2, writeFileSync } from "fs";
-import { dirname, join, resolve, sep } from "path";
+import { mkdirSync as mkdirSync2, readdirSync as readdirSync2, rmSync as rmSync2, statSync as statSync2, writeFileSync as writeFileSync2 } from "fs";
+import { dirname as dirname2, join as join2, resolve, sep } from "path";
+function insideTree(treeRoot, path) {
+  const root = resolve(treeRoot);
+  const destination = resolve(join2(root, path));
+  if (destination !== root && !destination.startsWith(root + sep))
+    return null;
+  return destination;
+}
 function applyPlan(treeRoot, plan, target) {
   const root = resolve(treeRoot);
-  const inside = (path) => {
-    const destination = resolve(join(root, path));
-    if (destination !== root && !destination.startsWith(root + sep))
-      return null;
-    return destination;
-  };
+  const inside = (path) => insideTree(treeRoot, path);
   const overwritten = [...target.keys()].sort();
   const removed = plan.entries.filter((entry) => entry.upstream === "deleted").map((entry) => entry.path);
   const dropped = new Set(removed);
@@ -2984,7 +3126,7 @@ function applyPlan(treeRoot, plan, target) {
       return { why: `\`${path}\` resolves outside the tree` };
     landing.set(path, destination);
   }
-  const at = (path) => landing.get(path) ?? resolve(join(root, path));
+  const at = (path) => landing.get(path) ?? resolve(join2(root, path));
   const isFileAt = (destination) => {
     try {
       return statSync2(destination).isFile();
@@ -2999,17 +3141,17 @@ function applyPlan(treeRoot, plan, target) {
       return false;
     }
   };
-  const filesUnder = (absolute, prefix) => readdirSync2(absolute, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? filesUnder(join(absolute, entry.name), `${prefix}/${entry.name}`) : [`${prefix}/${entry.name}`]);
+  const filesUnder = (absolute, prefix) => readdirSync2(absolute, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? filesUnder(join2(absolute, entry.name), `${prefix}/${entry.name}`) : [`${prefix}/${entry.name}`]);
   const localDifferences = plan.localDifferences.map((entry) => entry.path);
   for (const path of overwritten) {
-    let parent = dirname(path);
+    let parent = dirname2(path);
     while (parent !== "." && parent !== "/") {
-      if (isFileAt(resolve(join(root, parent))) && !dropped.has(parent)) {
+      if (isFileAt(resolve(join2(root, parent))) && !dropped.has(parent)) {
         return {
           why: `\`${path}\` needs \`${parent}\` to be a directory, but the tree holds a file there that no release owns`
         };
       }
-      parent = dirname(parent);
+      parent = dirname2(parent);
     }
   }
   for (const path of overwritten) {
@@ -3025,7 +3167,7 @@ function applyPlan(treeRoot, plan, target) {
   }
   for (const path of removed) {
     try {
-      rmSync(at(path), { force: true });
+      rmSync2(at(path), { force: true });
     } catch (error) {
       return { why: `could not remove \`${path}\`: ${error.message}` };
     }
@@ -3035,16 +3177,13 @@ function applyPlan(treeRoot, plan, target) {
     if (content === undefined)
       return { why: `the target release does not carry \`${path}\`` };
     const destination = at(path);
-    mkdirSync(dirname(destination), { recursive: true });
+    mkdirSync2(dirname2(destination), { recursive: true });
     if (isDirectoryAt(destination))
-      rmSync(destination, { recursive: true });
-    writeFileSync(destination, content);
+      rmSync2(destination, { recursive: true });
+    writeFileSync2(destination, content);
   }
   return { result: { overwritten, removed, localDifferences } };
 }
-
-// src/domain/delivery/required-check.ts
-var CHECK_JOB_NAME = "atomaton-check";
 
 // src/entrypoints/machinery/lib/wait-for-required-check.ts
 var CHECK_WAIT_ATTEMPTS_VAR = "ATOMATON_CHECK_WAIT_ATTEMPTS";
@@ -3074,9 +3213,9 @@ function waitForRequiredCheck(repo, pr, options = checkWaitOptions()) {
 }
 
 // src/entrypoints/machinery/lib/release-files.ts
-import { existsSync as existsSync2, mkdtempSync, readFileSync as readFileSync3, readdirSync as readdirSync3, rmSync as rmSync2 } from "fs";
-import { tmpdir } from "os";
-import { join as join2 } from "path";
+import { existsSync as existsSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync3, readdirSync as readdirSync3, rmSync as rmSync3 } from "fs";
+import { tmpdir as tmpdir2 } from "os";
+import { join as join3 } from "path";
 
 // src/entrypoints/machinery/lib/zip-read.ts
 import { readFileSync as readFileSync2 } from "fs";
@@ -3166,13 +3305,13 @@ function log8(message) {
 var UPSTREAM_REPOSITORY = "yuma-seno/atomaton";
 var ASSET_NAME = "atomaton-delivery.zip";
 function releaseFiles(tag) {
-  const dir = mkdtempSync(join2(tmpdir(), "atomaton-release-"));
+  const dir = mkdtempSync2(join3(tmpdir2(), "atomaton-release-"));
   try {
     const downloaded = ghRead("release", "download", tag, "-R", UPSTREAM_REPOSITORY, "-p", ASSET_NAME, "-D", dir);
     if (downloaded.code !== 0) {
       return { why: `could not download ${tag}'s ${ASSET_NAME}: ${downloaded.stderr.trim() || `gh exited ${downloaded.code}`}` };
     }
-    const asset = join2(dir, ASSET_NAME);
+    const asset = join3(dir, ASSET_NAME);
     if (!existsSync2(asset)) {
       return { why: `${tag}'s download reported success but left no ${ASSET_NAME}` };
     }
@@ -3205,7 +3344,7 @@ function releaseFiles(tag) {
     return { files: { manifest, files } };
   } finally {
     try {
-      rmSync2(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      rmSync3(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     } catch {}
   }
 }
@@ -3230,7 +3369,7 @@ function treePaths() {
     for (const entry of readdirSync3(dir, { withFileTypes: true })) {
       const here = `${prefix}/${entry.name}`;
       if (entry.isDirectory())
-        walk(join2(dir, entry.name), here);
+        walk(join3(dir, entry.name), here);
       else
         found.push(here);
     }
@@ -3276,26 +3415,37 @@ function updateBody(report) {
   const differences = plan.localDifferences.length;
   const lines = [
     "<!-- atomaton:update -->",
-    differences === 0 ? `Nothing in this tree differed from ${plan.base}: taking ${plan.target} overwrote the delivery ` + "tree with the release's own files and lost nothing." : `Taking ${plan.target} onto this tree overwrote ${differences} path(s) this repository had written ` + `itself \u2014 the tree differs from ${plan.base}, the release it came from, on each of them, and ` + "the release's copy stands there now.",
+    differences === 0 ? `Taking ${plan.target} onto this tree overwrote the machinery \u2014 the runtime, the workflows and the ` + `release ledger \u2014 with the release's own files. Nothing of this repository's stood in the way on ` + "any of them, and the definitions are not touched on this branch." : `Taking ${plan.target} onto this tree overwrote ${differences} machinery path(s) this repository had ` + `written itself \u2014 the tree differs from ${plan.base}, the release it came from, on each of them, ` + "and the release's copy stands there now. The definitions are not touched on this branch.",
     "",
     "## The plan",
     "",
     "| | |",
     "| --- | --- |",
-    `| Files written from the release | ${report.overwritten.length} |`,
-    `| Files removed (the release no longer ships them) | ${report.removed.length} |`,
+    `| Machinery files written from the release | ${report.overwritten.length} |`,
+    `| Machinery files removed (the release no longer ships them) | ${report.removed.length} |`,
     ""
   ];
   if (report.leftovers.length > 0) {
     lines.push("## Files upstream no longer ships", "", "Reported only \u2014 the manifest cannot tell these from files the adopter wrote,", "so nothing here deletes them on a guess:", "", ...report.leftovers.slice(0, MAX_LISTED).map((path) => `- \`${path}\``), ...report.leftovers.length > MAX_LISTED ? [`- \u2026and ${report.leftovers.length - MAX_LISTED} more`] : [], "");
   }
   if (differences > 0) {
-    lines.push("## Paths this overwrite replaced", "", "Each of these held something this repository had written, and holds the release's copy now. The " + "restoring commits go on this branch: the machinery opens one follow-up issue once the first-stage " + "check on this pull request is green, naming every path with the old content's own source, and this " + "pull request does not merge itself while that work is outstanding.", "", ...plan.localDifferences.slice(0, MAX_LISTED).map((entry) => `- \`${entry.path}\` (upstream ${entry.upstream})`), ...differences > MAX_LISTED ? [`- \u2026and ${differences - MAX_LISTED} more`] : [], "");
+    lines.push("## Machinery paths this overwrite replaced", "", "Each of these held something this repository had written, and holds the release's copy now. The " + "restoring commits go on this branch: the machinery opens one follow-up issue once the first-stage " + "check on this pull request is green, naming every path with the old content's own source, and this " + "pull request does not merge itself while that work is outstanding.", "", ...plan.localDifferences.slice(0, MAX_LISTED).map((entry) => `- \`${entry.path}\` (upstream ${entry.upstream})`), ...differences > MAX_LISTED ? [`- \u2026and ${differences - MAX_LISTED} more`] : [], "");
   }
+  lines.push(...definitionsSection(plan, report.definitionsDiff));
   lines.push("## What happens next", "", differences > 0 ? "The repository's checks run on this pull request. When the first-stage check passes, the machinery " + "opens the follow-up issue that names the paths above; the restoring commits land here, and the " + "merge is left to the ordinary review that follows them." : report.checks.headDecides ? "The repository's checks run on this pull request; when they pass, the update merges it and closes " + "the notice." : "The repository's checks run on this pull request, and the machinery does not merge it on their " + "result: this one is a person's to read and merge.", "", "## What the verdict rests on", "", report.checks.basis);
   return `${lines.join(`
 `).trimEnd()}
 `;
+}
+var DEFINITIONS_HEADING = "## \u5B9A\u7FA9\u306E\u5DEE\u5206";
+function definitionsSection(plan, diff) {
+  const intro = `\`.github/atomaton/\` is this repository's own and this pull request does not touch it. Below is what ` + `${plan.target} changes there compared with ${plan.base}, computed from the two releases alone.`;
+  if (diff.trim() === "") {
+    return [DEFINITIONS_HEADING, "", intro, "", `${plan.target} does not change the definitions: no difference from ${plan.base}.`, ""];
+  }
+  const longest = Math.max(2, ...[...diff.matchAll(/`+/g)].map((run) => run[0].length));
+  const fence = "`".repeat(longest + 1);
+  return [DEFINITIONS_HEADING, "", intro, "", `${fence}diff`, diff.trimEnd(), fence, ""];
 }
 function doneComment(plan, prNumber, merging, checks) {
   const replaced = plan.localDifferences.length;
@@ -3309,7 +3459,7 @@ function doneComment(plan, prNumber, merging, checks) {
 }
 function nextStepOnBranch(target, branch, openPr) {
   if (openPr > 0) {
-    return `This one is a person's to finish on the branch: review what is on it, resolve what a resolver left, and ` + `merge #${openPr} once it reads right \u2014 the update stands down here for as long as the tree differs from ` + `its plan, so it will not do that for you. Deleting \`${branch}\` is not a reset: it closes #${openPr}, and ` + `a close without a merge is how the next run reads "${target} was declined" \u2014 the branch is not created ` + `again and ${target} is not applied here.`;
+    return `This one is a person's to finish on the branch: review what is on it, resolve what is left on it, and ` + `merge #${openPr} once it reads right \u2014 the update stands down here for as long as the tree differs from ` + `its plan, so it will not do that for you. Deleting \`${branch}\` is not a reset: it closes #${openPr}, and ` + `a close without a merge is how the next run reads "${target} was declined" \u2014 the branch is not created ` + `again and ${target} is not applied here.`;
   }
   return `This one is a person's to finish: review what is on the branch, and merge it from a pull request of its own ` + `if none stands. Deleting \`${branch}\` and running the update again is a fresh start while nothing has been ` + `opened on the branch \u2014 once a pull request has been, that delete closes it, and the next run reads the close ` + `as ${target} being declined.`;
 }
@@ -3317,7 +3467,7 @@ function branchDisagreementComment(target, branch, openPr) {
   return withLLMContext("exclude", [
     `Taking ${target} stopped before anything was pushed: \`${branch}\` already holds a tree this run did not produce.`,
     "",
-    "That is a resolver's commit on the branch, or an application from a different base. Either way the branch " + "is not this run's to rewrite, so nothing was pushed, no pull request was touched and nothing upstream changed.",
+    "That is somebody's commit on the branch, or an application from a different base. Either way the branch " + "is not this run's to rewrite, so nothing was pushed, no pull request was touched and nothing upstream changed.",
     "",
     nextStepOnBranch(target, branch, openPr)
   ].join(`
@@ -3402,7 +3552,9 @@ function remoteBranchTree(branch) {
     return { fail: `could not read ${branch} from origin: ${fetched.stderr.trim() || `git exited ${fetched.code}`}` };
   }
   const tree = gitOrFail(["rev-parse", "FETCH_HEAD^{tree}"], "read the fetched branch's tree");
-  return "fail" in tree ? tree : { tree: tree.stdout.trim() };
+  if ("fail" in tree)
+    return tree;
+  return { tree: tree.stdout.trim() };
 }
 function defaultBranch(repo) {
   const result = ghRead("api", `repos/${repo}`, "--jq", ".default_branch");
@@ -3474,7 +3626,8 @@ function main() {
   const checks = checksVerdict(configOf(baseRelease.files.files, local.manifest.version), configOf(targetRelease.files.files, targetTag));
   const paths = new Set([...baseRelease.files.files.keys(), ...targetRelease.files.files.keys()]);
   const tree = readTreeFiles(paths);
-  const plan = planUpdate(local.manifest.version, targetTag, baseRelease.files.files, targetRelease.files.files, tree);
+  const plan = restrictPlan(planUpdate(local.manifest.version, targetTag, baseRelease.files.files, targetRelease.files.files, tree), isOverwrittenByUpdate);
+  const definitionsDiff = definitionDiff(baseRelease.files.files, targetRelease.files.files);
   if (plan.take.length + plan.add.length + plan.delete.length + plan.merge.length === 0 && plan.localDifferences.length === 0) {
     log9(`${targetTag} changes nothing here; nothing to apply`);
     if (source > 0) {
@@ -3496,7 +3649,7 @@ function main() {
   }
   const leftovers = leftoversOf(targetRelease.files.manifest, treePaths());
   const notice = findOpenNotice(repo);
-  const applied = applyPlan(machineryPath("."), plan, targetRelease.files.files);
+  const applied = applyPlan(machineryPath("."), plan, new Map([...targetRelease.files.files].filter(([path]) => isOverwrittenByUpdate(path))));
   if ("why" in applied) {
     console.error(`::error::the plan could not be applied: ${applied.why}. The tree is left as it was before this run.`);
     process.exit(1);
@@ -3523,7 +3676,7 @@ function main() {
     updateTitle(targetTag),
     "-m",
     [
-      `The delivery tree, overwritten by the update machinery from ${plan.base}: ` + `${overwritten.length} path(s) written, ${removed.length} removed.`,
+      `The delivery tree, overwritten by the update machinery from ${plan.base}: ` + `${overwritten.length} path(s) written, ${removed.length} removed. The definitions are not touched.`,
       "",
       `Atomaton-Overwrite: ${targetTag}`,
       `Atomaton-From: ${plan.base}`
@@ -3566,7 +3719,7 @@ function main() {
     console.error(`::error::could not read ${repo}'s default branch, so no pull request can be opened against it.`);
     process.exit(1);
   }
-  const report = { plan, overwritten, removed, leftovers, checks };
+  const report = { plan, overwritten, removed, leftovers, checks, definitionsDiff };
   const atUse = prOnHead(repo, branch, token);
   if (atUse.kind === "closed") {
     standDownDeclined(atUse.number);
@@ -3596,10 +3749,7 @@ function main() {
     prNumber = Number(number);
     log9(`opened pull request #${prNumber}`);
   }
-  if (!defaultBranchHasPullRequestEntry(repo)) {
-    const started = dispatchPrValidation(repo, prNumber, branch, { askedByPerson: false });
-    log9(started ? `dispatched validation for #${prNumber}: the default branch carries no ${PR_ENTRY_WORKFLOW} to hand it over` : `WARN could not dispatch validation for #${prNumber}, and the default branch carries no ${PR_ENTRY_WORKFLOW} to hand it over \u2014 its required check will not register by itself`);
-  }
+  startValidationIfNoEntryWould(repo, prNumber, branch);
   const decision = updateMergeVerdict({ localDifferences: localDifferences.length, checks });
   let merging = false;
   if (!decision.merge) {
@@ -3659,9 +3809,16 @@ function defaultBranchHasPullRequestEntry(repo) {
   const read = ghRead("api", `repos/${repo}/contents/.github/workflows/${PR_ENTRY_WORKFLOW}`);
   return read.code === 0;
 }
+function startValidationIfNoEntryWould(repo, prNumber, branch) {
+  if (defaultBranchHasPullRequestEntry(repo))
+    return;
+  const started = dispatchPrValidation(repo, prNumber, branch, { askedByPerson: false });
+  log9(started ? `dispatched validation for #${prNumber}: the default branch carries no ${PR_ENTRY_WORKFLOW} to hand it over` : `WARN could not dispatch validation for #${prNumber}, and the default branch carries no ${PR_ENTRY_WORKFLOW} to hand it over \u2014 its required check will not register by itself`);
+}
 if (import.meta.main)
   main();
 export {
+  DEFINITIONS_HEADING,
   branchDisagreementComment,
   doneComment,
   pushArgs,

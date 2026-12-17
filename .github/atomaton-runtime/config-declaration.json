@@ -1,5 +1,5 @@
 {
-  "version": "v0.44.0",
+  "version": "v0.45.1",
   "schema": {
     "children": {
       "base_branch": null,
@@ -58,7 +58,6 @@
       "agents": {
         "children": {
           "on_config_finding": null,
-          "on_update_conflict": null,
           "on_agent_issue": null
         }
       },
@@ -89,8 +88,7 @@
       "path": "update.on_new_release",
       "values": [
         "issue",
-        "pr",
-        "pr-agent"
+        "pr"
       ],
       "noun": "mode"
     },
