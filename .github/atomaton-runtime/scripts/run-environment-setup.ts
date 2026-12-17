@@ -67,9 +67,11 @@ var CI_WOULD_BE_WASTED = new Set([
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -202,6 +204,8 @@ function resolveRunsOn(configured) {
     return { labels: [DEFAULT_RUNNER], problems: [] };
   if (typeof configured === "string") {
     const label = configured.trim();
+    if (label.startsWith("["))
+      return resolveJsonRunsOn(label);
     if (!label)
       return { labels: [DEFAULT_RUNNER], problems: ["runs_on is empty; using " + DEFAULT_RUNNER] };
     return { labels: [label], problems: [] };
@@ -218,6 +222,23 @@ function resolveRunsOn(configured) {
     return { labels, problems };
   }
   return { labels: [DEFAULT_RUNNER], problems: [`runs_on must be a string or a list of strings; using ${DEFAULT_RUNNER}`] };
+}
+function resolveJsonRunsOn(text) {
+  const fallback = (problem) => ({ labels: [DEFAULT_RUNNER], problems: [`${problem}; using ${DEFAULT_RUNNER}`] });
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return fallback("runs_on is not valid JSON");
+  }
+  if (!Array.isArray(parsed))
+    return fallback("runs_on must be a JSON array of strings");
+  if (parsed.length === 0)
+    return fallback("runs_on is an empty list");
+  if (!parsed.every((entry) => typeof entry === "string" && entry.trim())) {
+    return fallback("runs_on has entries that are not non-empty strings");
+  }
+  return { labels: parsed.map((entry) => entry.trim()), problems: [] };
 }
 
 // src/domain/delivery/wave-plan.ts
@@ -334,7 +355,7 @@ function resolveDeclaredJobs(raw, rules) {
     const timeoutMinutes = readWhole(entry.timeout_minutes, { key: "timeout_minutes", fallback: rules.defaultTimeoutMinutes, min: 1, max: MAX_TIMEOUT_MINUTES }, where, problems);
     if (timeoutMinutes === null)
       return;
-    const runner = resolveRunsOn(entry.runs_on);
+    const runner = resolveRunsOn(entry.runs_on ?? rules.defaultRunner);
     for (const problem of runner.problems)
       problems.push(`${where}: ${problem}`);
     seen.add(name);
@@ -370,15 +391,89 @@ function readSecrets(raw, reserved, path, where, problems) {
   return found.length > 0 ? null : names;
 }
 
+// src/domain/delivery/environment-extras.ts
+var NAME_PATTERN3 = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function readStrings(raw) {
+  if (raw === undefined || raw === null)
+    return [];
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string" || item.trim() === ""))
+    return null;
+  return raw.map((item) => item.trim());
+}
+function resolveExtras(raw) {
+  const extras = {};
+  const problems = [];
+  if (raw === undefined || raw === null)
+    return { extras, problems };
+  if (!isRecord2(raw))
+    return { extras, problems: ["`environment.extras` must be a map of name to {commands, cache}."] };
+  for (const [name, entry] of Object.entries(raw)) {
+    const where = `\`environment.extras.${name}\``;
+    if (!NAME_PATTERN3.test(name)) {
+      problems.push(`${where}: the name must be lowercase letters, digits and hyphens \u2014 e.g. 'android'.`);
+      continue;
+    }
+    if (!isRecord2(entry)) {
+      problems.push(`${where} must be an object with \`commands\` and optionally \`cache\`.`);
+      continue;
+    }
+    const unknown = Object.keys(entry).filter((key) => key !== "commands" && key !== "cache");
+    if (unknown.length > 0) {
+      problems.push(`${where}: unknown key(s) ${unknown.map((k) => `\`${k}\``).join(", ")}.`);
+      continue;
+    }
+    const commands = readStrings(entry.commands);
+    const cache = readStrings(entry.cache);
+    if (commands === null)
+      problems.push(`${where}: \`commands\` must be an array of non-empty shell commands.`);
+    else if (commands.length === 0)
+      problems.push(`${where}: \`commands\` is empty, so this extra would add nothing.`);
+    if (cache === null)
+      problems.push(`${where}: \`cache\` must be an array of non-empty paths.`);
+    if (commands === null || commands.length === 0 || cache === null)
+      continue;
+    extras[name] = { commands, cache };
+  }
+  return { extras, problems };
+}
+function resolveExtrasNames(raw, where, problems) {
+  if (raw === undefined || raw === null)
+    return [];
+  const names = readStrings(raw);
+  if (names === null) {
+    problems.push(`${where}: \`extras\` must be an array of extras names.`);
+    return null;
+  }
+  return [...new Set(names)];
+}
+function selectExtras(extras, names) {
+  const unknown = names.filter((name) => !Object.hasOwn(extras, name));
+  if (unknown.length > 0) {
+    const declared = Object.keys(extras);
+    throw new Error(`unknown environment extra(s) ${unknown.map((n) => `\`${n}\``).join(", ")}; ` + `\`environment.extras\` declares ${declared.length > 0 ? declared.join(", ") : "none"}.`);
+  }
+  return names.map((name) => ({ name, ...extras[name] }));
+}
+
 // src/domain/delivery/check-jobs.ts
 var CHECKS = {
   where: "checks.jobs",
   secrets: CHECK_JOB_RESERVED,
-  defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
+  defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES,
+  extra: {
+    keys: ["extras"],
+    read: (entry, where, problems) => {
+      const extras = resolveExtrasNames(entry.extras, where, problems);
+      return extras === null ? null : { extras };
+    }
+  }
 };
-function resolveChecks(section, keys) {
+function resolveChecks(section, keys, defaultRunner) {
   const container = typeof section === "object" && section !== null ? section : {};
-  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys });
+  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys, defaultRunner });
 }
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
@@ -403,7 +498,7 @@ function quotedList(keys) {
   const quoted = keys.map((key) => `\`${key}\``);
   return quoted.length === 2 ? quoted.join(" and ") : quoted.join(", ");
 }
-function isRecord2(value) {
+function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function readPatterns(raw, where, problems) {
@@ -480,7 +575,7 @@ function resolveMergeGates(raw, keys) {
   const gates = [];
   raw.forEach((entry, index) => {
     const where = `\`merge.gates[${index}]\``;
-    if (!isRecord2(entry)) {
+    if (!isRecord3(entry)) {
       problems.push(`${where} must be an object with ${quotedList(gateKeys)}.`);
       return;
     }
@@ -493,7 +588,7 @@ function resolveMergeGates(raw, keys) {
     if (reason === "") {
       problems.push(`${where}: \`reason\` must say why a person should merge this, in their words.`);
     }
-    if (!isRecord2(entry.when)) {
+    if (!isRecord3(entry.when)) {
       problems.push(`${where}: \`when\` must be an object naming at least one condition ` + `(${conditionKeys.join(", ")}).`);
       return;
     }
@@ -590,17 +685,17 @@ var DEPLOY_ARMS = {
   }
 };
 var TRIGGERS = Object.keys(DEPLOY_ARMS);
-function isRecord3(value) {
+function isRecord4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function resolveDeployJobs(deploy, keys) {
-  const section = isRecord3(deploy) ? deploy : {};
+function resolveDeployJobs(deploy, keys, defaultRunner) {
+  const section = isRecord4(deploy) ? deploy : {};
   const problems = [];
   const jobs = [];
   const seen = new Set;
   for (const trigger of TRIGGERS) {
     const arm = DEPLOY_ARMS[trigger];
-    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key] });
+    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key], defaultRunner });
     problems.push(...resolved.problems);
     for (const job of resolved.jobs) {
       if (seen.has(job.name)) {
@@ -615,7 +710,7 @@ function resolveDeployJobs(deploy, keys) {
 }
 
 // src/domain/delivery/declared-config.ts
-var NEW_RELEASE_MODES = ["issue", "pr", "pr-agent"];
+var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
@@ -643,7 +738,7 @@ var REQUIRED_AGENT_KEYS = [
 var CONFIG_SCHEMA = {
   children: {
     base_branch: null,
-    environment: { children: { setup_commands: null, max_reloads: null } },
+    environment: { children: { setup_commands: null, extras: null, max_reloads: null } },
     checks: {
       children: {
         jobs: null,
@@ -667,7 +762,7 @@ var CONFIG_SCHEMA = {
       }
     },
     patrol: { children: { mode: null } },
-    agents: { children: { on_config_finding: null, on_update_conflict: null, on_agent_issue: null } },
+    agents: { children: { on_config_finding: null, on_agent_issue: null } },
     tools: {
       children: {
         secrets: null,
@@ -678,7 +773,7 @@ var CONFIG_SCHEMA = {
     }
   }
 };
-function isRecord4(value) {
+function isRecord5(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function valueList(values) {
@@ -688,14 +783,14 @@ function valueList(values) {
 function valueAt(config, path) {
   let node = config;
   for (const name of path.split(".")) {
-    if (!isRecord4(node))
+    if (!isRecord5(node))
       return;
     node = node[name];
   }
   return node;
 }
 function unknownKeys(value, section, prefix) {
-  if (!isRecord4(value))
+  if (!isRecord5(value))
     return [];
   const unknown = [];
   for (const [name, child] of Object.entries(value)) {
@@ -753,7 +848,7 @@ function configProblems(facts) {
   const problems = [];
   const declaration = facts.declaration ?? DEPLOYED_CONFIG_DECLARATION;
   const { config, agentNames, workflowFiles } = facts;
-  if (!isRecord4(config)) {
+  if (!isRecord5(config)) {
     return ["`config.yaml` must be a YAML mapping."];
   }
   for (const key of unknownKeys(config, declaration.schema, "").sort()) {
@@ -761,7 +856,7 @@ function configProblems(facts) {
   }
   for (const { section, lists } of declaration.alternatives) {
     const value = config[section];
-    if (!isRecord4(value) || value.your_workflow === undefined)
+    if (!isRecord5(value) || value.your_workflow === undefined)
       continue;
     const declared = lists.filter((list) => value[list] !== undefined);
     if (declared.length === 0)
@@ -769,16 +864,27 @@ function configProblems(facts) {
     const named = declared.map((list) => `\`${list}\``).join(" and ");
     problems.push(`\`${section}\` sets ${named} and \`your_workflow\`. They are alternatives: \`your_workflow\` ` + `dispatches a workflow of your own and nothing reads ${named}. Remove whichever you did not mean.`);
   }
-  const merge = isRecord4(config.merge) ? config.merge : {};
+  const merge = isRecord5(config.merge) ? config.merge : {};
   problems.push(...resolveMergeGates(merge.gates, declaration.entryKeys.gates).problems);
   problems.push(...resolveDeployJobs(config.deploy, declaration.entryKeys.deploy).problems);
-  problems.push(...resolveChecks(config.checks, declaration.entryKeys.checks).problems);
-  const tools = isRecord4(config.tools) ? config.tools : {};
+  const checks = resolveChecks(config.checks, declaration.entryKeys.checks);
+  problems.push(...checks.problems);
+  const environment = isRecord5(config.environment) ? config.environment : {};
+  const declaredExtras = resolveExtras(environment.extras);
+  problems.push(...declaredExtras.problems);
+  for (const job of checks.jobs) {
+    for (const name of job.extras ?? []) {
+      if (!Object.hasOwn(declaredExtras.extras, name)) {
+        problems.push(`\`checks.jobs\` entry '${job.name}' names extra '${name}', which \`environment.extras\` does not declare.`);
+      }
+    }
+  }
+  const tools = isRecord5(config.tools) ? config.tools : {};
   problems.push(...resolveDeclaredSecrets(tools.secrets, TOOL_SECRETS).problems);
   if (agentNames.length === 0) {
     problems.push("No agent definitions were found. `.github/atomaton/agent-definitions/*.md` is empty or missing.");
   }
-  const agents = isRecord4(config.agents) ? config.agents : {};
+  const agents = isRecord5(config.agents) ? config.agents : {};
   for (const { key, also } of declaration.requiredAgents) {
     const value = agents[key];
     if (typeof value !== "string" || value.trim() === "") {
@@ -800,21 +906,13 @@ function configProblems(facts) {
       continue;
     problems.push(`\`${rule.path}\` is '${String(value)}', which is not a ${rule.noun}. ` + `Set ${valueList(rule.values)} (the first is the default).`);
   }
-  const mode = valueAt(config, "update.on_new_release");
-  const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
-  if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
-  }
-  if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
-    problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
-  }
   if (workflowFiles.length > 0) {
     const present = new Set(workflowFiles);
     for (const [section, fallback] of [
       ["checks", DEFAULT_CI_WORKFLOW],
       ["deploy", DEFAULT_CD_WORKFLOW]
     ]) {
-      const named = isRecord4(config[section]) ? config[section].your_workflow : undefined;
+      const named = isRecord5(config[section]) ? config[section].your_workflow : undefined;
       const configured = typeof named === "string" ? named.trim() : "";
       const effective = configured || fallback;
       if (!present.has(effective)) {
@@ -822,8 +920,8 @@ function configProblems(facts) {
       }
     }
   }
-  const chain = isRecord4(config.chain) ? config.chain : {};
-  if (isRecord4(chain.labels)) {
+  const chain = isRecord5(config.chain) ? config.chain : {};
+  if (isRecord5(chain.labels)) {
     for (const [key, value] of Object.entries(chain.labels)) {
       if (typeof value !== "string" || value.trim() === "") {
         problems.push(`\`chain.labels.${key}\` must be a non-empty label name.`);
@@ -901,7 +999,7 @@ function loadConfig() {
     throw new ConfigMissing(read.path);
   if (read.status === "broken")
     throw new Error(`${read.path}: ${read.reason}`);
-  const config = isRecord4(read.config) ? read.config : {};
+  const config = isRecord5(read.config) ? read.config : {};
   const problems = configProblems({
     config: read.config,
     agentNames: agentNamesIn(machineryPath(AGENT_DEFINITIONS_DIR)),
@@ -912,6 +1010,9 @@ function loadConfig() {
   found = problems;
   loaded = { config };
   return config;
+}
+function getExtras() {
+  return resolveExtras(loadConfig().environment?.extras);
 }
 
 // src/entrypoints/machinery/lib/script-ref.ts
@@ -924,7 +1025,15 @@ function defineScript(importMetaUrl) {
 // src/entrypoints/machinery/run-environment-setup.ts
 var ref = defineScript(import.meta.url);
 function main() {
-  const commands = loadConfig().environment?.setup_commands ?? [];
+  const names = JSON.parse(process.env.ATOMATON_EXTRAS || "[]");
+  let extras;
+  try {
+    extras = selectExtras(getExtras().extras, names);
+  } catch (error) {
+    console.error(`::error::${error.message}`);
+    process.exit(1);
+  }
+  const commands = [...loadConfig().environment?.setup_commands ?? [], ...extras.flatMap((extra) => extra.commands)];
   if (commands.length === 0) {
     console.log("No environment.setup_commands configured; skipping.");
     return;

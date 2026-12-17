@@ -4,6 +4,12 @@
 // src/entrypoints/machinery/dispatch-pr-validation.ts
 import { parseArgs } from "util";
 
+// src/domain/work/closed-target.ts
+var TRANSIENT_REJECTION = /HTTP (?:429|5[0-9][0-9])(?![0-9])|rate limit|abuse detection|timeout|timed out|connection reset|unexpected EOF|TLS handshake|context deadline exceeded/i;
+function classifyDispatchRejection(error) {
+  return TRANSIENT_REJECTION.test(error) ? "transient" : "permanent";
+}
+
 // src/adapters/github/gh.ts
 function run(cmd, env) {
   const proc = Bun.spawnSync({
@@ -104,9 +110,6 @@ function splitConcatenatedJson(text) {
   }
   return results;
 }
-function dispatchWorkflow(context, workflow, args = [], log = (m) => console.error(m)) {
-  return dispatchWorkflowAttempt(context, workflow, args, log).ok;
-}
 function dispatchWorkflowAttempt(context, workflow, args = [], log = (m) => console.error(m)) {
   const argv = ["workflow", "run", workflow, ...args];
   const { code, stdout, stderr } = runDispatch(argv);
@@ -117,6 +120,37 @@ function dispatchWorkflowAttempt(context, workflow, args = [], log = (m) => cons
   }
   log(`${context}: dispatched ${workflow}`);
   return { ok: true, error: "" };
+}
+var DISPATCH_RETRY_DELAY_MS = [1000, 2000];
+function dispatchWorkflowRetrying(context, workflow, args, options = {}) {
+  const log = options.log ?? ((message) => console.error(message));
+  const attempts = DISPATCH_RETRY_DELAY_MS.length + 1;
+  for (let attempt = 1;; attempt++) {
+    const call = dispatchWorkflowAttempt(context, workflow, args, options.log);
+    if (call.ok)
+      return { started: true };
+    const rejection = classifyDispatchRejection(call.error);
+    options.onRefused?.({ attempt, rejection, error: call.error });
+    const delay = DISPATCH_RETRY_DELAY_MS[attempt - 1];
+    if (rejection === "permanent" || delay === undefined) {
+      return { started: false, cause: call.error, attempts: attempt, rejection };
+    }
+    log(`${context}: the dispatch was refused transiently (attempt ${attempt} of ${attempts}), waiting ${delay}ms and trying again`);
+    Bun.sleepSync(delay);
+  }
+}
+
+// src/adapters/runner/ops-log.ts
+import { appendFileSync } from "fs";
+var OPS_LOG_PATH = process.env.ATOMATON_OPS_LOG ?? "/tmp/atomaton_ops.log";
+function logOp(op, payload = {}) {
+  const entry = { ts: new Date().toISOString(), op, ...payload };
+  try {
+    appendFileSync(OPS_LOG_PATH, JSON.stringify(entry) + `
+`);
+  } catch (e) {
+    console.error(`[ops-log] WARN: failed to write op log: ${e}`);
+  }
 }
 
 // src/domain/work/agent-name.ts
@@ -440,6 +474,8 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
   return by === undefined || run === undefined ? { supersede: Number(supersede) } : { supersede: Number(supersede), by: Number(by), run: Number(run) };
 }, ({ supersede, by, run }) => by === undefined || run === undefined ? `${supersede}` : `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
+var WAITING_ISSUE_TAG = numericTag("waiting-issue");
+var RESUMED_BY_TAG = numericTag("resumed-by");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
@@ -468,6 +504,7 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
+var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
 var SESSION_UNSAVED_TAG = stringTag("session", "unsaved");
 var PATROL_TAG = stringTag("patrol", "redispatched|escalated");
@@ -510,9 +547,11 @@ var CI_WOULD_BE_WASTED = new Set([
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -614,11 +653,37 @@ var DECLARED_JOB_KEYS = [
   "timeout_minutes"
 ];
 
+// src/domain/delivery/environment-extras.ts
+function readStrings(raw) {
+  if (raw === undefined || raw === null)
+    return [];
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string" || item.trim() === ""))
+    return null;
+  return raw.map((item) => item.trim());
+}
+function resolveExtrasNames(raw, where, problems) {
+  if (raw === undefined || raw === null)
+    return [];
+  const names = readStrings(raw);
+  if (names === null) {
+    problems.push(`${where}: \`extras\` must be an array of extras names.`);
+    return null;
+  }
+  return [...new Set(names)];
+}
+
 // src/domain/delivery/check-jobs.ts
 var CHECKS = {
   where: "checks.jobs",
   secrets: CHECK_JOB_RESERVED,
-  defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
+  defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES,
+  extra: {
+    keys: ["extras"],
+    read: (entry, where, problems) => {
+      const extras = resolveExtrasNames(entry.extras, where, problems);
+      return extras === null ? null : { extras };
+    }
+  }
 };
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
@@ -708,7 +773,7 @@ var DEPLOY_ARMS = {
 var TRIGGERS = Object.keys(DEPLOY_ARMS);
 
 // src/domain/delivery/declared-config.ts
-var NEW_RELEASE_MODES = ["issue", "pr", "pr-agent"];
+var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
@@ -736,7 +801,7 @@ var REQUIRED_AGENT_KEYS = [
 var CONFIG_SCHEMA = {
   children: {
     base_branch: null,
-    environment: { children: { setup_commands: null, max_reloads: null } },
+    environment: { children: { setup_commands: null, extras: null, max_reloads: null } },
     checks: {
       children: {
         jobs: null,
@@ -760,7 +825,7 @@ var CONFIG_SCHEMA = {
       }
     },
     patrol: { children: { mode: null } },
-    agents: { children: { on_config_finding: null, on_update_conflict: null, on_agent_issue: null } },
+    agents: { children: { on_config_finding: null, on_agent_issue: null } },
     tools: {
       children: {
         secrets: null,
@@ -895,13 +960,13 @@ function listComments(repo, number) {
 }
 
 // src/adapters/github/comments.ts
+function commentOn(repo, number, body) {
+  return gh("issue", "comment", String(number), "--repo", repo, "--body", body).code === 0;
+}
 function commentOnDetailed(repo, number, body) {
   const result = gh("issue", "comment", String(number), "--repo", repo, "--body", body);
   return { ...result, ok: result.code === 0 };
 }
-
-// src/adapters/runner/ops-log.ts
-var OPS_LOG_PATH = process.env.ATOMATON_OPS_LOG ?? "/tmp/atomaton_ops.log";
 // src/adapters/actions/workflow-change-notice.ts
 function log(message) {
   console.error(`[atomaton-github] ${message}`);
@@ -992,7 +1057,8 @@ function dispatchPrValidation(repo, prNumber, branch, options = {}) {
     log3(`dispatchPrValidation: PR #${prNumber} at ${options.head.slice(0, 7)} is already being validated, ` + "so no second run was started");
     return true;
   }
-  return dispatchWorkflow(`dispatchPrValidation: validating PR #${prNumber}`, PR_VALIDATION_WORKFLOW, [
+  const context = `dispatchPrValidation: validating PR #${prNumber}`;
+  const result = dispatchWorkflowRetrying(context, PR_VALIDATION_WORKFLOW, [
     "--repo",
     repo,
     "-f",
@@ -1003,7 +1069,27 @@ function dispatchPrValidation(repo, prNumber, branch, options = {}) {
     `asked_by_person=${options.askedByPerson === true ? "true" : "false"}`,
     "-f",
     `ask=${options.ask ?? ""}`
-  ], log3);
+  ], {
+    log: log3,
+    onRefused: ({ attempt, rejection, error }) => logOp("dispatch-validation-attempt", { number: prNumber, head: options.head, attempt, rejection, error })
+  });
+  if (result.started)
+    return true;
+  options.onRefused?.(result.cause);
+  const body = withLLMContext("exclude", [
+    ...options.head === undefined ? [] : [VALIDATION_REFUSED_TAG.write(options.head)],
+    "",
+    `Atomaton: GitHub refused to start CI for this pull request (${result.rejection}, ${result.attempts} attempt(s)). ` + `Started by: ${context}.`,
+    "",
+    "```text",
+    result.cause.replaceAll("```", "'''"),
+    "```"
+  ].join(`
+`));
+  if (!commentOn(repo, prNumber, body)) {
+    log3(`${context}: WARN the refusal could not be recorded on the pull request`);
+  }
+  return false;
 }
 function validationAlreadyRunning(repo, prNumber, head) {
   const holdAt = holdAnnouncing(repo, prNumber, head);

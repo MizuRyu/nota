@@ -6,7 +6,7 @@
 # commands in .github/atomaton/config.yaml, under `checks` or `deploy`. That
 # file is yours, it survives upgrades, and an
 # agent can write it -- GitHub refuses to let one write a workflow.
-# See docs/pipeline/overview.md, "The pipeline as commands".
+# See docs/how-to/set-up-ci-and-deploy.md.
 #
 # Upstream: https://github.com/yuma-seno/atomaton
 
@@ -23,7 +23,7 @@ permissions:
   checks: read
 jobs:
   parse:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     outputs:
       parent_issue: ${{ steps.parse-metadata.outputs.parent_number }}
@@ -45,7 +45,7 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/parse-pr-metadata.ts"
   resolve-parent:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     outputs:
       parent_issue: ${{ steps.resolve.outputs.parent_issue }}
@@ -72,7 +72,7 @@ jobs:
           PARENT=$(bun run "./.github/atomaton-runtime/scripts/resolve-orchestrator-parent.ts" --repo "${REPO}" --sub "${SUB}")
           echo "parent_issue=${PARENT}" >> "$GITHUB_OUTPUT"
   notify-parent:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     if: (github.event.pull_request.merged == true) && (needs.resolve-parent.outputs.parent_issue != '')
     needs:
@@ -93,7 +93,7 @@ jobs:
             "<!-- atomaton:llm-context=exclude -->
           PR #${PR_NUMBER} merged: ${PR_TITLE} (${PR_URL})"
   reinvoke-origin-agent:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     outputs:
       reinvoked: ${{ steps.reinvoke.outputs.reinvoked }}
@@ -120,7 +120,7 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/dispatch-post-merge.ts"
   aggregate-sub-issues:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
@@ -148,7 +148,7 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/aggregate-sub-issues.ts" --repo "${OWNER}/${REPO}" --parent "${PARENT}" --closed-num "${CLOSED_NUM}"
   notify-rejected:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
@@ -178,7 +178,7 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/notify-pr-rejected.ts"
   stop-run:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     steps:
       - name: Checkout the default branch, whose machinery this is
@@ -199,7 +199,7 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/stop-on-pr-close.ts" --number "${PR_NUMBER}" --merged "${MERGED}"
   strip-turn-labels:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     steps:
       - name: Checkout the default branch, whose machinery this is
