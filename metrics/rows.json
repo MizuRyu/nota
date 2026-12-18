@@ -2956,7 +2956,7 @@
   {
     "path": "sessions/pr-66/reviewer.json",
     "agent": "reviewer",
-    "messages": 31,
+    "messages": 33,
     "calls": 11,
     "failed": 0,
     "refused": 0,
@@ -2992,6 +2992,17 @@
             "get_pr": 1
           }
         },
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-18T15:10:04Z",
+        "ended": "2026-12-18T15:10:10Z",
+        "seconds": 6,
+        "ended_because": "completed",
+        "messages": 33,
+        "compactions": 0,
+        "iterations": 2,
+        "server_calls": {},
         "loop_recoveries": 0
       }
     ]
