@@ -8,9 +8,11 @@ import { parseArgs } from "util";
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -82,15 +84,70 @@ function agentBudget(deadlineAt, now, minBudgetSecs) {
 
 // src/entrypoints/machinery/lib/atoma-launch.ts
 import { spawn, spawnSync } from "child_process";
-import { closeSync, openSync, writeSync } from "fs";
+import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "fs";
 import { join } from "path";
+
+// src/domain/work/session.ts
+function parseSession(raw) {
+  if (raw === undefined)
+    return;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return;
+  }
+}
+function lastAssistantMessage(session) {
+  const messages = session?.messages ?? [];
+  for (let i = messages.length - 1;i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message?.role === "assistant")
+      return message;
+  }
+  return;
+}
+function lastTurnText(session, from, previous) {
+  const messages = session?.messages ?? [];
+  const compacted = messages.length < from;
+  if (compacted)
+    from = 0;
+  const last = lastAssistantMessage(session);
+  if (last === undefined || messages.indexOf(last) < from)
+    return;
+  const content = last.content;
+  const calls = last.tool_calls;
+  if (Array.isArray(calls) && calls.length > 0)
+    return;
+  if (typeof content !== "string" || content.trim() === "")
+    return;
+  return compacted && content === previous ? undefined : content;
+}
+
+// src/entrypoints/machinery/lib/atoma-launch.ts
 var LAUNCH_HEADROOM_SECS = 180;
 var TIMED_OUT = 124;
 var KILL_GRACE_SECS = 10;
 function launchCeilingSecs(budgetSecs) {
   return budgetSecs + LAUNCH_HEADROOM_SECS;
 }
+function sessionMessageCount(path) {
+  try {
+    return parseSession(readFileSync(path, "utf8"))?.messages?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+function sessionLastReply(path) {
+  try {
+    const content = lastAssistantMessage(parseSession(readFileSync(path, "utf8")))?.content;
+    return typeof content === "string" ? content : undefined;
+  } catch {
+    return;
+  }
+}
 async function launchAtoma(opts) {
+  const boundary = sessionMessageCount(opts.session);
+  const previousReply = sessionLastReply(opts.session);
   const argv = [
     "sudo",
     "-n",
@@ -120,10 +177,9 @@ async function launchAtoma(opts) {
     "--tools-file",
     opts.toolsFile
   ];
-  return runBounded(argv, {
+  const status = await runBounded(argv, {
     ceilingSecs: launchCeilingSecs(opts.budgetSecs),
     killGraceSecs: KILL_GRACE_SECS,
-    outFile: opts.outFile,
     logsFile: opts.logsFile,
     appendLogs: opts.appendLogs,
     mirror: (chunk) => {
@@ -131,14 +187,21 @@ async function launchAtoma(opts) {
     },
     stop: stopProcess
   });
+  let text = "";
+  try {
+    text = lastTurnText(parseSession(readFileSync(opts.session, "utf8")), boundary, previousReply) ?? "";
+  } catch {}
+  writeFileSync(opts.outFile, text);
+  return status;
 }
 async function runBounded(argv, bounds) {
-  const outFd = openSync(bounds.outFile, "w");
   const logsFd = openSync(bounds.logsFile, bounds.appendLogs ? "a" : "w");
+  const outFd = bounds.outFile === undefined ? logsFd : openSync(bounds.outFile, "w");
   try {
     return await watchChild(argv, bounds, outFd, logsFd);
   } finally {
-    closeSync(outFd);
+    if (outFd !== logsFd)
+      closeSync(outFd);
     closeSync(logsFd);
   }
 }

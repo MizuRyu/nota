@@ -15,7 +15,77 @@ function actorOfUserType(type) {
   return actorFrom((type ?? "").trim().toLowerCase() === "bot");
 }
 
+// src/domain/delivery/api-usage.ts
+var VALUE_FLAGS = new Set([
+  "-X",
+  "--method",
+  "-f",
+  "--raw-field",
+  "-F",
+  "--field",
+  "-H",
+  "--header",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "-R",
+  "--repo",
+  "--cache",
+  "--hostname"
+]);
+function endpointKey(args) {
+  const positional = [];
+  for (let i = 0;i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith("-")) {
+      if (VALUE_FLAGS.has(arg))
+        i++;
+      continue;
+    }
+    positional.push(arg);
+  }
+  if (positional[0] !== "api")
+    return positional.slice(0, 2).join(" ") || "(none)";
+  const path = (positional[1] ?? "(none)").split(/[?#]/)[0].replace(/^\//, "");
+  return `api ${path.replace(/^repos\/[^/]+\/[^/]+/, "repos/:repo").replace(/\/\d+(?=\/|$)/g, "/:n")}`;
+}
+
+class CallCounter {
+  counts = new Map;
+  record(args) {
+    const key = endpointKey(args);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+  }
+  get total() {
+    let sum = 0;
+    for (const n of this.counts.values())
+      sum += n;
+    return sum;
+  }
+  summary() {
+    if (this.total === 0)
+      return "";
+    const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+  }
+}
+
 // src/adapters/github/gh.ts
+var calls = new CallCounter;
+var exitHookRegistered = false;
+function countCall(args) {
+  if (!exitHookRegistered) {
+    exitHookRegistered = true;
+    process.on("exit", () => {
+      const line = calls.summary();
+      if (line !== "")
+        console.error(line);
+    });
+  }
+  calls.record(args);
+}
 function run(cmd, env) {
   const proc = Bun.spawnSync({
     cmd,
@@ -47,6 +117,7 @@ function refuseDispatch(args) {
 }
 function runGh(args, env) {
   refuseDispatch(args);
+  countCall(args);
   return run([...ghCommand(), ...args], env);
 }
 function splitConcatenatedJson(text) {
@@ -294,6 +365,8 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
   return by === undefined || run === undefined ? { supersede: Number(supersede) } : { supersede: Number(supersede), by: Number(by), run: Number(run) };
 }, ({ supersede, by, run }) => by === undefined || run === undefined ? `${supersede}` : `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
+var WAITING_ISSUE_TAG = numericTag("waiting-issue");
+var RESUMED_BY_TAG = numericTag("resumed-by");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
@@ -322,6 +395,7 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
+var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
 var SESSION_UNSAVED_TAG = stringTag("session", "unsaved");
 var PATROL_TAG = stringTag("patrol", "redispatched|escalated");
@@ -339,9 +413,11 @@ import { fileURLToPath } from "url";
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -374,13 +450,39 @@ function stopRequested(comments, since) {
     return Number.isNaN(at) || at > since.getTime();
   });
 }
-function stopRequestedSince(repo, number, since) {
+function stopRequestedSince(repo, number, since, memory = {}) {
+  const url = `repos/${repo}/issues/${number}/comments?per_page=100&since=${encodeURIComponent(since.toISOString())}`;
   try {
-    const comments = ghPaginated("api", `repos/${repo}/issues/${number}/comments?per_page=100&since=${encodeURIComponent(since.toISOString())}`);
-    return stopRequested(comments, since);
+    const conditional = memory.etag === undefined ? [] : ["-H", `If-None-Match: ${memory.etag}`];
+    const { stdout } = gh("api", "-i", ...conditional, url);
+    const response = parseHttpResponse(stdout);
+    if (response === null)
+      return false;
+    if (response.status === 304)
+      return false;
+    if (response.status !== 200)
+      return false;
+    const page = JSON.parse(response.body);
+    if (page.length >= 100) {
+      delete memory.etag;
+      return stopRequested(ghPaginated("api", url), since);
+    }
+    if (response.etag !== undefined)
+      memory.etag = response.etag;
+    return stopRequested(page, since);
   } catch {
     return false;
   }
+}
+function parseHttpResponse(output) {
+  const split = output.search(/\r?\n\r?\n/);
+  const head = split === -1 ? output : output.slice(0, split);
+  const body = split === -1 ? "" : output.slice(split).trim();
+  const status = /^HTTP\/\S+\s+(\d{3})/.exec(head)?.[1];
+  if (status === undefined)
+    return null;
+  const etag = /^etag:\s*(.+?)\s*$/im.exec(head)?.[1];
+  return { status: Number(status), ...etag === undefined ? {} : { etag }, body };
 }
 async function main() {
   const { values } = parseArgs({
@@ -400,9 +502,10 @@ async function main() {
   const since = new Date(values.since);
   const intervalMs = (Number(values["interval-seconds"]) || DEFAULT_INTERVAL_SECONDS) * 1000;
   console.error(`Watching #${values.number} for a stop request since ${since.toISOString()}`);
+  const memory = {};
   for (;; ) {
     await Bun.sleep(intervalMs);
-    if (!stopRequestedSince(repo, String(values.number), since))
+    if (!stopRequestedSince(repo, String(values.number), since, memory))
       continue;
     writeFileSync(values["stop-file"], `stop requested on #${values.number}
 `);
@@ -413,6 +516,7 @@ async function main() {
 if (import.meta.main)
   await main();
 export {
+  parseHttpResponse,
   ref,
   stopRequested,
   stopRequestedSince

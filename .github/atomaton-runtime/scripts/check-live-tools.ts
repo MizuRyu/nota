@@ -57,11 +57,14 @@ function serverNamesOf(tools) {
   return Object.keys(tools).filter((name) => name !== "hooks" && name !== "watch");
 }
 function requestedServersIn(agentText) {
+  return frontmatterListIn(agentText, "mcp_servers");
+}
+function frontmatterListIn(agentText, key) {
   const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(agentText);
   if (!block)
     return [];
   const lines = (block[1] ?? "").split(/\r?\n/);
-  const at = lines.findIndex((line) => /^mcp_servers:\s*$/.test(line));
+  const at = lines.findIndex((line) => line.trimEnd() === `${key}:`);
   if (at === -1)
     return [];
   const names = [];
@@ -161,9 +164,11 @@ var EXACT_DELEGATE_TOOL_SETS = [
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;

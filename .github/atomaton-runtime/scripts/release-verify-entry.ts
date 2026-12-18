@@ -2,17 +2,19 @@
 // @bun
 
 // src/entrypoints/machinery/release-verify-entry.ts
-import { existsSync as existsSync2, readFileSync as readFileSync3, writeFileSync } from "fs";
-import { join as join2 } from "path";
+import { existsSync as existsSync2, mkdirSync, readFileSync as readFileSync3, writeFileSync } from "fs";
+import { dirname, join as join2, relative, resolve } from "path";
 import { parseArgs } from "util";
 
 // src/domain/machinery/machinery-layout.ts
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -30,7 +32,77 @@ import { existsSync, mkdtempSync, readFileSync as readFileSync2, readdirSync, rm
 import { tmpdir } from "os";
 import { join } from "path";
 
+// src/domain/delivery/api-usage.ts
+var VALUE_FLAGS = new Set([
+  "-X",
+  "--method",
+  "-f",
+  "--raw-field",
+  "-F",
+  "--field",
+  "-H",
+  "--header",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "-R",
+  "--repo",
+  "--cache",
+  "--hostname"
+]);
+function endpointKey(args) {
+  const positional = [];
+  for (let i = 0;i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith("-")) {
+      if (VALUE_FLAGS.has(arg))
+        i++;
+      continue;
+    }
+    positional.push(arg);
+  }
+  if (positional[0] !== "api")
+    return positional.slice(0, 2).join(" ") || "(none)";
+  const path = (positional[1] ?? "(none)").split(/[?#]/)[0].replace(/^\//, "");
+  return `api ${path.replace(/^repos\/[^/]+\/[^/]+/, "repos/:repo").replace(/\/\d+(?=\/|$)/g, "/:n")}`;
+}
+
+class CallCounter {
+  counts = new Map;
+  record(args) {
+    const key = endpointKey(args);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+  }
+  get total() {
+    let sum = 0;
+    for (const n of this.counts.values())
+      sum += n;
+    return sum;
+  }
+  summary() {
+    if (this.total === 0)
+      return "";
+    const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+  }
+}
+
 // src/adapters/github/gh.ts
+var calls = new CallCounter;
+var exitHookRegistered = false;
+function countCall(args) {
+  if (!exitHookRegistered) {
+    exitHookRegistered = true;
+    process.on("exit", () => {
+      const line = calls.summary();
+      if (line !== "")
+        console.error(line);
+    });
+  }
+  calls.record(args);
+}
 function run(cmd, env) {
   const proc = Bun.spawnSync({
     cmd,
@@ -62,6 +134,7 @@ function refuseDispatch(args) {
 }
 function runGh(args, env) {
   refuseDispatch(args);
+  countCall(args);
   return run([...ghCommand(), ...args], env);
 }
 function ghRead(...args) {
@@ -260,17 +333,30 @@ function verificationEntry(root, release = releaseFiles) {
   if (!assets.files.files.has(named)) {
     return { why: `${claimed.version}'s release names ${named} as its verification entry and its asset does not carry it` };
   }
-  return { entry: named };
+  return { entry: named, files: assets.files };
+}
+function extractRelease(files, dir) {
+  const target = resolve(dir);
+  for (const [path, content] of files.files) {
+    if (path !== RELEASE_MANIFEST && !path.startsWith(`${RUNTIME_ROOT}/`))
+      continue;
+    const to = resolve(target, path);
+    if (relative(target, to).startsWith(".."))
+      continue;
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, content);
+  }
 }
 function main() {
   const { values } = parseArgs({
     args: Bun.argv.slice(2),
-    options: { root: { type: "string" }, entry: { type: "string" } }
+    options: { root: { type: "string" }, entry: { type: "string" }, dir: { type: "string" } }
   });
   const root = values.root?.trim() ?? "";
   const out = values.entry?.trim() ?? "";
-  if (!root || !out) {
-    console.error("usage: release-verify-entry.ts --root <tree> --entry <file>");
+  const dir = values.dir?.trim() ?? "";
+  if (!root || !out || !dir) {
+    console.error("usage: release-verify-entry.ts --root <tree> --entry <file> --dir <directory>");
     process.exit(1);
   }
   const answered = verificationEntry(root);
@@ -278,6 +364,7 @@ function main() {
     console.error(`[atomaton-release-verify-entry] no verification entry: ${answered.why}`);
     process.exit(1);
   }
+  extractRelease(answered.files, dir);
   writeFileSync(out, `${answered.entry}
 `);
   console.log(`[atomaton-release-verify-entry] the release names ${answered.entry} as its verification entry`);
@@ -285,6 +372,7 @@ function main() {
 if (import.meta.main)
   main();
 export {
+  extractRelease,
   ref,
   verificationEntry
 };

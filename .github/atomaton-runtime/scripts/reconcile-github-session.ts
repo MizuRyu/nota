@@ -14,9 +14,11 @@ import { fileURLToPath } from "url";
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -70,7 +72,77 @@ function actorOfUserType(type) {
   return actorFrom((type ?? "").trim().toLowerCase() === "bot");
 }
 
+// src/domain/delivery/api-usage.ts
+var VALUE_FLAGS = new Set([
+  "-X",
+  "--method",
+  "-f",
+  "--raw-field",
+  "-F",
+  "--field",
+  "-H",
+  "--header",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "-R",
+  "--repo",
+  "--cache",
+  "--hostname"
+]);
+function endpointKey(args) {
+  const positional = [];
+  for (let i = 0;i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith("-")) {
+      if (VALUE_FLAGS.has(arg))
+        i++;
+      continue;
+    }
+    positional.push(arg);
+  }
+  if (positional[0] !== "api")
+    return positional.slice(0, 2).join(" ") || "(none)";
+  const path = (positional[1] ?? "(none)").split(/[?#]/)[0].replace(/^\//, "");
+  return `api ${path.replace(/^repos\/[^/]+\/[^/]+/, "repos/:repo").replace(/\/\d+(?=\/|$)/g, "/:n")}`;
+}
+
+class CallCounter {
+  counts = new Map;
+  record(args) {
+    const key = endpointKey(args);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+  }
+  get total() {
+    let sum = 0;
+    for (const n of this.counts.values())
+      sum += n;
+    return sum;
+  }
+  summary() {
+    if (this.total === 0)
+      return "";
+    const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+  }
+}
+
 // src/adapters/github/gh.ts
+var calls = new CallCounter;
+var exitHookRegistered = false;
+function countCall(args) {
+  if (!exitHookRegistered) {
+    exitHookRegistered = true;
+    process.on("exit", () => {
+      const line = calls.summary();
+      if (line !== "")
+        console.error(line);
+    });
+  }
+  calls.record(args);
+}
 function ghCommand() {
   const fake = (process.env.ATOMATON_FAKE_GH ?? "").trim();
   return fake ? [process.execPath, fake] : ["gh"];
@@ -86,6 +158,7 @@ function refuseDispatch(args) {
 }
 function ghBytes(...args) {
   refuseDispatch(args);
+  countCall(args);
   const proc = Bun.spawnSync({ cmd: [...ghCommand(), ...args], stdout: "pipe", stderr: "pipe" });
   return { code: proc.exitCode ?? 1, bytes: proc.stdout ?? new Uint8Array };
 }
@@ -108,7 +181,7 @@ function sniffMimeType(bytes) {
   }
   return "";
 }
-function extractImageUrls(body) {
+function extractImageUrls(body, max = MAX_IMAGES) {
   const urls = [];
   for (const pattern of [IMAGE_MARKDOWN, IMAGE_HTML]) {
     pattern.lastIndex = 0;
@@ -118,7 +191,7 @@ function extractImageUrls(body) {
         urls.push(url);
     }
   }
-  return urls.slice(0, MAX_IMAGES);
+  return urls.slice(0, Math.min(max, MAX_IMAGES));
 }
 function fetchImageBlock(url) {
   const { code, bytes } = ghBytes("api", url, "--method", "GET", "--header", "Accept: application/vnd.github.raw");
@@ -132,8 +205,8 @@ function fetchImageBlock(url) {
     return;
   return { type: "image", data, mimeType };
 }
-function contentWithImages(text) {
-  const urls = extractImageUrls(text);
+function contentWithImages(text, max = MAX_IMAGES) {
+  const urls = extractImageUrls(text, max);
   if (urls.length === 0)
     return text;
   const images = urls.map(fetchImageBlock).filter((block) => block !== undefined);
@@ -142,7 +215,55 @@ function contentWithImages(text) {
   return [{ type: "text", text }, ...images];
 }
 
+// src/entrypoints/machinery/lib/rebuild-budget.ts
+var NEWEST_COMMENTS_KEPT = 5;
+var CHARS_PER_TOKEN = 3;
+function budgetChars(contextLimitTokens) {
+  return Math.floor(contextLimitTokens / 3 * CHARS_PER_TOKEN);
+}
+var COMMENT_TYPES = new Set(["issue_comment", "pr_comment", "pr_review", "pr_review_comment"]);
+var byAge = (a, b) => a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0;
+function mustKeep(events) {
+  const keep = new Set;
+  if (events.length === 0)
+    return keep;
+  keep.add(events[0]);
+  const prs = events.filter((e) => e.event_type === "pr_opened");
+  const current = events[0].event_type === "pr_opened" ? events[0] : [...prs].sort(byAge).at(-1);
+  if (current)
+    keep.add(current);
+  for (const e of events.filter((e) => COMMENT_TYPES.has(e.event_type)).sort(byAge).slice(-NEWEST_COMMENTS_KEPT))
+    keep.add(e);
+  return keep;
+}
+function fitToBudget(events, budget) {
+  let total = events.reduce((n, e) => n + e.content.length, 0);
+  const keep = mustKeep(events);
+  const droppable = events.filter((e) => !keep.has(e)).sort(byAge);
+  const dropOrder = [...droppable.filter((e) => e.event_type !== "pr_diff"), ...droppable.filter((e) => e.event_type === "pr_diff")];
+  const omitted = new Set;
+  for (const e of dropOrder) {
+    if (total <= budget)
+      break;
+    omitted.add(e);
+    total -= e.content.length;
+  }
+  return { kept: events.filter((e) => !omitted.has(e)), omitted: events.filter((e) => omitted.has(e)) };
+}
+function omissionNote(omitted, repo, threadNumber) {
+  const urls = [];
+  if (repo && threadNumber)
+    urls.push(`https://github.com/${repo}/issues/${threadNumber}`);
+  const prs = new Set(omitted.map((e) => /^pr-(\d+)/.exec(String(e.id))?.[1]).filter((n) => n !== undefined));
+  if (repo)
+    for (const n of prs)
+      urls.push(`https://github.com/${repo}/pull/${n}`);
+  const where = urls.length > 0 ? ` ${urls.join(" ")}` : "";
+  return `[${omitted.length} older GitHub events omitted to fit the context budget. Read them with the github tools:${where}]`;
+}
+
 // src/entrypoints/machinery/reconcile-github-session.ts
+var REBUILD_MAX_IMAGES = 8;
 var ref = defineScript(import.meta.url);
 var GITHUB_CONTEXT_LAYER = "github-context";
 function githubEventKey(message) {
@@ -259,10 +380,16 @@ function agentReadsImages(agentDefPath) {
     return false;
   return /^vision:\s*true\s*$/m.test(readFileSync(agentDefPath, "utf8"));
 }
-function eventToUserMessage(event, vision) {
+function contextLimitOf(agentDefPath) {
+  if (!agentDefPath || !existsSync(agentDefPath))
+    return;
+  const n = /^context_limit:\s*(\d+)\s*$/m.exec(readFileSync(agentDefPath, "utf8"))?.[1];
+  return n === undefined ? undefined : Number(n);
+}
+function eventToUserMessage(event, content) {
   return {
     role: "user",
-    content: vision ? contentWithImages(event.content) : event.content,
+    content,
     atoma_metadata: {
       source: "github",
       layer: GITHUB_CONTEXT_LAYER,
@@ -289,12 +416,48 @@ function snapshotHashForEvents(events) {
 function previousSnapshotHash(session) {
   return session.metadata?.github_context?.snapshot_hash;
 }
+function threadNumberOf(event) {
+  const n = /#(\d+)/.exec(event?.content.split(`
+`, 1)[0] ?? "")?.[1];
+  return n === undefined ? undefined : Number(n);
+}
 function reconcileGithubSession(session, events, agentName, options = {}) {
   const ownCommentIds = buildOwnCommentIds(session, agentName);
   const filteredEvents = filterEventsForAgent(events, agentName, ownCommentIds);
   const currentHash = snapshotHashForEvents(filteredEvents);
   const previousHash = previousSnapshotHash(session);
-  const contextMessages = filteredEvents.map((event) => eventToUserMessage(event, options.vision ?? false));
+  const persisted = session.metadata?.github_context?.version === 1;
+  const rebuilding = !persisted;
+  let shown = filteredEvents;
+  let omittedKeys = session.metadata?.github_context?.omitted_event_keys ?? [];
+  let omittedNote = session.metadata?.github_context?.omitted_note;
+  if (rebuilding && options.contextLimit !== undefined) {
+    const { kept, omitted } = fitToBudget(filteredEvents, budgetChars(options.contextLimit));
+    shown = kept;
+    omittedKeys = omitted.map(githubEventKeyFromEvent);
+    omittedNote = omitted.length > 0 ? omissionNote(omitted, options.repo, threadNumberOf(filteredEvents[0])) : undefined;
+  } else if (omittedKeys.length > 0) {
+    const gone = new Set(omittedKeys);
+    shown = filteredEvents.filter((event) => !gone.has(githubEventKeyFromEvent(event)));
+  }
+  const fetchImages = options.imageContent ?? contentWithImages;
+  const contents = new Map;
+  let imagesLeft = REBUILD_MAX_IMAGES;
+  const newestFirst = [...shown].sort((a, b) => a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0);
+  for (const event of newestFirst) {
+    const text = event === shown[0] && omittedNote !== undefined ? `${event.content}
+
+${omittedNote}` : event.content;
+    if (!options.vision || rebuilding && imagesLeft <= 0) {
+      contents.set(event, text);
+      continue;
+    }
+    const content = fetchImages(text, rebuilding ? imagesLeft : undefined);
+    if (rebuilding && Array.isArray(content))
+      imagesLeft -= content.length - 1;
+    contents.set(event, content);
+  }
+  const contextMessages = shown.map((event) => eventToUserMessage(event, contents.get(event)));
   const fetchedEventKeys = new Set(events.map(githubEventKeyFromEvent));
   let changedCount;
   if (previousHash === currentHash)
@@ -311,7 +474,8 @@ function reconcileGithubSession(session, events, agentName, options = {}) {
       version: 1,
       snapshot_hash: currentHash,
       event_count: filteredEvents.length,
-      agent: agentName
+      agent: agentName,
+      ...omittedKeys.length > 0 ? { omitted_event_keys: omittedKeys, omitted_note: omittedNote } : {}
     }
   };
   return {
@@ -341,6 +505,8 @@ function main() {
   const events = JSON.parse(readFileSync(values.events, "utf8"));
   const { mergedSession, changedCount, snapshotHash, eventCount } = reconcileGithubSession(session, events, values["agent-name"], {
     vision: agentReadsImages(values["agent-def"]),
+    contextLimit: contextLimitOf(values["agent-def"]),
+    repo: process.env.GITHUB_REPOSITORY,
     complete: values["context-complete"] === "true"
   });
   writeFileSync(values.out, JSON.stringify(mergedSession, null, 2) + `
@@ -357,6 +523,7 @@ if (import.meta.main)
   main();
 export {
   agentReadsImages,
+  contextLimitOf,
   mergeGithubContext,
   reconcileGithubSession,
   ref
