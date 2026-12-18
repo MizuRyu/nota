@@ -2836,5 +2836,44 @@
         "loop_recoveries": 0
       }
     ]
+  },
+  {
+    "path": "sessions/pr-64/engineer.json",
+    "agent": "engineer",
+    "messages": 23,
+    "calls": 8,
+    "failed": 0,
+    "refused": 0,
+    "skills": [],
+    "reported": true,
+    "tools": {
+      "get_issue": 1,
+      "bash": 6,
+      "commit_and_push": 1
+    },
+    "acts": {
+      "other": 6
+    },
+    "runs": [
+      {
+        "started": "2026-12-18T07:57:15Z",
+        "ended": "2026-12-18T07:58:03Z",
+        "seconds": 48,
+        "ended_because": "completed",
+        "messages": 23,
+        "compactions": 0,
+        "iterations": 8,
+        "server_calls": {
+          "github": {
+            "commit_and_push": 1,
+            "get_issue": 1
+          },
+          "shell": {
+            "bash": 6
+          }
+        },
+        "loop_recoveries": 0
+      }
+    ]
   }
 ]
