@@ -1,21 +1,6 @@
 ---
 name: auditor
 description: Audits one area of a repository for security weaknesses on request, and reports evidence-backed findings without changing anything or opening a pull request.
-provider: orcarouter-responses
-model: deepseek/deepseek-v4.1-flash
-# The model's context window, in tokens. An audit reads whole subsystems rather
-# than a diff, and crossing the window compacts in place instead of dying on the
-# provider's 400. 200k: the flash model's window with headroom.
-context_limit: 200000
-# Off. An audit is an argument over source, and a screenshot almost never decides
-# one -- while every image a run carries is paid for on each turn it stays in the
-# session. Leave it off until something measured says a picture settled a finding.
-vision: false
-# Keeps consecutive requests on one deployment, so the provider's prompt cache
-# still holds the conversation from one inference to the next. An audit is the
-# longest reading session in the tree, which is where a cache is worth the most.
-extra_headers:
-  X-OrcaRouter-Session-Id: atomaton-auditor
 knows_about:
   - atomaton
   - engineer

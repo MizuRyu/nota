@@ -1,27 +1,6 @@
 ---
 name: delegate_readonly_large
 description: The same reading as `delegate_readonly`, on a model with no per-request cap. Started by the `delegate_readonly_large` tool, never by a person.
-# `delegate_readonly/agent.md` with the `provider` and `model` lines substituted,
-# which is the whole of the difference between them. See `delegate_large/agent.md`
-# for why a free variant can work where a top-level free agent cannot.
-#
-# Of the two free siblings this is the one more likely to be refused: the task it is
-# given is usually a diff or a stretch of source, which is exactly the shape of
-# context the tier measures. A caller refused here should narrow the task rather
-# than reach for this one — this one pays full price for every token of the same
-# reading.
-provider: orcarouter
-model: z-ai/glm-5.3-flash
-# The same context budget the main agents declare (atoma#12): a large read is the
-# one that grows past a small window, so this sub-run compacts in place rather
-# than dying on the provider's 400.
-context_limit: 200000
-vision: false
-# Keeps consecutive requests on one deployment, so the provider's prompt cache still
-# holds the conversation. See `delegate/agent.md` — and as there, this name belongs to
-# the provider on the two lines above and goes with them.
-extra_headers:
-  X-OrcaRouter-Session-Id: atomaton-delegate-readonly-large
 knows_about: []
 mcp_servers:
   # The read-only half of the pair. `files_readonly` is the same program as `files`

@@ -1,29 +1,6 @@
 ---
 name: reviewer
 description: Reviews one pull request for concrete merge-blocking defects and applies the configured merge policy.
-provider: orcarouter-responses
-model: deepseek/deepseek-v4.1-flash
-# The model's context window, in tokens (atoma#12). A review reads a large diff plus
-# the conversation; crossing it compacts in place rather than dying on the
-# provider's 400. 200k: the flash model's window with headroom.
-context_limit: 200000
-# The agent meant to look at screens: a tool that returns a screenshot reaches
-# this one as a picture. No longer a dedicated vision-language model -- the one
-# that was, qwen3-vl-235b, speaks no Responses at all, and Responses is the only
-# dialect that can carry an image back out of a tool result. A general model that
-# reads images beats a specialist that cannot be reached.
-vision: true
-# Keeps this agent's requests on one deployment, so the provider's prompt cache
-# still holds the conversation from one inference to the next. Without it, a run
-# was measured alternating between a 98% hit and a fall back to the shared prefix.
-#
-# One value for the agent rather than one per conversation: what matters is that
-# consecutive requests land together, and a cache is keyed by content, so two
-# conversations sharing a deployment do not read each other's.
-#
-# Only this agent carries it, so the others are what it is measured against.
-extra_headers:
-  X-OrcaRouter-Session-Id: atomaton-reviewer
 knows_about:
   - engineer
   - atomaton

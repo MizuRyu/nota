@@ -1,33 +1,6 @@
 ---
 name: architect
 description: Decides how to build something when the answer is not derivable without a second opinion — one outcome that would move several parts at once, a choice whose alternatives cannot be told apart, a concept the code has no word for yet. Writes the decision down; builds nothing.
-# Chat Completions, not Responses -- this agent's model is declared on the
-# chat-completions dialect, and that is the dialect this definition speaks.
-# `atomaton` is on the same dialect for the same reason; `engineer`,
-# `reviewer` and `auditor` speak Responses. The session header below still pins
-# one deployment, so the prompt cache holds from one inference to the next.
-#
-# anthropic/claude-sonnet-5.5. Its catalogue entry on this provider declares
-# `chat_completions`, so the dialect above is the one it serves. Changing the
-# model later is this one line plus the comment naming what the catalogue
-# declares -- nothing else in the definition moves with it.
-provider: orcarouter
-model: anthropic/claude-sonnet-5.5
-# The model's context window, in tokens (atoma#12). Crossing it compacts in place
-# rather than dying on the provider's 400. 200k, matching the other agents'
-# setting, and the share a run should keep whatever the model's own window is.
-context_limit: 200000
-# No vision. This agent's work is a decision, and a picture changes almost none
-# of them -- while the images a run would carry cost the most expensive model in
-# the tree every turn they stay in the session. Leave it off until something
-# measured says a screenshot decided a design.
-vision: false
-# Keeps consecutive requests on one deployment so the provider's prompt cache
-# still holds the conversation. This agent reads more per decision than any other
-# here, which makes the cache the difference between a decision costing one
-# prefix and costing it again on every turn.
-extra_headers:
-  X-OrcaRouter-Session-Id: atomaton-architect
 knows_about:
   - atomaton
   - engineer
