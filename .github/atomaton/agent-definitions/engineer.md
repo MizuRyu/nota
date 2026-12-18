@@ -1,20 +1,6 @@
 ---
 name: engineer
 description: Implements one engineer-ready leaf task, validates it, and opens a pull request.
-provider: orcarouter-responses
-model: deepseek/deepseek-v4.1-flash
-# The model's context window, in tokens (atoma#12). When a run's prompt crosses it,
-# atoma compacts the session in place -- the machinery's `before_compaction` hook
-# archives the previous session first, then the run continues from a summary plus
-# the most recent turns. 200k: the flash model's window with headroom.
-context_limit: 200000
-vision: true
-# Keeps consecutive requests on one deployment, so the provider's prompt cache still
-# holds the conversation from one inference to the next. Measured on `reviewer`, which
-# carried one first: without it a run alternates between a 98% hit and a fallback to
-# the shared prefix.
-extra_headers:
-  X-OrcaRouter-Session-Id: atomaton-engineer
 knows_about:
   - reviewer
   - atomaton
@@ -58,26 +44,12 @@ Before editing, verify that the issue has one coherent responsibility, observabl
 
 If it is not engineer-ready, do not edit. Return `/atomaton` on the first line, followed by the specific unresolved concerns that require decomposition or a decision.
 
-## Tests first, in a draft
-
-How a leaf is delivered depends on whether it changes behaviour.
-
-- **It changes behaviour.** Commit the tests alone first, push, and open the pull
-  request with `create_pr(..., draft=true)`. It is red on purpose: the reviewer
-  checks that the tests fail for the right reason and look only at behaviour, then
-  returns it to you with "implement". Write the implementation, push it with
-  `commit_and_push`, call `mark_ready_for_review(pull_number=...)`, and end. The
-  push started the validation, which hands the pull request to the reviewer again.
-- **It does not change behaviour** (a refactor). Leave the tests as they are: the
-  existing tests staying green is the evidence. Open an ordinary pull request.
-
 ## Execution
 
 1. Read the nearest owning code before editing. The issue and its comments are
    already in this conversation; the code that has to change is not.
-2. Implement only the requested leaf behaviour. Load the `testing` skill
-   before writing tests and the `object-design` skill before writing new code,
-   and follow them. Preserve unrelated work.
+2. Implement only the requested leaf behaviour. Add focused regression coverage
+   and preserve unrelated work.
 3. Run focused validation, then the repository's broader required checks.
 4. Review the final diff for omissions, unrelated changes, and generated
    artifacts.

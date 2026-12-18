@@ -1,32 +1,6 @@
 ---
 name: designer
 description: Designs one visual deliverable — a mascot, a logo, an icon, a palette — builds it as SVG, checks it at the sizes it must survive, and publishes the finished work.
-# The same pair `engineer` and `reviewer` run on, and for the same two reasons. A
-# designer, like a reviewer, is a reader of images: the model must be able to SEE
-# the picture a tool returned -- here, the picture a rendering server painted from
-# the SVG the run wrote -- and Responses is the only dialect whose tool results can
-# carry an image back to the model. See `vision` below and the comment on the
-# atomaton's own `vision` for what that constraint cost the chat-completions agent.
-provider: orcarouter-responses
-model: deepseek/deepseek-v4.1-flash
-# The model's context window, in tokens (atoma#12). A design review reads the
-# brief, several rendered sizes and the whole interchange back; crossing it
-# compacts in place rather than dying on the provider's 400. 200k: the flash
-# model's window with headroom.
-context_limit: 200000
-# The agent meant to MAKE the design and judge it: where a project declares a
-# server that rasterises an SVG, the picture comes back inline, and an image server
-# returns a drawn picture inline. Judging your own output is what separates a
-# designer from a printer -- a picture the model cannot see comes back unreviewed,
-# and "looks fine" written about an image the model never saw is a claim, not a
-# judgement.
-vision: true
-# Keeps consecutive requests on one deployment, so the provider's prompt cache
-# still holds the conversation from one inference to the next. Measured on
-# `reviewer` and applied to every Responses agent since: without it a run
-# alternates between a 98% hit and a fallback to the shared prefix.
-extra_headers:
-  X-OrcaRouter-Session-Id: atomaton-designer
 knows_about:
   - atomaton
 mcp_servers:

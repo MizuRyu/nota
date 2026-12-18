@@ -1,29 +1,6 @@
 ---
 name: reviewer
 description: Reviews one pull request for concrete merge-blocking defects and applies the configured merge policy.
-provider: orcarouter-responses
-model: deepseek/deepseek-v4.1-flash
-# The model's context window, in tokens (atoma#12). A review reads a large diff plus
-# the conversation; crossing it compacts in place rather than dying on the
-# provider's 400. 200k: the flash model's window with headroom.
-context_limit: 200000
-# The agent meant to look at screens: a tool that returns a screenshot reaches
-# this one as a picture. No longer a dedicated vision-language model -- the one
-# that was, qwen3-vl-235b, speaks no Responses at all, and Responses is the only
-# dialect that can carry an image back out of a tool result. A general model that
-# reads images beats a specialist that cannot be reached.
-vision: true
-# Keeps this agent's requests on one deployment, so the provider's prompt cache
-# still holds the conversation from one inference to the next. Without it, a run
-# was measured alternating between a 98% hit and a fall back to the shared prefix.
-#
-# One value for the agent rather than one per conversation: what matters is that
-# consecutive requests land together, and a cache is keyed by content, so two
-# conversations sharing a deployment do not read each other's.
-#
-# Only this agent carries it, so the others are what it is measured against.
-extra_headers:
-  X-OrcaRouter-Session-Id: atomaton-reviewer
 knows_about:
   - engineer
   - atomaton
@@ -143,12 +120,6 @@ reference — is not a finding. When the file is temporary, the PR cannot be mer
   one; the return to the author above is for the PR whose essential changes
   survive once the temporary files are dropped.
 
-**Tests or new code changed.** Load the `testing` and `object-design` skills and
-check the diff against them: tests that pin implementation rather than behaviour,
-mocks of anything but external services, a flaky-test "fix" that adds a wait, a
-longer timeout, a retry or a looser assertion, and new classes named
-`Controller`/`Service`/`Manager`/`Helper`/`Util` or dependencies pointing outward.
-
 **A security-relevant line changed.** Four shapes, and this is a look rather than an
 audit. A whole-codebase pass is a separate audit, run when somebody asks for one; a
 review that tried to reproduce it here would cost what this gate is not worth paying.
@@ -205,7 +176,6 @@ your comment as it arrived and treat it as the last row.
 | --- | --- | --- |
 | `checks-missing` | a required check has not run on the head commit | report which one and end — you cannot wait for it inside your turn, and retrying the merge does not make it land. End with `/reviewer` as a line of its own: a verdict routes only the call a comment asks for, so that line is what brings you back once the check lands |
 | `checks-pending` | a required check has not finished | the same: report which one and end, with `/reviewer` on a line of its own to be called back on the verdict |
-| `checks-failing` on a **draft** | the author opened it red on purpose, with the tests alone | do not return it as a defect. Read the failing run (`get_workflow_run`, `get_job_log`) and check (a) the tests fail for the right reason — an assertion whose expected value does not match — and not an import or compile error, which is a defect to return; (b) the tests look only at behaviour, not at how the code is written. If both hold, return it to the agent `Opened by` names with "implement": the implementation is what is missing. Do not mark it ready and do not try to merge |
 | `checks-failing` | a real defect | return to the agent the body's `Opened by` line names, with the failing check and its location; never retry the merge hoping it passes |
 | `checks-stale` | the mirror the ruleset reads holds an older verdict than CI's own run of the same name — CI has moved on and the check run the merge is judged by has not | alone, the same as the two rows above: report it and end with `/reviewer` on a line of its own — the re-validation rewrites the mirror, and its verdict routes only what a comment asks for, so that line is what delivers the rewrite to you. Beside `checks-failing`, that row's return still wins |
 | `conflicting`, `behind` | the branch is not current with its base | return to the agent `Opened by` names, to call `merge_base_into_branch` (which brings the base in; `sync_branch` only fast-forwards this branch from its own remote branch) |
@@ -216,4 +186,4 @@ your comment as it arrived and treat it as the last row.
 | `merge-gate` | a condition this project declared in `merge.gates` applies | relay the project's own reason, say it is ready for a person to merge, and never edit `merge.gates` to get past it |
 | `gate-config-invalid` | a declared gate could not be read, so it cannot say yes | report the problem verbatim; the agent `Opened by` names may fix the declaration, but a person merges that fix |
 
-Do not reject for style preference, speculative risk, or unrelated architecture. The exception: in newly written code, a violation of the `object-design` skill and an excessive test as the `testing` skill defines it (one that fails under a behaviour-preserving refactoring) are merge-blocking findings. Do not accept while a known correctness, security, contract, generated-output, or regression-coverage defect remains.
+Do not reject for style preference, speculative risk, or unrelated architecture. Do not accept while a known correctness, security, contract, generated-output, or regression-coverage defect remains.
