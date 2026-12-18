@@ -6,7 +6,7 @@
 # commands in .github/atomaton/config.yaml, under `checks` or `deploy`. That
 # file is yours, it survives upgrades, and an
 # agent can write it -- GitHub refuses to let one write a workflow.
-# See docs/pipeline/overview.md, "The pipeline as commands".
+# See docs/how-to/set-up-ci-and-deploy.md.
 #
 # Upstream: https://github.com/yuma-seno/atomaton
 
@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   patrol:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && (vars.ATOMATON_RUNS_ON_WATCH || vars.ATOMATON_RUNS_ON) || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     steps:
       - name: Checkout the default branch, the tree the patrol reads
@@ -44,3 +44,13 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/patrol-turns.ts" --repo "${REPO}"
+      - name: Warn about runner variables and runs stuck in the queue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ATOMATON_RUNS_ON: ${{ vars.ATOMATON_RUNS_ON }}
+          ATOMATON_RUNS_ON_AGENT: ${{ vars.ATOMATON_RUNS_ON_AGENT }}
+          ATOMATON_RUNS_ON_WATCH: ${{ vars.ATOMATON_RUNS_ON_WATCH }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/patrol-runner-health.ts" --repo "${REPO}"

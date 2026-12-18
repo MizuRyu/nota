@@ -1,11 +1,12 @@
 {
-  "version": "v0.44.0",
+  "version": "v0.45.5",
   "schema": {
     "children": {
       "base_branch": null,
       "environment": {
         "children": {
           "setup_commands": null,
+          "extras": null,
           "max_reloads": null
         }
       },
@@ -58,7 +59,6 @@
       "agents": {
         "children": {
           "on_config_finding": null,
-          "on_update_conflict": null,
           "on_agent_issue": null
         }
       },
@@ -89,8 +89,7 @@
       "path": "update.on_new_release",
       "values": [
         "issue",
-        "pr",
-        "pr-agent"
+        "pr"
       ],
       "noun": "mode"
     },
@@ -151,7 +150,8 @@
       "commands",
       "secrets",
       "wave",
-      "timeout_minutes"
+      "timeout_minutes",
+      "extras"
     ],
     "deploy": {
       "on_merge": [

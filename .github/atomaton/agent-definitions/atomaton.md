@@ -1,10 +1,35 @@
 ---
 name: atomaton
 description: The agent a person reaches first. Answers what it is asked, decomposes work into sub-issues, hands implementation to `engineer`, and aggregates what its children deliver.
-provider: claude-code
-model: sonnet
+# Chat Completions, not Responses -- and that is the model's constraint rather than
+# a choice. `z-ai/glm-5.3-flash` is served on `/v1/chat/completions` only; calling
+# `orcarouter-responses` for it is a 404. See `vision` below for what that costs.
+provider: orcarouter
+model: z-ai/glm-5.3-flash
+# The model's context window, in tokens (atoma#12). The atomaton reads a whole issue
+# tree's conversations; crossing it compacts in place rather than dying on the
+# provider's 400. 200k: the flash model's window with headroom.
 context_limit: 200000
+# Off, and the reason is the provider rather than the model. GLM 5.3 Flash reads
+# images, but Responses is the only dialect here whose tool results can carry one
+# back to the model, and Responses is not reachable for this model. Declaring
+# `true` would promise pictures this agent cannot be handed -- a tool that returned
+# one would be told to withhold it, every run, for a capability that is not there.
+#
+# So an atomaton does not look at screenshots. `reviewer` does, and that is where a
+# visual defect is caught: it holds `vision: true` on a Responses provider.
 vision: false
+# Keeps consecutive requests on one deployment, so the provider's prompt cache still
+# holds the conversation from one inference to the next. `reviewer` and `architect`
+# were the first two to carry one and measured what its absence costs — a run
+# alternating between a 98% hit and a fallback to the shared prefix — and this agent
+# was the third that needed it rather than the control it was measured against.
+#
+# One value per agent, not per conversation: a cache is keyed by content, so two
+# conversations sharing a deployment do not read each other's, and what has to hold is
+# that one agent's consecutive requests land together.
+extra_headers:
+  X-OrcaRouter-Session-Id: atomaton-atomaton
 knows_about:
   - engineer
   - reviewer
@@ -119,6 +144,10 @@ reviewed.
    The condition is checked against **the branch the child's work lands on**, which is this issue's own branch, not the default branch. A child's pull request is cut from and merges back into this branch, so the default branch has none of it until this issue delivers — a child that names the default branch is waiting on something it cannot reach until after it closes, and never closes. Write the evidence as what is observable at the merged pull request's head, or at this issue's branch after the merge.
 4. Choose each assignee using the leaf conditions: `engineer` only for a proven leaf; otherwise `atomaton`.
 5. Launch all currently independent children in one `launch_sub_agent` call. Keep dependent children pending until their prerequisites land.
+
+When the issue is a new project with no application yet, load `project-bootstrap` before decomposing: the stack, then a deployed do-nothing app with one end-to-end test, come before any feature child.
+
+Never accept "this environment does not have it" as a premise of a decomposition — a tool, device, emulator, skill, agent or prompt the work needs to be verified. File an environment issue first with `create_root_issue`, and keep every child that needs it waiting: pass `waiting_issue` (the waiting issue's number) so the waiting issue is resumed when the environment issue closes as completed. The environment issue's deliverable is a change under `.github/atomaton/**`, which a person merges; hand it to `engineer` knowing that.
 
 Repository setup gaps such as a missing Atomaton label are not product decisions and must not change the decomposition. `create_sub_issue` provisions the required sub-issue label. If a creation call fails, read the tool error, correct the call when possible, and retry the child creation. Never replace a multi-child plan with a partial `/engineer` handoff on the root issue.
 
