@@ -1,0 +1,687 @@
+{
+  "schemaVersion": 1,
+  "repo": "MizuRyu/nota",
+  "generatedAt": "2026-12-19T12:23:29.176Z",
+  "issues": [
+    {
+      "number": 46,
+      "title": "選択直後に「新規メモへ切り出す」ボタンを出す",
+      "url": "https://github.com/MizuRyu/nota/issues/46",
+      "state": "needs",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-15T18:43:22Z",
+      "prs": [
+        {
+          "number": 47,
+          "title": "選択直後に「新規メモへ切り出す」入口を出す（macOS ボタン / iOS 編集メニュー）",
+          "url": "https://github.com/MizuRyu/nota/pull/47",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "FAILURE",
+          "updatedAt": "2026-12-15T18:42:09Z"
+        }
+      ]
+    },
+    {
+      "number": 12,
+      "title": "エージェントが対応状況とセッションのリンクをメモに書き戻す",
+      "url": "https://github.com/MizuRyu/nota/issues/12",
+      "state": "needs",
+      "parent": null,
+      "children": [
+        {
+          "number": 14,
+          "title": "対応状況をメモ一覧の行とメモ上部に表示する(編集 UI なし)",
+          "url": "https://github.com/MizuRyu/nota/issues/14",
+          "state": "done",
+          "parent": 12,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-15T17:41:42Z",
+          "prs": [
+            {
+              "number": 33,
+              "title": "対応状況をメモ一覧の行とメモ上部に表示する(編集 UI なし)",
+              "url": "https://github.com/MizuRyu/nota/pull/33",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "PENDING",
+              "updatedAt": "2026-12-15T12:07:11Z"
+            }
+          ]
+        },
+        {
+          "number": 13,
+          "title": "メモに対応状況とセッションリンクを持たせる(モデル・ストア・CloudKit・エクスポート・MCP)",
+          "url": "https://github.com/MizuRyu/nota/issues/13",
+          "state": "done",
+          "parent": 12,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-14T13:49:20Z",
+          "prs": [
+            {
+              "number": 15,
+              "title": "メモに対応状況とセッションリンクを持たせる(モデル・ストア・CloudKit・エクスポート・MCP)",
+              "url": "https://github.com/MizuRyu/nota/pull/15",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-14T13:47:39Z"
+            }
+          ]
+        }
+      ],
+      "progress": {
+        "done": 2,
+        "total": 2
+      },
+      "updatedAt": "2026-12-15T18:02:05Z",
+      "prs": [
+        {
+          "number": 45,
+          "title": "エージェントが対応状況とセッションリンクをメモに書き戻す (#12)",
+          "url": "https://github.com/MizuRyu/nota/pull/45",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "PENDING",
+          "updatedAt": "2026-12-15T18:00:48Z"
+        }
+      ]
+    },
+    {
+      "number": 11,
+      "title": "選択範囲を新しいメモに切り出し、元の場所に参照リンクを残す",
+      "url": "https://github.com/MizuRyu/nota/issues/11",
+      "state": "needs",
+      "parent": null,
+      "children": [
+        {
+          "number": 21,
+          "title": "mac での動作確認（切り出し一式）",
+          "url": "https://github.com/MizuRyu/nota/issues/21",
+          "state": "open",
+          "parent": 11,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-14T06:29:34Z",
+          "prs": []
+        },
+        {
+          "number": 20,
+          "title": "アプリ UI: 切り出しコマンド・リンク描画/クリック・親へ戻る・一覧表示",
+          "url": "https://github.com/MizuRyu/nota/issues/20",
+          "state": "done",
+          "parent": 11,
+          "children": [
+            {
+              "number": 32,
+              "title": "UI (B): リンク描画/クリック・親へ戻るボタン・一覧の親表示",
+              "url": "https://github.com/MizuRyu/nota/issues/32",
+              "state": "done",
+              "parent": 20,
+              "children": [],
+              "progress": {
+                "done": 0,
+                "total": 0
+              },
+              "updatedAt": "2026-12-15T11:57:33Z",
+              "prs": [
+                {
+                  "number": 41,
+                  "title": "UI (B): リンク描画/クリック・親へ戻るボタン・一覧の親表示",
+                  "url": "https://github.com/MizuRyu/nota/pull/41",
+                  "state": "MERGED",
+                  "draft": false,
+                  "checks": "FAILURE",
+                  "updatedAt": "2026-12-15T11:00:41Z"
+                }
+              ]
+            },
+            {
+              "number": 31,
+              "title": "UI (A): 切り出しコマンドと実行（QuickCommand・EditorController・; トリガー・右クリック）",
+              "url": "https://github.com/MizuRyu/nota/issues/31",
+              "state": "done",
+              "parent": 20,
+              "children": [],
+              "progress": {
+                "done": 0,
+                "total": 0
+              },
+              "updatedAt": "2026-12-15T11:57:31Z",
+              "prs": [
+                {
+                  "number": 42,
+                  "title": "UI (A): 選択範囲の切り出しコマンドと実行",
+                  "url": "https://github.com/MizuRyu/nota/pull/42",
+                  "state": "MERGED",
+                  "draft": false,
+                  "checks": "FAILURE",
+                  "updatedAt": "2026-12-15T11:01:30Z"
+                }
+              ]
+            }
+          ],
+          "progress": {
+            "done": 2,
+            "total": 2
+          },
+          "updatedAt": "2026-12-15T12:08:23Z",
+          "prs": [
+            {
+              "number": 43,
+              "title": "アプリ UI: 切り出しコマンド・リンク描画/クリック・親へ戻る・一覧表示",
+              "url": "https://github.com/MizuRyu/nota/pull/43",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-15T12:07:07Z"
+            }
+          ]
+        },
+        {
+          "number": 18,
+          "title": "同期: CKRecord に parentID を追加する",
+          "url": "https://github.com/MizuRyu/nota/issues/18",
+          "state": "done",
+          "parent": 11,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-15T10:44:11Z",
+          "prs": [
+            {
+              "number": 36,
+              "title": "同期: CKRecord に parentID を追加する",
+              "url": "https://github.com/MizuRyu/nota/pull/36",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-15T10:42:11Z"
+            }
+          ]
+        },
+        {
+          "number": 19,
+          "title": "書き出し・MCP: edge テーブル・parent_id・nota_list_backlinks",
+          "url": "https://github.com/MizuRyu/nota/issues/19",
+          "state": "done",
+          "parent": 11,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-14T14:03:44Z",
+          "prs": [
+            {
+              "number": 35,
+              "title": "書き出し・MCP: edge テーブル・parent_id・nota_list_backlinks",
+              "url": "https://github.com/MizuRyu/nota/pull/35",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-14T14:12:41Z"
+            }
+          ]
+        },
+        {
+          "number": 16,
+          "title": "設計書 docs/design/extract.md を追加する（選択範囲の切り出し）",
+          "url": "https://github.com/MizuRyu/nota/issues/16",
+          "state": "done",
+          "parent": 11,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-14T13:49:25Z",
+          "prs": [
+            {
+              "number": 22,
+              "title": "docs: 選択範囲の切り出しの設計書 extract.md を追加",
+              "url": "https://github.com/MizuRyu/nota/pull/22",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-14T13:47:39Z"
+            }
+          ]
+        },
+        {
+          "number": 17,
+          "title": "コア: Note.parentID・parent_id 列と移行・Body.extract・リンクタイトル解決",
+          "url": "https://github.com/MizuRyu/nota/issues/17",
+          "state": "done",
+          "parent": 11,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-14T10:42:39Z",
+          "prs": [
+            {
+              "number": 23,
+              "title": "コア: Note.parentID・parent_id 列と移行・Body.extract・リンクタイトル解決",
+              "url": "https://github.com/MizuRyu/nota/pull/23",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-14T10:43:13Z"
+            }
+          ]
+        }
+      ],
+      "progress": {
+        "done": 5,
+        "total": 6
+      },
+      "updatedAt": "2026-12-15T17:48:21Z",
+      "prs": [
+        {
+          "number": 44,
+          "title": "選択範囲を新しいメモに切り出し、参照リンクを残す (#11)",
+          "url": "https://github.com/MizuRyu/nota/pull/44",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "PENDING",
+          "updatedAt": "2026-12-15T17:46:34Z"
+        },
+        {
+          "number": 43,
+          "title": "アプリ UI: 切り出しコマンド・リンク描画/クリック・親へ戻る・一覧表示",
+          "url": "https://github.com/MizuRyu/nota/pull/43",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "FAILURE",
+          "updatedAt": "2026-12-15T12:07:07Z"
+        }
+      ]
+    },
+    {
+      "number": 55,
+      "title": "エージェントが読む書き出しで、秘密らしい文字列を自動で伏せる",
+      "url": "https://github.com/MizuRyu/nota/issues/55",
+      "state": "running",
+      "parent": null,
+      "children": [
+        {
+          "number": 56,
+          "title": "秘密検出・伏せ字化の共通実装を NotaModel に追加する",
+          "url": "https://github.com/MizuRyu/nota/issues/56",
+          "state": "running",
+          "parent": 55,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-16T14:26:42Z",
+          "prs": [
+            {
+              "number": 57,
+              "title": "秘密検出・伏せ字化の共通実装 SecretRedactor を NotaModel に追加",
+              "url": "https://github.com/MizuRyu/nota/pull/57",
+              "state": "OPEN",
+              "draft": false,
+              "checks": "PENDING",
+              "updatedAt": "2026-12-16T15:55:28Z"
+            }
+          ]
+        }
+      ],
+      "progress": {
+        "done": 0,
+        "total": 1
+      },
+      "updatedAt": "2026-12-16T14:23:39Z",
+      "prs": []
+    },
+    {
+      "number": 69,
+      "title": "Restore the local changes v0.45.8 overwrote",
+      "url": "https://github.com/MizuRyu/nota/issues/69",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-19T12:23:26Z",
+      "prs": []
+    },
+    {
+      "number": 67,
+      "title": "Restore the local changes v0.45.6 overwrote",
+      "url": "https://github.com/MizuRyu/nota/issues/67",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-19T12:23:20Z",
+      "prs": []
+    },
+    {
+      "number": 65,
+      "title": "Restore the local changes v0.45.5 overwrote",
+      "url": "https://github.com/MizuRyu/nota/issues/65",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-19T12:23:18Z",
+      "prs": []
+    },
+    {
+      "number": 63,
+      "title": "Restore the local changes v0.45.3 overwrote",
+      "url": "https://github.com/MizuRyu/nota/issues/63",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-19T12:23:15Z",
+      "prs": []
+    },
+    {
+      "number": 61,
+      "title": "Restore the local changes v0.45.2 overwrote",
+      "url": "https://github.com/MizuRyu/nota/issues/61",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-19T12:23:13Z",
+      "prs": []
+    },
+    {
+      "number": 59,
+      "title": "Restore the local changes v0.45.1 overwrote",
+      "url": "https://github.com/MizuRyu/nota/issues/59",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-19T12:23:11Z",
+      "prs": []
+    },
+    {
+      "number": 49,
+      "title": "Restore the local changes v0.44.1 overwrote",
+      "url": "https://github.com/MizuRyu/nota/issues/49",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-19T12:23:08Z",
+      "prs": []
+    },
+    {
+      "number": 54,
+      "title": "設計：トークンらしい文字列を、エージェントが読む経路で自動的に伏せる",
+      "url": "https://github.com/MizuRyu/nota/issues/54",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-16T14:21:27Z",
+      "prs": []
+    },
+    {
+      "number": 51,
+      "title": "対応状況を人が UI から設定・変更できるようにする",
+      "url": "https://github.com/MizuRyu/nota/issues/51",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-16T12:30:35Z",
+      "prs": [
+        {
+          "number": 52,
+          "title": "対応状況を人が UI から設定・変更・解除できるようにする",
+          "url": "https://github.com/MizuRyu/nota/pull/52",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "FAILURE",
+          "updatedAt": "2026-12-16T12:27:39Z"
+        }
+      ]
+    },
+    {
+      "number": 40,
+      "title": "atomaton-check fails with ENOENT on .github/atomaton-runtime/defaults.yaml for PR #39",
+      "url": "https://github.com/MizuRyu/nota/issues/40",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-15T17:41:41Z",
+      "prs": []
+    },
+    {
+      "number": 27,
+      "title": "X の URL 貼り付け時に本文冒頭のリンク付きテキストへ自動変換する",
+      "url": "https://github.com/MizuRyu/nota/issues/27",
+      "state": "done",
+      "parent": null,
+      "children": [
+        {
+          "number": 29,
+          "title": "貼り付けの自動リンク化と別名編集を編集画面へ配線する",
+          "url": "https://github.com/MizuRyu/nota/issues/29",
+          "state": "done",
+          "parent": 27,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-15T10:44:19Z",
+          "prs": [
+            {
+              "number": 34,
+              "title": "貼り付けの自動リンク化と別名編集を編集画面へ配線する",
+              "url": "https://github.com/MizuRyu/nota/pull/34",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-15T10:42:19Z"
+            }
+          ]
+        },
+        {
+          "number": 28,
+          "title": "X URL・Markdown リンクの解析と oEmbed 取得の純粋ロジックを追加する",
+          "url": "https://github.com/MizuRyu/nota/issues/28",
+          "state": "done",
+          "parent": 27,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-14T13:49:30Z",
+          "prs": [
+            {
+              "number": 30,
+              "title": "X URL・Markdown リンク解析と oEmbed 取得ロジックを追加",
+              "url": "https://github.com/MizuRyu/nota/pull/30",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-14T13:47:54Z"
+            }
+          ]
+        }
+      ],
+      "progress": {
+        "done": 2,
+        "total": 2
+      },
+      "updatedAt": "2026-12-15T17:41:34Z",
+      "prs": [
+        {
+          "number": 39,
+          "title": "X の URL 貼り付け時にリンク付きテキストへ自動変換する",
+          "url": "https://github.com/MizuRyu/nota/pull/39",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "PENDING",
+          "updatedAt": "2026-12-15T11:51:26Z"
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "画像選択時、別のウィンドウで画像を開くのではなく、アプリケーションの中でダイアログ表示できるようにしたい",
+      "url": "https://github.com/MizuRyu/nota/issues/4",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-15T10:42:46Z",
+      "prs": [
+        {
+          "number": 7,
+          "title": "macOS: 画像プレビューをウィンドウ内オーバーレイで表示",
+          "url": "https://github.com/MizuRyu/nota/pull/7",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "FAILURE",
+          "updatedAt": "2026-12-13T15:15:53Z"
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "画像ペースト時のパフォーマンス改善",
+      "url": "https://github.com/MizuRyu/nota/issues/3",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-15T10:42:40Z",
+      "prs": [
+        {
+          "number": 10,
+          "title": "画像の JPEG 化と縮小、同期の計測、添付の先行送信 (#3)",
+          "url": "https://github.com/MizuRyu/nota/pull/10",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "FAILURE",
+          "updatedAt": "2026-12-14T04:29:40Z"
+        },
+        {
+          "number": 5,
+          "title": "画像ペースト時の保存待ちを省き、取り込み区間を計測する (#3)",
+          "url": "https://github.com/MizuRyu/nota/pull/5",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "FAILURE",
+          "updatedAt": "2026-12-13T15:14:26Z"
+        }
+      ]
+    },
+    {
+      "number": 6,
+      "title": "スレッドのD&Dペースト",
+      "url": "https://github.com/MizuRyu/nota/issues/6",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-14T06:42:40Z",
+      "prs": [
+        {
+          "number": 24,
+          "title": "macOSのメモ行のドラッグが始まらない問題を直す",
+          "url": "https://github.com/MizuRyu/nota/pull/24",
+          "state": "MERGED",
+          "draft": false,
+          "checks": "FAILURE",
+          "updatedAt": "2026-12-14T06:42:40Z"
+        },
+        {
+          "number": 8,
+          "title": "メモ一覧の行ドラッグで参照リンクを plain text として渡す",
+          "url": "https://github.com/MizuRyu/nota/pull/8",
+          "state": "CLOSED",
+          "draft": false,
+          "checks": "FAILURE",
+          "updatedAt": "2026-12-14T06:37:29Z"
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Atomaton 初回疎通確認（claude-code provider）",
+      "url": "https://github.com/MizuRyu/nota/issues/2",
+      "state": "done",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2026-12-13T08:21:33Z",
+      "prs": []
+    }
+  ]
+}
