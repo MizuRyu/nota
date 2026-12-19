@@ -1,10 +1,6 @@
 ---
 name: engineer
 description: Implements one engineer-ready leaf task, validates it, and opens a pull request.
-provider: claude-code
-model: sonnet
-context_limit: 200000
-vision: true
 knows_about:
   - reviewer
   - atomaton

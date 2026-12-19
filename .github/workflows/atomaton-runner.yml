@@ -6,7 +6,7 @@
 # commands in .github/atomaton/config.yaml, under `checks` or `deploy`. That
 # file is yours, it survives upgrades, and an
 # agent can write it -- GitHub refuses to let one write a workflow.
-# See docs/pipeline/overview.md, "The pipeline as commands".
+# See docs/how-to/set-up-ci-and-deploy.md.
 #
 # Upstream: https://github.com/yuma-seno/atomaton
 
@@ -41,7 +41,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         description: Atoma CLI version tag to install (e.g. v0.4.5). Use `source` to build from a checkout of yuma-seno/atoma@main.
         required: false
         type: string
-        default: v0.11.0
+        default: v0.12.2
       reload_count:
         description: How many times this work has already rebuilt its environment (set by reload_environment; leave at 0)
         required: false
@@ -91,7 +91,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         description: Atoma CLI version tag to install (e.g. v0.4.5). Use `source` to build from a checkout of yuma-seno/atoma@main.
         required: false
         type: string
-        default: v0.11.0
+        default: v0.12.2
       reload_count:
         description: How many times this work has already rebuilt its environment (set by reload_environment; leave at 0)
         required: false
@@ -109,7 +109,7 @@ run-name: '${{ inputs.agent }} on #${{ inputs.number }}'
         default: ''
 jobs:
   run:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && (vars.ATOMATON_RUNS_ON_AGENT || vars.ATOMATON_RUNS_ON) || '["ubuntu-latest"]') }}
     timeout-minutes: 240
     concurrency:
       group: atomaton-${{ inputs.type }}-${{ inputs.number }}
@@ -121,6 +121,17 @@ jobs:
       contents: write
       checks: read
     steps:
+      - name: Check the runner image has the tools this run needs
+        shell: bash
+        run: |
+          missing=""
+          for tool in sudo useradd visudo setfacl git gh jq curl node npm pip3; do
+            command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::this runner image lacks:$missing. Put them in the image (a self-hosted runner's image is not set up by this workflow), then run again."
+            exit 1
+          fi
       - name: Validate workflow inputs
         shell: bash
         env:
@@ -185,10 +196,37 @@ jobs:
           mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
           echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
           echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Log the API quota (start of job)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/log-rate-limit.ts" --phase "start"
       - name: Resolve the issue's branch
         id: issue-branch
         shell: bash
@@ -197,10 +235,20 @@ jobs:
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/resolve-issue-branch.ts" --repo "${{ github.repository }}" --issue "${{ inputs.number }}"
         if: inputs.type == 'issue'
+      - name: Bring the ancestor branches up to the base
+        id: ancestor-sync
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/sync-ancestor-branches.ts" --repo "${{ github.repository }}" --issue "${{ inputs.number }}" --type "${{ inputs.type }}" \
+            --agent "${{ inputs.agent }}" --dispatched-by "${{ inputs.dispatched_by }}" --ask "${{ inputs.ask }}" --run-id "${{ github.run_id }}"
+        if: inputs.type == 'issue' || inputs.type == 'pr'
       - name: Check out the branch this run starts from
         shell: bash
         env:
           BRANCH_NAME: ${{ steps.issue-branch.outputs.branch }}
+          STACK_BRANCH: ${{ steps.issue-branch.outputs.stack }}
           BASE_BRANCH: ${{ steps.issue-branch.outputs.base }}
         run: bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/checkout-issue-branch.ts"
         if: inputs.type == 'issue'
@@ -218,6 +266,257 @@ jobs:
           BRANCH_NAME: ${{ steps.pr-branch.outputs.branch }}
         run: bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/checkout-pr-branch.ts"
         if: inputs.type == 'pr'
+      - name: 'Checkout Atoma source (for atoma_version: source)'
+        uses: actions/checkout@v4
+        with:
+          repository: yuma-seno/atoma
+          path: atoma-src
+        if: inputs.atoma_version == 'source'
+      - name: Install Atoma CLI
+        shell: bash
+        run: |
+          VERSION="${{ inputs.atoma_version }}"
+          if [ "$VERSION" = "source" ]; then
+            echo "Building Atoma from source (atoma-src/) ..."
+            cargo install --path atoma-src --force --locked
+          else
+            if [ "$VERSION" = "latest" ]; then
+              URL="https://github.com/yuma-seno/atoma/releases/latest/download/atoma-linux-x86_64"
+            else
+              URL="https://github.com/yuma-seno/atoma/releases/download/${VERSION}/atoma-linux-x86_64"
+            fi
+            echo "Downloading Atoma ${VERSION} ..."
+            # Downloaded to a file this user owns and moved with sudo: a self-hosted runner is a
+            # non-root user and /usr/local/bin is root's. Hosted runners have passwordless sudo too.
+            TMP_ATOMA="$(mktemp)"
+            waits=(15 60 180)
+            attempt=1
+            while :; do
+              rc=0
+              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o "$TMP_ATOMA" -w '%{http_code}' "$URL") || rc=$?
+              if [ "$rc" -eq 0 ] && [ "$status" = "200" ]; then
+                break
+              fi
+              if [ "$rc" -eq 0 ]; then
+                reason="$URL answered $status"
+              else
+                reason="curl exited $rc after answering $status"
+              fi
+              case "$status" in
+                408|429) ;;
+                4??)
+                  echo "::error::$reason, and no retry changes a $status."
+                  exit 1
+                  ;;
+              esac
+              if [ "$attempt" -gt ${#waits[@]} ]; then
+                echo "::error::$reason on all $(( ${#waits[@]} + 1 )) attempts."
+                exit 1
+              fi
+              wait=${waits[$((attempt - 1))]}
+              echo "::warning::$reason; retrying in ${wait}s."
+              sleep "$wait"
+              attempt=$((attempt + 1))
+            done
+            # install with mode 0755 rather than mv: mv keeps this user as owner and the 0600 mktemp
+            # mode, and the tool servers run as other users that must be able to execute it.
+            sudo install -m 0755 "$TMP_ATOMA" /usr/local/bin/atoma
+            rm -f "$TMP_ATOMA"
+          fi
+          atoma --version
+      - name: Check the resolved provider has a credential
+        shell: bash
+        env:
+          OPENAI_API_KEY_PRESENT: ${{ secrets.OPENAI_API_KEY != '' }}
+          OPENROUTER_API_KEY_PRESENT: ${{ secrets.OPENROUTER_API_KEY != '' }}
+          ORCAROUTER_API_KEY_PRESENT: ${{ secrets.ORCAROUTER_API_KEY != '' }}
+          ANTHROPIC_API_KEY_PRESENT: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          ATOMA_COPILOT_TOKEN_PRESENT: ${{ secrets.ATOMA_COPILOT_TOKEN != '' }}
+          CLAUDE_CODE_OAUTH_TOKEN_PRESENT: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          ANTIGRAVITY_OAUTH_TOKEN_FILE_PRESENT: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_FILE != '' }}
+          ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE_PRESENT: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE != '' }}
+          CODEX_API_KEY_PRESENT: ${{ secrets.CODEX_API_KEY != '' }}
+          AGENT: ${{ inputs.agent }}
+        run: |
+          # Which of this run's credentials exist, BY NAME. Every `*_PRESENT` value
+          # below is a boolean GitHub computed when this step started; no secret's value is
+          # in this shell.
+          PRESENT=""
+          for name in OPENAI_API_KEY OPENROUTER_API_KEY ORCAROUTER_API_KEY ANTHROPIC_API_KEY ATOMA_COPILOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTIGRAVITY_OAUTH_TOKEN_FILE ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE CODEX_API_KEY; do
+            eval "present=\${${name}_PRESENT:-}"
+            if [ "$present" = "true" ]; then
+              PRESENT="${PRESENT:+${PRESENT},}$name"
+            fi
+          done
+
+          # The definition atoma will be given: the machinery's copy of it (not the checkout's:
+          # on a pull request run the checkout IS the pull request, and the file that decides
+          # the provider and model must not be one it supplied -- see `script-call.ts`),
+          # composed with the first row of the agent's list in models.yaml whose secret is set.
+          # Composing stops the run here, before the environment is built, when no row has one.
+          # The path goes to `$GITHUB_ENV` so the launches of atoma use this very file, and the
+          # credential question below is asked of what will run, not of what was shipped.
+          AGENT_DEF="${RUNNER_TEMP}/composed-agent-def/${AGENT}.md"
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/compose-agent-def.ts" --agent "${AGENT}" --present "${PRESENT}" --out "${AGENT_DEF}"
+          # Not a secret, and the agent's tool user has to read it.
+          chmod a+rx "$(dirname "$AGENT_DEF")"
+          chmod a+r "$(dirname "$AGENT_DEF")"/*.md
+          echo "ATOMA_COMPOSED_AGENT_DEF=$AGENT_DEF" >> "$GITHUB_ENV"
+
+          # The core resolves the provider and writes the message; this reads an exit code
+          # and repeats none of the reasoning. The flag is passed even when PRESENT is empty
+          # -- an empty list is a caller saying "none are set", which is a state the core is
+          # able to answer, and the one whose answer names every credential that would work.
+          OUT=$(mktemp)
+          STATUS=0
+          atoma validate --agent-def "$AGENT_DEF" --credentials-present "$PRESENT" > "$OUT" 2>&1 || STATUS=$?
+
+          # Nothing to say. A run whose provider is satisfied stays as quiet as it was before
+          # this step existed: `atoma validate` also prints its ordinary "parsed", "known
+          # provider" lines, and those are not worth a line in every run's log.
+          if [ "$STATUS" -eq 0 ]; then
+            rm -f "$OUT"
+            exit 0
+          fi
+
+          # 127 is "there is no atoma to ask"; 2 is "this atoma did not understand the
+          # question" -- a binary older than the flag, or a later one that renamed it.
+          # Neither is an answer about a credential, so neither may stop the run. What
+          # follows is the core's own provider error at the first inference, and this line is
+          # what connects it to the reason it was not caught here.
+          if [ "$STATUS" -eq 127 ] || [ "$STATUS" -eq 2 ]; then
+            echo "::warning::could not ask atoma whether this run's provider has a credential (exit $STATUS). Continuing; a missing credential will surface as a provider error when the agent starts."
+            rm -f "$OUT"
+            exit 0
+          fi
+
+          # The core refused. It refuses for one of two reasons, and only the core can tell
+          # them apart -- so ask it the question that has no credential half. A definition
+          # that does not validate is a defect with its own message, and reporting it as a
+          # missing secret would send somebody to add a secret that changes nothing.
+          if ! atoma validate --agent-def "$AGENT_DEF" > /dev/null 2>&1; then
+            echo "::warning::the agent definition at $AGENT_DEF does not validate, so whether this run's provider has a credential could not be checked. What follows is the definition's failure, not a missing secret:"
+            cat "$OUT" >&2
+            rm -f "$OUT"
+            exit 0
+          fi
+
+          cat "$OUT" >&2
+
+          # Which credential names the core's own message mentions. Matching this run's list
+          # against that output is not parsing prose: if exactly one name appears, that is
+          # the credential the provider needs, and naming it in the annotation is what puts
+          # it in the summary rather than only in the log. Zero or several appearing leaves
+          # the output to speak for itself -- "no credential is set" lists all of them, and
+          # "more than one is set" is not a missing secret at all.
+          MISSING=""
+          MATCHES=0
+          for name in OPENAI_API_KEY OPENROUTER_API_KEY ORCAROUTER_API_KEY ANTHROPIC_API_KEY ATOMA_COPILOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTIGRAVITY_OAUTH_TOKEN_FILE ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE CODEX_API_KEY; do
+            if grep -q "$name" "$OUT"; then
+              MISSING="$name"
+              MATCHES=$((MATCHES + 1))
+            fi
+          done
+          rm -f "$OUT"
+
+          if [ "$MATCHES" -eq 1 ]; then
+            echo "::error::this run's provider authenticates with $MISSING, which this repository does not have. Add it under Settings > Secrets and variables > Actions, then dispatch the run again. Stopped before the environment was built, so no runner was spent on it."
+          else
+            echo "::error::this run's provider could not be resolved with the credentials this repository has. The atoma output above says why, and names what is involved. Stopped before the environment was built, so no runner was spent on it."
+          fi
+          exit 1
+      - name: Resolve effective notify login
+        id: notify
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTIFY: ${{ inputs.notify }}
+          NUMBER: ${{ inputs.number }}
+        run: |
+          EFFECTIVE="$NOTIFY"
+          if [ -z "$EFFECTIVE" ]; then
+            EFFECTIVE=$(bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/resolve-notify.ts" --repo "${GITHUB_REPOSITORY}" --number "${NUMBER}")
+            [ -n "$EFFECTIVE" ] && echo "Resolved notify fallback: ${EFFECTIVE}"
+          fi
+          echo "notify=${EFFECTIVE}" >> "$GITHUB_OUTPUT"
+      - name: Fetch GitHub events
+        id: fetch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/fetch-events.ts" --type "${{ inputs.type }}" --number "${{ inputs.number }}" --out "${RUNNER_TEMP}/atomaton-run/events.json"
+      - name: Restore agent session from atomaton-data
+        id: restore-session
+        shell: bash
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/restore-agent-session.ts" --type "${{ steps.fetch.outputs.session_type }}" --number "${{ steps.fetch.outputs.session_number }}" \
+            --agent "${{ inputs.agent }}" --out "${RUNNER_TEMP}/atomaton-run/session.json" --session-mode "${{ inputs.session_mode }}"
+      - name: Restore the agent's workspace
+        id: workspace
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/restore-workspace.ts" --type "${{ inputs.type }}" --number "${{ inputs.number }}" --dest "/tmp/atomaton-workspace" \
+            --repo "${{ github.repository }}"
+      - name: Merge GitHub context into session
+        id: context
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/reconcile-github-session.ts" --events "${RUNNER_TEMP}/atomaton-run/events.json" --agent-name "${{ inputs.agent }}" \
+            --agent-def "${ATOMA_COMPOSED_AGENT_DEF:?the credential step did not compose the definition}" --session "${RUNNER_TEMP}/atomaton-run/session.json" --out "${RUNNER_TEMP}/atomaton-run/session.json" \
+            --context-complete "${{ steps.fetch.outputs.context_complete }}"
+      - name: Claim the turn
+        id: claim
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ inputs.number }}
+          ASK: ${{ inputs.ask }}
+          RUN_ID: ${{ github.run_id }}
+          AGENT: ${{ inputs.agent }}
+          TYPE: ${{ inputs.type }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/claim-turn.ts" --number "${NUMBER}" --ask "${ASK}" --run-id "${RUN_ID}" --agent "${AGENT}" --type "${TYPE}"
+        if: (steps.context.outputs.new_event_count != '0' || inputs.reload_count != '0' || inputs.ask != '') && steps.ancestor-sync.outputs.held != 'true'
+      - name: Read who this run may call
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ inputs.number }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/read-callees.ts" --out "${RUNNER_TEMP}/atomaton-run/callees.json" --number "${NUMBER}" \
+            --notify "${{ steps.notify.outputs.notify }}"
+      - name: Tell the run who it may call
+        shell: bash
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/inject-callees-notice.ts" --session "${RUNNER_TEMP}/atomaton-run/session.json" \
+            --people-file "${RUNNER_TEMP}/atomaton-run/callees.json"
+      - name: Tell the run who started it
+        shell: bash
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/inject-dispatcher-notice.ts" --session "${RUNNER_TEMP}/atomaton-run/session.json" --dispatched-by "${{ inputs.dispatched_by }}"
+      - name: Add atomaton/in-progress label (the turn is with a run)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ inputs.number }}
+          ASK: ${{ steps.claim.outputs.ask }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "taking" --number "${NUMBER}" --ask "${ASK}"
+        if: always()
+      - name: Write the issue tree dashboard (run start)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/write-issue-tree-dashboard.ts" --run-number "${{ github.run_number }}"
+        if: (steps.context.outputs.new_event_count != '0' || inputs.reload_count != '0' || inputs.ask != '') && steps.claim.outputs.claimed == 'true'
       - name: Cache MCP server package downloads
         with:
           path: ~/.npm
@@ -345,159 +644,24 @@ jobs:
           if [ -d "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/hooks" ]; then
             find "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/hooks" -name '*.ts' -exec chmod +x {} +
           fi
-      - name: 'Checkout Atoma source (for atoma_version: source)'
-        uses: actions/checkout@v4
-        with:
-          repository: yuma-seno/atoma
-          path: atoma-src
-        if: inputs.atoma_version == 'source'
-      - name: Install Atoma CLI
-        shell: bash
-        run: |
-          VERSION="${{ inputs.atoma_version }}"
-          if [ "$VERSION" = "source" ]; then
-            echo "Building Atoma from source (atoma-src/) ..."
-            cargo install --path atoma-src --force --locked
-          else
-            if [ "$VERSION" = "latest" ]; then
-              URL="https://github.com/yuma-seno/atoma/releases/latest/download/atoma-linux-x86_64"
-            else
-              URL="https://github.com/yuma-seno/atoma/releases/download/${VERSION}/atoma-linux-x86_64"
-            fi
-            echo "Downloading Atoma ${VERSION} ..."
-            waits=(15 60 180)
-            attempt=1
-            while :; do
-              rc=0
-              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o /usr/local/bin/atoma -w '%{http_code}' "$URL") || rc=$?
-              if [ "$rc" -eq 0 ] && [ "$status" = "200" ]; then
-                break
-              fi
-              if [ "$rc" -eq 0 ]; then
-                reason="$URL answered $status"
-              else
-                reason="curl exited $rc after answering $status"
-              fi
-              case "$status" in
-                408|429) ;;
-                4??)
-                  echo "::error::$reason, and no retry changes a $status."
-                  exit 1
-                  ;;
-              esac
-              if [ "$attempt" -gt ${#waits[@]} ]; then
-                echo "::error::$reason on all $(( ${#waits[@]} + 1 )) attempts."
-                exit 1
-              fi
-              wait=${waits[$((attempt - 1))]}
-              echo "::warning::$reason; retrying in ${wait}s."
-              sleep "$wait"
-              attempt=$((attempt + 1))
-            done
-            chmod +x /usr/local/bin/atoma
-          fi
-          atoma --version
-      - name: Check the resolved provider has a credential
+      - name: Plan the environment extras
+        id: environment-extras
         shell: bash
         env:
-          OPENAI_API_KEY_PRESENT: ${{ secrets.OPENAI_API_KEY != '' }}
-          OPENROUTER_API_KEY_PRESENT: ${{ secrets.OPENROUTER_API_KEY != '' }}
-          ORCAROUTER_API_KEY_PRESENT: ${{ secrets.ORCAROUTER_API_KEY != '' }}
-          ANTHROPIC_API_KEY_PRESENT: ${{ secrets.ANTHROPIC_API_KEY != '' }}
-          ATOMA_COPILOT_TOKEN_PRESENT: ${{ secrets.ATOMA_COPILOT_TOKEN != '' }}
-          CLAUDE_CODE_OAUTH_TOKEN_PRESENT: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
-          ANTIGRAVITY_OAUTH_TOKEN_FILE_PRESENT: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_FILE != '' }}
-          ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE_PRESENT: ${{ secrets.ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE != '' }}
-          CODEX_API_KEY_PRESENT: ${{ secrets.CODEX_API_KEY != '' }}
-          AGENT: ${{ inputs.agent }}
-          ATOMA_PROVIDER_IN: ${{ vars.ATOMA_PROVIDER }}
+          ATOMATON_EXTRAS: '[]'
+          ATOMATON_EXTRAS_AGENT: ${{ inputs.agent }}
         run: |
-          # Which of this run's credentials exist, BY NAME. Every `*_PRESENT` value
-          # below is a boolean GitHub computed when this step started; no secret's value is
-          # in this shell.
-          PRESENT=""
-          for name in OPENAI_API_KEY OPENROUTER_API_KEY ORCAROUTER_API_KEY ANTHROPIC_API_KEY ATOMA_COPILOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTIGRAVITY_OAUTH_TOKEN_FILE ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE CODEX_API_KEY; do
-            eval "present=\${${name}_PRESENT:-}"
-            if [ "$present" = "true" ]; then
-              PRESENT="${PRESENT:+${PRESENT},}$name"
-            fi
-          done
-
-          # Promoted only when non-empty, the rule the agent step uses, so the two cannot
-          # disagree about which provider this run is about to use.
-          if [ -n "${ATOMA_PROVIDER_IN:-}" ]; then
-            export ATOMA_PROVIDER="${ATOMA_PROVIDER_IN}"
-          fi
-
-          # The machinery's copy of the definition, not the checkout's: on a pull request
-          # run the checkout IS the pull request, and the file that decides the provider must
-          # not be one it supplied. See `script-call.ts`.
-          AGENT_DEF="${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton/agent-definitions/${AGENT}.md"
-
-          # The core resolves the provider and writes the message; this reads an exit code
-          # and repeats none of the reasoning. The flag is passed even when PRESENT is empty
-          # -- an empty list is a caller saying "none are set", which is a state the core is
-          # able to answer, and the one whose answer names every credential that would work.
-          OUT=$(mktemp)
-          STATUS=0
-          atoma validate --agent-def "$AGENT_DEF" --credentials-present "$PRESENT" > "$OUT" 2>&1 || STATUS=$?
-
-          # Nothing to say. A run whose provider is satisfied stays as quiet as it was before
-          # this step existed: `atoma validate` also prints its ordinary "parsed", "known
-          # provider" lines, and those are not worth a line in every run's log.
-          if [ "$STATUS" -eq 0 ]; then
-            rm -f "$OUT"
-            exit 0
-          fi
-
-          # 127 is "there is no atoma to ask"; 2 is "this atoma did not understand the
-          # question" -- a binary older than the flag, or a later one that renamed it.
-          # Neither is an answer about a credential, so neither may stop the run. What
-          # follows is the core's own provider error at the first inference, and this line is
-          # what connects it to the reason it was not caught here.
-          if [ "$STATUS" -eq 127 ] || [ "$STATUS" -eq 2 ]; then
-            echo "::warning::could not ask atoma whether this run's provider has a credential (exit $STATUS). Continuing; a missing credential will surface as a provider error when the agent starts."
-            rm -f "$OUT"
-            exit 0
-          fi
-
-          # The core refused. It refuses for one of two reasons, and only the core can tell
-          # them apart -- so ask it the question that has no credential half. A definition
-          # that does not validate is a defect with its own message, and reporting it as a
-          # missing secret would send somebody to add a secret that changes nothing.
-          if ! atoma validate --agent-def "$AGENT_DEF" > /dev/null 2>&1; then
-            echo "::warning::the agent definition at $AGENT_DEF does not validate, so whether this run's provider has a credential could not be checked. What follows is the definition's failure, not a missing secret:"
-            cat "$OUT" >&2
-            rm -f "$OUT"
-            exit 0
-          fi
-
-          cat "$OUT" >&2
-
-          # Which credential names the core's own message mentions. Matching this run's list
-          # against that output is not parsing prose: if exactly one name appears, that is
-          # the credential the provider needs, and naming it in the annotation is what puts
-          # it in the summary rather than only in the log. Zero or several appearing leaves
-          # the output to speak for itself -- "no credential is set" lists all of them, and
-          # "more than one is set" is not a missing secret at all.
-          MISSING=""
-          MATCHES=0
-          for name in OPENAI_API_KEY OPENROUTER_API_KEY ORCAROUTER_API_KEY ANTHROPIC_API_KEY ATOMA_COPILOT_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTIGRAVITY_OAUTH_TOKEN_FILE ANTIGRAVITY_OAUTH_TOKEN_SESSION_FILE CODEX_API_KEY; do
-            if grep -q "$name" "$OUT"; then
-              MISSING="$name"
-              MATCHES=$((MATCHES + 1))
-            fi
-          done
-          rm -f "$OUT"
-
-          if [ "$MATCHES" -eq 1 ]; then
-            echo "::error::this run's provider authenticates with $MISSING, which this repository does not have. Add it under Settings > Secrets and variables > Actions, then dispatch the run again. Stopped before the environment was built, so no runner was spent on it."
-          else
-            echo "::error::this run's provider could not be resolved with the credentials this repository has. The atoma output above says why, and names what is involved. Stopped before the environment was built, so no runner was spent on it."
-          fi
-          exit 1
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Clone declared repositories
@@ -510,98 +674,6 @@ jobs:
         run: |
           git config user.name "atomaton-${{ inputs.agent }}"
           git config user.email "atomaton-${{ inputs.agent }}@users.noreply.github.com"
-      - name: Resolve effective notify login
-        id: notify
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NOTIFY: ${{ inputs.notify }}
-          NUMBER: ${{ inputs.number }}
-        run: |
-          EFFECTIVE="$NOTIFY"
-          if [ -z "$EFFECTIVE" ]; then
-            EFFECTIVE=$(bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/resolve-notify.ts" --repo "${GITHUB_REPOSITORY}" --number "${NUMBER}")
-            [ -n "$EFFECTIVE" ] && echo "Resolved notify fallback: ${EFFECTIVE}"
-          fi
-          echo "notify=${EFFECTIVE}" >> "$GITHUB_OUTPUT"
-      - name: Fetch GitHub events
-        id: fetch
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/fetch-events.ts" --type "${{ inputs.type }}" --number "${{ inputs.number }}" --out "${RUNNER_TEMP}/atomaton-run/events.json"
-      - name: Restore agent session from atomaton-data
-        id: restore-session
-        shell: bash
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/restore-agent-session.ts" --type "${{ steps.fetch.outputs.session_type }}" --number "${{ steps.fetch.outputs.session_number }}" \
-            --agent "${{ inputs.agent }}" --out "${RUNNER_TEMP}/atomaton-run/session.json" --session-mode "${{ inputs.session_mode }}"
-      - name: Restore the agent's workspace
-        id: workspace
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/restore-workspace.ts" --type "${{ inputs.type }}" --number "${{ inputs.number }}" --dest "/tmp/atomaton-workspace" \
-            --repo "${{ github.repository }}"
-      - name: Merge GitHub context into session
-        id: context
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/reconcile-github-session.ts" --events "${RUNNER_TEMP}/atomaton-run/events.json" --agent-name "${{ inputs.agent }}" \
-            --agent-def "${ATOMATON_MACHINERY_ROOT}/.github/atomaton/agent-definitions/${{ inputs.agent }}.md" --session "${RUNNER_TEMP}/atomaton-run/session.json" --out "${RUNNER_TEMP}/atomaton-run/session.json" \
-            --context-complete "${{ steps.fetch.outputs.context_complete }}"
-      - name: Claim the turn
-        id: claim
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ inputs.number }}
-          ASK: ${{ inputs.ask }}
-          RUN_ID: ${{ github.run_id }}
-          AGENT: ${{ inputs.agent }}
-          TYPE: ${{ inputs.type }}
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/claim-turn.ts" --number "${NUMBER}" --ask "${ASK}" --run-id "${RUN_ID}" --agent "${AGENT}" --type "${TYPE}"
-        if: (steps.context.outputs.new_event_count != '0' || inputs.reload_count != '0' || inputs.ask != '')
-      - name: Read who this run may call
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ inputs.number }}
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/read-callees.ts" --out "${RUNNER_TEMP}/atomaton-run/callees.json" --number "${NUMBER}" \
-            --notify "${{ steps.notify.outputs.notify }}"
-      - name: Tell the run who it may call
-        shell: bash
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/inject-callees-notice.ts" --session "${RUNNER_TEMP}/atomaton-run/session.json" \
-            --people-file "${RUNNER_TEMP}/atomaton-run/callees.json"
-      - name: Tell the run who started it
-        shell: bash
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/inject-dispatcher-notice.ts" --session "${RUNNER_TEMP}/atomaton-run/session.json" --dispatched-by "${{ inputs.dispatched_by }}"
-      - name: Add atomaton/in-progress label (the turn is with a run)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ inputs.number }}
-          ASK: ${{ steps.claim.outputs.ask }}
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "taking" --number "${NUMBER}" --ask "${ASK}"
-        if: always()
-      - name: Write the issue tree dashboard (run start)
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/write-issue-tree-dashboard.ts" --run-number "${{ github.run_number }}"
-        if: (steps.context.outputs.new_event_count != '0' || inputs.reload_count != '0' || inputs.ask != '') && steps.claim.outputs.claimed == 'true'
       - name: Put the tool servers on users without sudo
         shell: bash
         run: |
@@ -649,7 +721,7 @@ jobs:
           #
           # Both users: the shell writes the work, and every trusted server reads and
           # changes it at the same paths. The separation is of environment blocks, not of
-          # the filesystem -- see docs/tools/boundaries.md.
+          # the filesystem -- see docs/concepts/security.md.
           sudo setfacl -R -m "u:atomaton-tools:rwX" "$GITHUB_WORKSPACE"
           sudo setfacl -R -m "u:atomaton-untrusted:rwX" "$GITHUB_WORKSPACE"
           sudo setfacl -R -d -m "u:atomaton-tools:rwX" "$GITHUB_WORKSPACE"
@@ -896,7 +968,6 @@ jobs:
           ATOMATON_UNTRUSTED_USER: atomaton-untrusted
           ATOMATON_OPS_LOG: ${{ runner.temp }}/atomaton-run/atomaton_ops.log
           OPENAI_BASE_URL_IN: ${{ vars.OPENAI_BASE_URL }}
-          ATOMA_PROVIDER_IN: ${{ vars.ATOMA_PROVIDER }}
           ATOMA_CLAUDE_BIN_IN: ${{ vars.ATOMA_CLAUDE_BIN }}
           ATOMA_CLAUDE_ACP_BIN_IN: ${{ vars.ATOMA_CLAUDE_ACP_BIN }}
           ATOMA_ANTIGRAVITY_BIN_IN: ${{ vars.ATOMA_ANTIGRAVITY_BIN }}
@@ -1030,7 +1101,6 @@ jobs:
           ATOMATON_UNTRUSTED_USER: atomaton-untrusted
           ATOMATON_OPS_LOG: ${{ runner.temp }}/atomaton-run/atomaton_ops.log
           OPENAI_BASE_URL_IN: ${{ vars.OPENAI_BASE_URL }}
-          ATOMA_PROVIDER_IN: ${{ vars.ATOMA_PROVIDER }}
           ATOMA_CLAUDE_BIN_IN: ${{ vars.ATOMA_CLAUDE_BIN }}
           ATOMA_CLAUDE_ACP_BIN_IN: ${{ vars.ATOMA_CLAUDE_ACP_BIN }}
           ATOMA_ANTIGRAVITY_BIN_IN: ${{ vars.ATOMA_ANTIGRAVITY_BIN }}
@@ -1056,7 +1126,6 @@ jobs:
           ATOMATON_UNTRUSTED_USER: atomaton-untrusted
           ATOMATON_OPS_LOG: ${{ runner.temp }}/atomaton-run/atomaton_ops.log
           OPENAI_BASE_URL_IN: ${{ vars.OPENAI_BASE_URL }}
-          ATOMA_PROVIDER_IN: ${{ vars.ATOMA_PROVIDER }}
           ATOMA_CLAUDE_BIN_IN: ${{ vars.ATOMA_CLAUDE_BIN }}
           ATOMA_CLAUDE_ACP_BIN_IN: ${{ vars.ATOMA_CLAUDE_ACP_BIN }}
           ATOMA_ANTIGRAVITY_BIN_IN: ${{ vars.ATOMA_ANTIGRAVITY_BIN }}
@@ -1143,14 +1212,14 @@ jobs:
           # different ceilings into one and raced the watcher that writes that file. See
           # read-run-ending.ts.
           #
-          # Only for a run that reached an ending of its own. A non-zero status that is not the
-          # soft stop is a failure: there is no ending to read, decide-turn-ending.ts takes it
-          # from the step's outcome, and "Post result comment" turns it into the notice the thread
-          # is owed. The run's FACTS are read either way -- see the summarize-run call below, which
-          # is outside this arm for exactly that reason.
-          if [ "$EXIT_CODE" = "2" ] || [ "$EXIT_CODE" = "0" ]; then
+          # A non-zero status that is not the soft stop is a failure: there is no ending to read,
+          # decide-turn-ending.ts takes it from the step's outcome, and "Post result comment" turns
+          # it into the notice the thread is owed. So the script writes nothing for one, unless the
+          # log shows the prompt was too long (the context window, not a crash). The run's FACTS
+          # are read either way -- see the summarize-run call below.
+          if [ -n "$EXIT_CODE" ]; then
             bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/read-run-ending.ts" --session "${RUNNER_TEMP}/atomaton-run/session.json" --exit-code "${EXIT_CODE}" \
-            --stop-file "${RUNNER_TEMP}/atomaton-run/stop-requested"
+            --stop-file "${RUNNER_TEMP}/atomaton-run/stop-requested" --logs-file "${RUNNER_TEMP}/atomaton-run/atomaton_logs.txt"
           fi
 
           # The step outputs the post steps consume -- the report under a delimiter it
@@ -1213,7 +1282,8 @@ jobs:
             --reported "${{ steps.finish.outputs.reported }}" --messages-before "${{ steps.context.outputs.messages_before }}" --changed "${{ steps.finish.outputs.changed }}" \
             --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" --session "${RUNNER_TEMP}/atomaton-run/session.json" --output "${RUNNER_TEMP}/atomaton-run/atomaton_output.txt" \
             --logs-file "${RUNNER_TEMP}/atomaton-run/atomaton_logs.txt" --ending-comment "${RUNNER_TEMP}/atomaton-run/ending-comment.json" --ending-invalid "${{ steps.finish.outputs.ending_invalid }}" \
-            --people-file "${RUNNER_TEMP}/atomaton-run/callees.json" --ask "${{ inputs.ask || steps.claim.outputs.ask }}" --run-id "${{ github.run_id }}"
+            --people-file "${RUNNER_TEMP}/atomaton-run/callees.json" --ending-problem-file "${RUNNER_TEMP}/atomaton-run/ending-problem.txt" --ending-route-file "${RUNNER_TEMP}/atomaton-run/ending-route.txt" \
+            --ask "${{ inputs.ask || steps.claim.outputs.ask }}" --run-id "${{ github.run_id }}"
         if: always() && (steps.finish.outcome == 'success' || steps.finish.outcome == 'failure') && (steps.context.outputs.new_event_count != '0' || inputs.reload_count != '0' || inputs.ask != '') && steps.claim.outputs.claimed == 'true'
       - name: Report a cancelled run
         id: report-cancelled
@@ -1343,9 +1413,19 @@ jobs:
           TYPE: ${{ inputs.type }}
           NOTIFY: ${{ steps.notify.outputs.notify }}
         run: |
-          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${DIRECTIVE}" --number "${NUMBER}" --type "${TYPE}" --notify "${NOTIFY}" \
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${DIRECTIVE}" --number "${NUMBER}" --to-parent "true" --type "${TYPE}" --notify "${NOTIFY}" \
             --context "the agent on ${TYPE} #${NUMBER} handed off to ${DIRECTIVE}" --ask "${{ steps.post-result.outputs.comment_id }}" --fulfils "${{ steps.post-result.outputs.comment_id }}" --run-id "${{ github.run_id }}"
         if: steps.turn-ending.outputs.dispatch_to != ''
+      - name: Wake the children held on this branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATOMATON_OPS_LOG: ${{ runner.temp }}/atomaton-run/atomaton_ops.log
+          NUMBER: ${{ inputs.number }}
+          TYPE: ${{ inputs.type }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/wake-held-children.ts" --repo "${{ github.repository }}" --issue "${{ inputs.number }}"
+        if: always() && inputs.type == 'issue'
       - name: Arm the wait for the required checks
         id: arm-checks-wait
         shell: bash
@@ -1362,7 +1442,7 @@ jobs:
             exit 1
           fi
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/dispatch-pr-validation.ts" --repo "${REPO}" --number "${NUMBER}" --branch "${BRANCH}" --ask "${ASK}"
-        if: steps.turn-ending.outputs.arm_checks == 'true' && steps.post-result.outputs.stood_down != 'true'
+        if: steps.turn-ending.outputs.arm_checks == 'true' && steps.post-result.outputs.stood_down != 'true' && inputs.type == 'pr'
       - name: 'Hand the node back: the wait for the required checks could not be armed'
         shell: bash
         env:
@@ -1408,3 +1488,10 @@ jobs:
           NUMBER: ${{ inputs.number }}
         run: bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "giving-back" --number "${NUMBER}"
         if: always() && (failure() || cancelled()) && steps.claim.outcome != 'success'
+      - name: Log the API quota (end of job)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/log-rate-limit.ts" --phase "end"
+        if: always()

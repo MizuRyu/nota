@@ -6,7 +6,7 @@
 # commands in .github/atomaton/config.yaml, under `checks` or `deploy`. That
 # file is yours, it survives upgrades, and an
 # agent can write it -- GitHub refuses to let one write a workflow.
-# See docs/pipeline/overview.md, "The pipeline as commands".
+# See docs/how-to/set-up-ci-and-deploy.md.
 #
 # Upstream: https://github.com/yuma-seno/atomaton
 
@@ -22,7 +22,7 @@ permissions:
   contents: read
 jobs:
   plan-checks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -43,15 +43,37 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
       - name: Read `checks`
         id: plan
         shell: bash
         env:
           PR_HEAD: ${{ inputs.pr_head }}
+          ATOMATON_RUNS_ON: ${{ github.event.repository.private && vars.ATOMATON_RUNS_ON || '' }}
         run: |
           MACHINERY="."
           SCRIPT="$MACHINERY/.github/atomaton-runtime/scripts/plan-checks.ts"
@@ -146,12 +168,49 @@ jobs:
           mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
           echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
           echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -192,12 +251,49 @@ jobs:
         with:
           ref: ${{ inputs.pr_head }}
           path: .atomaton-pull-request
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -278,12 +374,49 @@ jobs:
           mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
           echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
           echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -326,12 +459,49 @@ jobs:
         with:
           ref: ${{ inputs.pr_head }}
           path: .atomaton-pull-request
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -412,12 +582,49 @@ jobs:
           mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
           echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
           echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -460,12 +667,49 @@ jobs:
         with:
           ref: ${{ inputs.pr_head }}
           path: .atomaton-pull-request
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -546,12 +790,49 @@ jobs:
           mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
           echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
           echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -594,12 +875,49 @@ jobs:
         with:
           ref: ${{ inputs.pr_head }}
           path: .atomaton-pull-request
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -680,12 +998,49 @@ jobs:
           mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
           echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
           echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -728,12 +1083,49 @@ jobs:
         with:
           ref: ${{ inputs.pr_head }}
           path: .atomaton-pull-request
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ toJSON(matrix.extras) }}
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Run this check's commands
@@ -783,7 +1175,7 @@ jobs:
             echo "::endgroup::"
           done
   atomaton-tools:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -806,18 +1198,55 @@ jobs:
           mv "atomaton-machinery" "${RUNNER_TEMP}/atomaton-machinery"
           echo "ATOMATON_MACHINERY_ROOT=${RUNNER_TEMP}/atomaton-machinery" >> "$GITHUB_ENV"
           echo "machinery moved to ${RUNNER_TEMP}/atomaton-machinery; the work tree holds only the repository"
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+      - name: Plan the environment extras
+        id: environment-extras
+        shell: bash
+        env:
+          ATOMATON_EXTRAS: '[]'
+          ATOMATON_EXTRAS_AGENT: ''
+        run: |
+          bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+      - name: Restore the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache@v4
+        if: steps.environment-extras.outputs.cache-key != ''
       - name: Run configured environment setup
         shell: bash
+        env:
+          ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
       - name: Install Atoma CLI
         shell: bash
         run: |
-          VERSION="v0.11.0"
+          VERSION="v0.12.2"
           if [ "$VERSION" = "source" ]; then
             echo "Building Atoma from source (atoma-src/) ..."
             cargo install --path atoma-src --force --locked
@@ -828,11 +1257,14 @@ jobs:
               URL="https://github.com/yuma-seno/atoma/releases/download/${VERSION}/atoma-linux-x86_64"
             fi
             echo "Downloading Atoma ${VERSION} ..."
+            # Downloaded to a file this user owns and moved with sudo: a self-hosted runner is a
+            # non-root user and /usr/local/bin is root's. Hosted runners have passwordless sudo too.
+            TMP_ATOMA="$(mktemp)"
             waits=(15 60 180)
             attempt=1
             while :; do
               rc=0
-              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o /usr/local/bin/atoma -w '%{http_code}' "$URL") || rc=$?
+              status=$(curl -sSL --connect-timeout 20 --max-time 120 -o "$TMP_ATOMA" -w '%{http_code}' "$URL") || rc=$?
               if [ "$rc" -eq 0 ] && [ "$status" = "200" ]; then
                 break
               fi
@@ -857,7 +1289,10 @@ jobs:
               sleep "$wait"
               attempt=$((attempt + 1))
             done
-            chmod +x /usr/local/bin/atoma
+            # install with mode 0755 rather than mv: mv keeps this user as owner and the 0600 mktemp
+            # mode, and the tool servers run as other users that must be able to execute it.
+            sudo install -m 0755 "$TMP_ATOMA" /usr/local/bin/atoma
+            rm -f "$TMP_ATOMA"
           fi
           atoma --version
       - name: Check the tool servers against their guards
@@ -898,7 +1333,7 @@ jobs:
             echo "this repository does not carry the template's e2e suite (no test:e2e script in package.json); Atomaton's own suite is verified upstream, not here"
           fi
   atomaton-check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -921,10 +1356,31 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
       - name: Setup Bun
         with:
           bun-version: 1.4.2
+          no-cache: true
         uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
       - name: Report the verdict of every check job
         id: verdict
         shell: bash

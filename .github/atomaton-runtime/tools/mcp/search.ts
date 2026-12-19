@@ -17648,6 +17648,8 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
   return by === undefined || run === undefined ? { supersede: Number(supersede) } : { supersede: Number(supersede), by: Number(by), run: Number(run) };
 }, ({ supersede, by, run }) => by === undefined || run === undefined ? `${supersede}` : `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
+var WAITING_ISSUE_TAG = numericTag("waiting-issue");
+var RESUMED_BY_TAG = numericTag("resumed-by");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
@@ -17660,6 +17662,7 @@ var REPORT_HEAD_TAG = stringTag("report-head", "[0-9a-f]{7,40}");
 var CHANGED_TAG = stringTag("changed", "yes|no");
 var LLM_CONTEXT_TAG = stringTag("llm-context", "include|exclude");
 var AGGREGATED_TAG = numericTag("aggregated");
+var LINK_INVALIDATED_TAG = stringTag("link-invalidated", "[A-Za-z0-9_:@.+-]+");
 var SUB_RESULT_TAG = numericTag("sub-result");
 var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?`, (match) => {
   const head = match[1];
@@ -17676,6 +17679,7 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
+var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
 var SESSION_UNSAVED_TAG = stringTag("session", "unsaved");
 var PATROL_TAG = stringTag("patrol", "redispatched|escalated");
@@ -18018,9 +18022,11 @@ function rankIssues(chunks, scores, limit) {
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -18242,7 +18248,6 @@ var AGENT_ENV_NAMES = [
   "PIP_CACHE_DIR",
   "CARGO_HOME",
   "OPENAI_BASE_URL",
-  "ATOMA_PROVIDER",
   "ATOMA_CLAUDE_BIN",
   "ATOMA_CLAUDE_ACP_BIN",
   "ATOMA_ANTIGRAVITY_BIN",
@@ -18255,7 +18260,7 @@ var RUN_STEP_NAMES = [
   "ORCAROUTER_BASE_URL",
   "ANTHROPIC_BASE_URL",
   "COPILOT_BASE_URL",
-  "ATOMA_PROVIDER_IN",
+  "ATOMA_PROVIDER",
   "OPENAI_BASE_URL_IN",
   "ATOMA_CLAUDE_BIN_IN",
   "ATOMA_CLAUDE_ACP_BIN_IN",
@@ -18320,6 +18325,8 @@ function resolveRunsOn(configured) {
     return { labels: [DEFAULT_RUNNER], problems: [] };
   if (typeof configured === "string") {
     const label = configured.trim();
+    if (label.startsWith("["))
+      return resolveJsonRunsOn(label);
     if (!label)
       return { labels: [DEFAULT_RUNNER], problems: ["runs_on is empty; using " + DEFAULT_RUNNER] };
     return { labels: [label], problems: [] };
@@ -18336,6 +18343,23 @@ function resolveRunsOn(configured) {
     return { labels, problems };
   }
   return { labels: [DEFAULT_RUNNER], problems: [`runs_on must be a string or a list of strings; using ${DEFAULT_RUNNER}`] };
+}
+function resolveJsonRunsOn(text) {
+  const fallback = (problem) => ({ labels: [DEFAULT_RUNNER], problems: [`${problem}; using ${DEFAULT_RUNNER}`] });
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return fallback("runs_on is not valid JSON");
+  }
+  if (!Array.isArray(parsed))
+    return fallback("runs_on must be a JSON array of strings");
+  if (parsed.length === 0)
+    return fallback("runs_on is an empty list");
+  if (!parsed.every((entry) => typeof entry === "string" && entry.trim())) {
+    return fallback("runs_on has entries that are not non-empty strings");
+  }
+  return { labels: parsed.map((entry) => entry.trim()), problems: [] };
 }
 
 // src/domain/delivery/wave-plan.ts
@@ -18452,7 +18476,7 @@ function resolveDeclaredJobs(raw, rules) {
     const timeoutMinutes = readWhole(entry.timeout_minutes, { key: "timeout_minutes", fallback: rules.defaultTimeoutMinutes, min: 1, max: MAX_TIMEOUT_MINUTES }, where, problems);
     if (timeoutMinutes === null)
       return;
-    const runner = resolveRunsOn(entry.runs_on);
+    const runner = resolveRunsOn(entry.runs_on ?? rules.defaultRunner);
     for (const problem of runner.problems)
       problems.push(`${where}: ${problem}`);
     seen.add(name);
@@ -18488,15 +18512,81 @@ function readSecrets(raw, reserved, path, where, problems) {
   return found.length > 0 ? null : names;
 }
 
+// src/domain/delivery/environment-extras.ts
+var NAME_PATTERN3 = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function readStrings(raw) {
+  if (raw === undefined || raw === null)
+    return [];
+  if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string" || item.trim() === ""))
+    return null;
+  return raw.map((item) => item.trim());
+}
+function resolveExtras(raw) {
+  const extras = {};
+  const problems = [];
+  if (raw === undefined || raw === null)
+    return { extras, problems };
+  if (!isRecord2(raw))
+    return { extras, problems: ["`environment.extras` must be a map of name to {commands, cache}."] };
+  for (const [name, entry] of Object.entries(raw)) {
+    const where = `\`environment.extras.${name}\``;
+    if (!NAME_PATTERN3.test(name)) {
+      problems.push(`${where}: the name must be lowercase letters, digits and hyphens \u2014 e.g. 'android'.`);
+      continue;
+    }
+    if (!isRecord2(entry)) {
+      problems.push(`${where} must be an object with \`commands\` and optionally \`cache\`.`);
+      continue;
+    }
+    const unknown = Object.keys(entry).filter((key) => key !== "commands" && key !== "cache");
+    if (unknown.length > 0) {
+      problems.push(`${where}: unknown key(s) ${unknown.map((k) => `\`${k}\``).join(", ")}.`);
+      continue;
+    }
+    const commands = readStrings(entry.commands);
+    const cache = readStrings(entry.cache);
+    if (commands === null)
+      problems.push(`${where}: \`commands\` must be an array of non-empty shell commands.`);
+    else if (commands.length === 0)
+      problems.push(`${where}: \`commands\` is empty, so this extra would add nothing.`);
+    if (cache === null)
+      problems.push(`${where}: \`cache\` must be an array of non-empty paths.`);
+    if (commands === null || commands.length === 0 || cache === null)
+      continue;
+    extras[name] = { commands, cache };
+  }
+  return { extras, problems };
+}
+function resolveExtrasNames(raw, where, problems) {
+  if (raw === undefined || raw === null)
+    return [];
+  const names = readStrings(raw);
+  if (names === null) {
+    problems.push(`${where}: \`extras\` must be an array of extras names.`);
+    return null;
+  }
+  return [...new Set(names)];
+}
+
 // src/domain/delivery/check-jobs.ts
 var CHECKS = {
   where: "checks.jobs",
   secrets: CHECK_JOB_RESERVED,
-  defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES
+  defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES,
+  extra: {
+    keys: ["extras"],
+    read: (entry, where, problems) => {
+      const extras = resolveExtrasNames(entry.extras, where, problems);
+      return extras === null ? null : { extras };
+    }
+  }
 };
-function resolveChecks(section, keys) {
+function resolveChecks(section, keys, defaultRunner) {
   const container = typeof section === "object" && section !== null ? section : {};
-  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys });
+  return resolveDeclaredJobs(container.jobs, { ...CHECKS, keys, defaultRunner });
 }
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
@@ -18517,7 +18607,7 @@ function quotedList(keys) {
   const quoted = keys.map((key) => `\`${key}\``);
   return quoted.length === 2 ? quoted.join(" and ") : quoted.join(", ");
 }
-function isRecord2(value) {
+function isRecord3(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function readPatterns(raw, where, problems) {
@@ -18594,7 +18684,7 @@ function resolveMergeGates(raw, keys) {
   const gates = [];
   raw.forEach((entry, index) => {
     const where = `\`merge.gates[${index}]\``;
-    if (!isRecord2(entry)) {
+    if (!isRecord3(entry)) {
       problems.push(`${where} must be an object with ${quotedList(gateKeys)}.`);
       return;
     }
@@ -18607,7 +18697,7 @@ function resolveMergeGates(raw, keys) {
     if (reason === "") {
       problems.push(`${where}: \`reason\` must say why a person should merge this, in their words.`);
     }
-    if (!isRecord2(entry.when)) {
+    if (!isRecord3(entry.when)) {
       problems.push(`${where}: \`when\` must be an object naming at least one condition ` + `(${conditionKeys.join(", ")}).`);
       return;
     }
@@ -18704,17 +18794,17 @@ var DEPLOY_ARMS = {
   }
 };
 var TRIGGERS = Object.keys(DEPLOY_ARMS);
-function isRecord3(value) {
+function isRecord4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function resolveDeployJobs(deploy, keys) {
-  const section = isRecord3(deploy) ? deploy : {};
+function resolveDeployJobs(deploy, keys, defaultRunner) {
+  const section = isRecord4(deploy) ? deploy : {};
   const problems = [];
   const jobs = [];
   const seen = new Set;
   for (const trigger of TRIGGERS) {
     const arm = DEPLOY_ARMS[trigger];
-    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key] });
+    const resolved = resolveDeclaredJobs(section[arm.key], { ...arm.rules, keys: keys?.[arm.key], defaultRunner });
     problems.push(...resolved.problems);
     for (const job of resolved.jobs) {
       if (seen.has(job.name)) {
@@ -18729,10 +18819,11 @@ function resolveDeployJobs(deploy, keys) {
 }
 
 // src/domain/delivery/declared-config.ts
-var NEW_RELEASE_MODES = ["issue", "pr", "pr-agent"];
+var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
+var DEFAULT_DEFER_BELOW = 200;
 var CHAIN_LABELS = ["in_progress", "waiting_for_person", "sub_issue", "launched"];
 
 // src/domain/delivery/shipped-workflows.ts
@@ -18757,7 +18848,7 @@ var REQUIRED_AGENT_KEYS = [
 var CONFIG_SCHEMA = {
   children: {
     base_branch: null,
-    environment: { children: { setup_commands: null, max_reloads: null } },
+    environment: { children: { setup_commands: null, extras: null, max_reloads: null } },
     checks: {
       children: {
         jobs: null,
@@ -18781,7 +18872,8 @@ var CONFIG_SCHEMA = {
       }
     },
     patrol: { children: { mode: null } },
-    agents: { children: { on_config_finding: null, on_update_conflict: null, on_agent_issue: null } },
+    api_quota: { children: { defer_below: null } },
+    agents: { children: { on_config_finding: null, on_agent_issue: null } },
     tools: {
       children: {
         secrets: null,
@@ -18792,7 +18884,7 @@ var CONFIG_SCHEMA = {
     }
   }
 };
-function isRecord4(value) {
+function isRecord5(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function valueList(values) {
@@ -18802,14 +18894,14 @@ function valueList(values) {
 function valueAt(config, path) {
   let node = config;
   for (const name of path.split(".")) {
-    if (!isRecord4(node))
+    if (!isRecord5(node))
       return;
     node = node[name];
   }
   return node;
 }
 function unknownKeys(value, section, prefix) {
-  if (!isRecord4(value))
+  if (!isRecord5(value))
     return [];
   const unknown = [];
   for (const [name, child] of Object.entries(value)) {
@@ -18867,7 +18959,7 @@ function configProblems(facts) {
   const problems = [];
   const declaration = facts.declaration ?? DEPLOYED_CONFIG_DECLARATION;
   const { config, agentNames, workflowFiles } = facts;
-  if (!isRecord4(config)) {
+  if (!isRecord5(config)) {
     return ["`config.yaml` must be a YAML mapping."];
   }
   for (const key of unknownKeys(config, declaration.schema, "").sort()) {
@@ -18875,7 +18967,7 @@ function configProblems(facts) {
   }
   for (const { section, lists } of declaration.alternatives) {
     const value = config[section];
-    if (!isRecord4(value) || value.your_workflow === undefined)
+    if (!isRecord5(value) || value.your_workflow === undefined)
       continue;
     const declared = lists.filter((list) => value[list] !== undefined);
     if (declared.length === 0)
@@ -18883,16 +18975,27 @@ function configProblems(facts) {
     const named = declared.map((list) => `\`${list}\``).join(" and ");
     problems.push(`\`${section}\` sets ${named} and \`your_workflow\`. They are alternatives: \`your_workflow\` ` + `dispatches a workflow of your own and nothing reads ${named}. Remove whichever you did not mean.`);
   }
-  const merge = isRecord4(config.merge) ? config.merge : {};
+  const merge = isRecord5(config.merge) ? config.merge : {};
   problems.push(...resolveMergeGates(merge.gates, declaration.entryKeys.gates).problems);
   problems.push(...resolveDeployJobs(config.deploy, declaration.entryKeys.deploy).problems);
-  problems.push(...resolveChecks(config.checks, declaration.entryKeys.checks).problems);
-  const tools = isRecord4(config.tools) ? config.tools : {};
+  const checks = resolveChecks(config.checks, declaration.entryKeys.checks);
+  problems.push(...checks.problems);
+  const environment = isRecord5(config.environment) ? config.environment : {};
+  const declaredExtras = resolveExtras(environment.extras);
+  problems.push(...declaredExtras.problems);
+  for (const job of checks.jobs) {
+    for (const name of job.extras ?? []) {
+      if (!Object.hasOwn(declaredExtras.extras, name)) {
+        problems.push(`\`checks.jobs\` entry '${job.name}' names extra '${name}', which \`environment.extras\` does not declare.`);
+      }
+    }
+  }
+  const tools = isRecord5(config.tools) ? config.tools : {};
   problems.push(...resolveDeclaredSecrets(tools.secrets, TOOL_SECRETS).problems);
   if (agentNames.length === 0) {
     problems.push("No agent definitions were found. `.github/atomaton/agent-definitions/*.md` is empty or missing.");
   }
-  const agents = isRecord4(config.agents) ? config.agents : {};
+  const agents = isRecord5(config.agents) ? config.agents : {};
   for (const { key, also } of declaration.requiredAgents) {
     const value = agents[key];
     if (typeof value !== "string" || value.trim() === "") {
@@ -18914,21 +19017,13 @@ function configProblems(facts) {
       continue;
     problems.push(`\`${rule.path}\` is '${String(value)}', which is not a ${rule.noun}. ` + `Set ${valueList(rule.values)} (the first is the default).`);
   }
-  const mode = valueAt(config, "update.on_new_release");
-  const conflictAgent = typeof agents.on_update_conflict === "string" ? agents.on_update_conflict.trim() : "";
-  if (mode === "pr-agent" && conflictAgent === "") {
-    problems.push("`update.on_new_release` is `pr-agent`, so `agents.on_update_conflict` must name the agent " + "started on the update pull request to write back the paths the overwrite replaced.");
-  }
-  if (conflictAgent !== "" && agentNames.length > 0 && !agentNames.includes(conflictAgent)) {
-    problems.push(`\`agents.on_update_conflict\` names '${conflictAgent}', which has no agent-definitions/${conflictAgent}.md.`);
-  }
   if (workflowFiles.length > 0) {
     const present = new Set(workflowFiles);
     for (const [section, fallback] of [
       ["checks", DEFAULT_CI_WORKFLOW],
       ["deploy", DEFAULT_CD_WORKFLOW]
     ]) {
-      const named = isRecord4(config[section]) ? config[section].your_workflow : undefined;
+      const named = isRecord5(config[section]) ? config[section].your_workflow : undefined;
       const configured = typeof named === "string" ? named.trim() : "";
       const effective = configured || fallback;
       if (!present.has(effective)) {
@@ -18936,8 +19031,8 @@ function configProblems(facts) {
       }
     }
   }
-  const chain = isRecord4(config.chain) ? config.chain : {};
-  if (isRecord4(chain.labels)) {
+  const chain = isRecord5(config.chain) ? config.chain : {};
+  if (isRecord5(chain.labels)) {
     for (const [key, value] of Object.entries(chain.labels)) {
       if (typeof value !== "string" || value.trim() === "") {
         problems.push(`\`chain.labels.${key}\` must be a non-empty label name.`);
@@ -19015,7 +19110,7 @@ function loadConfig() {
     throw new ConfigMissing(read.path);
   if (read.status === "broken")
     throw new Error(`${read.path}: ${read.reason}`);
-  const config = isRecord4(read.config) ? read.config : {};
+  const config = isRecord5(read.config) ? read.config : {};
   const problems = configProblems({
     config: read.config,
     agentNames: agentNamesIn(machineryPath(AGENT_DEFINITIONS_DIR)),
@@ -19028,9 +19123,15 @@ function loadConfig() {
   return config;
 }
 var DEFAULT_RERANKER = "onnx-community/bge-reranker-v2-m3-ONNX";
+var NO_RERANKER = "none";
 function getRerankerModel() {
   const settings = loadConfig().tools?.servers?.search?.settings;
-  return settings?.reranker_model?.trim() || DEFAULT_RERANKER;
+  const model = settings?.reranker_model?.trim() || DEFAULT_RERANKER;
+  return model.toLowerCase() === NO_RERANKER ? undefined : model;
+}
+function getDeferBelow() {
+  const value = loadConfig().api_quota?.defer_below;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : DEFAULT_DEFER_BELOW;
 }
 
 // src/domain/machinery/model-cache.ts
@@ -19039,7 +19140,89 @@ var MODEL_CACHE_DIR = "atomaton-transformers";
 // src/entrypoints/tools/mcp/search.ts
 import { readFileSync as readFileSync2 } from "fs";
 
+// src/domain/delivery/api-usage.ts
+var VALUE_FLAGS = new Set([
+  "-X",
+  "--method",
+  "-f",
+  "--raw-field",
+  "-F",
+  "--field",
+  "-H",
+  "--header",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "-R",
+  "--repo",
+  "--cache",
+  "--hostname"
+]);
+function endpointKey(args) {
+  const positional = [];
+  for (let i = 0;i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith("-")) {
+      if (VALUE_FLAGS.has(arg))
+        i++;
+      continue;
+    }
+    positional.push(arg);
+  }
+  if (positional[0] !== "api")
+    return positional.slice(0, 2).join(" ") || "(none)";
+  const path = (positional[1] ?? "(none)").split(/[?#]/)[0].replace(/^\//, "");
+  return `api ${path.replace(/^repos\/[^/]+\/[^/]+/, "repos/:repo").replace(/\/\d+(?=\/|$)/g, "/:n")}`;
+}
+
+class CallCounter {
+  counts = new Map;
+  record(args) {
+    const key = endpointKey(args);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+  }
+  get total() {
+    let sum = 0;
+    for (const n of this.counts.values())
+      sum += n;
+    return sum;
+  }
+  summary() {
+    if (this.total === 0)
+      return "";
+    const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+  }
+}
+function parseCoreRateLimit(response) {
+  const core = response?.resources?.core;
+  if (core === undefined)
+    return null;
+  const { limit, used, remaining, reset } = core;
+  if ([limit, used, remaining, reset].some((v) => typeof v !== "number"))
+    return null;
+  return { limit, used, remaining, reset };
+}
+function quotaLow(core, threshold) {
+  return core.remaining < threshold;
+}
+
 // src/adapters/github/gh.ts
+var calls = new CallCounter;
+var exitHookRegistered = false;
+function countCall(args) {
+  if (!exitHookRegistered) {
+    exitHookRegistered = true;
+    process.on("exit", () => {
+      const line = calls.summary();
+      if (line !== "")
+        console.error(line);
+    });
+  }
+  calls.record(args);
+}
 function run(cmd, env) {
   const proc = Bun.spawnSync({
     cmd,
@@ -19071,6 +19254,7 @@ function refuseDispatch(args) {
 }
 function runGh(args, env) {
   refuseDispatch(args);
+  countCall(args);
   return run([...ghCommand(), ...args], env);
 }
 function ghRead(...args) {
@@ -19093,6 +19277,13 @@ function looksTransient(result) {
   if (/HTTP (429|5[0-9][0-9])(?![0-9])/.test(text))
     return true;
   return /(timeout|timed out|connection reset|unexpected EOF|TLS handshake|temporary failure)/i.test(text);
+}
+function ghJson(...args) {
+  const { code, stdout, stderr } = gh(...args);
+  if (code !== 0) {
+    throw new Error(`gh ${args.join(" ")}: ${stderr || stdout}`);
+  }
+  return stdout ? JSON.parse(stdout) : null;
 }
 function gitRun(...args) {
   return run(["git", ...args]);
@@ -19149,6 +19340,22 @@ function ghPaginated(...args) {
       flat.push(...page);
   }
   return flat;
+}
+
+// src/adapters/github/quota-gate.ts
+function deferReason(what) {
+  const threshold = getDeferBelow();
+  if (threshold === 0)
+    return;
+  let core;
+  try {
+    core = parseCoreRateLimit(ghJson("api", "rate_limit"));
+  } catch {
+    return;
+  }
+  if (core === null || !quotaLow(core, threshold))
+    return;
+  return `${what} skipped: core.remaining=${core.remaining} is below api_quota.defer_below=${threshold} (resets ${new Date(core.reset * 1000).toISOString()})`;
 }
 
 // src/domain/work/control-commands.ts
@@ -19212,6 +19419,42 @@ var FENCED_NAME_RE = new RegExp("^`\\/(" + AGENT_NAME_PATTERN + ")`(.*)$");
 
 // src/domain/work/run-report.ts
 var DIED = new Set(["failure", "cancelled", "timed_out", "startup_failure", "stale"]);
+
+// src/adapters/github/link-history.ts
+var LINK_EVENT_TYPES = "PARENT_ISSUE_ADDED_EVENT, PARENT_ISSUE_REMOVED_EVENT, SUB_ISSUE_ADDED_EVENT, SUB_ISSUE_REMOVED_EVENT";
+var PAGE_INFO = "pageInfo { hasNextPage endCursor }";
+var EVENT_NODES = `nodes {
+  __typename
+  ... on ParentIssueAddedEvent { id createdAt actor { __typename login } parent { number } }
+  ... on ParentIssueRemovedEvent { id createdAt actor { __typename login } parent { number } }
+  ... on SubIssueAddedEvent { createdAt actor { __typename login } subIssue { number } }
+  ... on SubIssueRemovedEvent { createdAt actor { __typename login } subIssue { number } }
+}`;
+var COMMENT_NODES = "nodes { createdAt body author { __typename login } }";
+var FIRST_PAGES = `
+fragment History on IssueOrPullRequest {
+  __typename
+  ... on Issue {
+    number title state stateReason
+    labels(first: $labelLimit) { nodes { name } }
+    linkEvents: timelineItems(first: $limit, itemTypes: [${LINK_EVENT_TYPES}]) { ${PAGE_INFO} ${EVENT_NODES} }
+    comments(first: $limit) { ${PAGE_INFO} ${COMMENT_NODES} }
+  }
+}`;
+var MORE_EVENTS = `
+query($owner:String!, $name:String!, $number:Int!, $limit:Int!, $after:String!) {
+  repository(owner:$owner, name:$name) {
+    issue(number:$number) {
+      linkEvents: timelineItems(first: $limit, after: $after, itemTypes: [${LINK_EVENT_TYPES}]) { ${PAGE_INFO} ${EVENT_NODES} }
+    }
+  }
+}`;
+var MORE_COMMENTS = `
+query($owner:String!, $name:String!, $number:Int!, $limit:Int!, $after:String!) {
+  repository(owner:$owner, name:$name) {
+    issue(number:$number) { comments(first: $limit, after: $after) { ${PAGE_INFO} ${COMMENT_NODES} } }
+  }
+}`;
 
 // src/domain/work/addressee.ts
 var resolvedAgainstRoster = Symbol("atomaton.addressee");
@@ -19349,6 +19592,16 @@ function sweepDue(lastSweep, now) {
     return true;
   const last = Date.parse(lastSweep);
   return Number.isNaN(last) || now.getTime() - last >= SWEEP_INTERVAL_MS;
+}
+function planIndexLoad(previous, now, defer) {
+  if (previous === undefined) {
+    const deferred = defer("the full index build");
+    return deferred === undefined ? { kind: "refresh", sweep: false } : { kind: "empty", deferred };
+  }
+  if (!sweepDue(previous.lastSweep, now))
+    return { kind: "refresh", sweep: false };
+  const deferred = defer("the index sweep");
+  return deferred === undefined ? { kind: "refresh", sweep: true } : { kind: "refresh", sweep: false, deferred };
 }
 function fetchIssueBodies(repo) {
   const raw = ghJsonPaged(`repos/${repo}/issues?state=all&per_page=100`);
@@ -19570,10 +19823,16 @@ function loadIndex() {
       log2("the stored index was not valid JSON; rebuilding it");
     }
   }
+  const now = new Date;
+  const plan = planIndexLoad(previous, now, deferReason);
+  if (plan.deferred !== undefined)
+    log2(plan.deferred);
+  if (plan.kind === "empty") {
+    return withDerived({ version: INDEX_VERSION, updatedThrough: "1970-01-01T00:00:00Z", issues: [] });
+  }
   const since = previous?.updatedThrough;
   const fresh = fetchIssues(REPO, since);
-  const now = new Date;
-  const sweep = previous !== undefined && sweepDue(previous.lastSweep, now);
+  const sweep = plan.sweep;
   const swept = sweep && previous ? sweepIssues(REPO, previous.issues) : undefined;
   if (sweep)
     log2(`sweep: ${swept.length} issues after listing every one`);
@@ -19610,10 +19869,12 @@ function cacheDirectory() {
   return `${base}/${MODEL_CACHE_DIR}`;
 }
 async function loadRerankerOnce() {
+  const model = getRerankerModel();
+  if (model === undefined)
+    return;
   const { AutoTokenizer, AutoModelForSequenceClassification, env: transformersEnv } = await import("@huggingface/transformers");
   transformersEnv.cacheDir = cacheDirectory();
   log2(`model cache: ${transformersEnv.cacheDir}`);
-  const model = getRerankerModel();
   const started = Date.now();
   const tokenizer = await AutoTokenizer.from_pretrained(model);
   const cross = await AutoModelForSequenceClassification.from_pretrained(model, { dtype: "q8" });
@@ -19660,8 +19921,10 @@ async function searchIssues(a) {
   const documents = candidates.map((match) => documentFor2(byNumber.get(match.issue), chunks[match.chunk]?.text ?? ""));
   let ordered = candidates;
   try {
-    const scores = await (await loadReranker()).score(a.query, documents);
-    ordered = candidates.map((match, i) => [match, scores[i] ?? 0]).sort((x, y) => y[1] - x[1]).map(([match]) => match);
+    const reranker = await loadReranker();
+    const scores = reranker ? await reranker.score(a.query, documents) : undefined;
+    if (scores)
+      ordered = candidates.map((match, i) => [match, scores[i] ?? 0]).sort((x, y) => y[1] - x[1]).map(([match]) => match);
   } catch (error) {
     report("warning", `reranking failed (${error.message}); these results are first-stage ordered, not reranked`);
   }
@@ -19743,8 +20006,10 @@ async function searchCode(a) {
   let ordered = candidates;
   try {
     const documents = candidates.map((match) => documentFor(passages[match.passage]));
-    const scores = await (await loadReranker()).score(a.query, documents);
-    ordered = candidates.map((match, i) => [match, scores[i] ?? 0]).sort((x, y) => y[1] - x[1]).map(([match]) => match);
+    const reranker = await loadReranker();
+    const scores = reranker ? await reranker.score(a.query, documents) : undefined;
+    if (scores)
+      ordered = candidates.map((match, i) => [match, scores[i] ?? 0]).sort((x, y) => y[1] - x[1]).map(([match]) => match);
   } catch (error) {
     report("warning", `reranking failed (${error.message}); these code results are first-stage ordered, not reranked`);
   }

@@ -1,10 +1,6 @@
 ---
 name: delegate_readonly
 description: Does one small piece of reading or searching and reports what it found, changing nothing. Started by the `delegate_readonly` tool, never by a person.
-provider: claude-code
-model: sonnet
-context_limit: 200000
-vision: false
 knows_about: []
 mcp_servers:
   # The read-only half of the pair. `files_readonly` is the same program as `files`
