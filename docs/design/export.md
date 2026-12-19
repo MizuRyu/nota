@@ -46,7 +46,7 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) 
 
 ## 秘密の伏せ字化
 
-- 本文（Markdown の front matter より後ろ）と索引の `note.title`・`note.body`・`note_fts` の `title`・`body` は、`SecretRedactor.redact` で秘密（API キー・秘密鍵・パスワード類・カード番号）を `⟦secret:N⟧` にした本文から作る。`Run.text` と `Run.link` の表示文字列が対象で、N は本文の全体で出現順の通し番号である。題名は伏せ字化後の本文の先頭行（`Body.title(ofText:)`）である。元の値は書き出し先のどのファイルにも残らない。
+- 本文（Markdown の front matter より後ろ）と索引の `note.title`・`note.body`・`note_fts` の `title`・`body` は、`SecretRedactor.redact` で秘密（API キー・秘密鍵・パスワード類・カード番号）を `⟦secret:N⟧` にした本文から作る。`Run.text` が対象で、N は本文の全体で出現順の通し番号である。`Run.link` の表示名は、リンク先の本文の秘密を切り詰める前に番号の無い `⟦secret⟧` にしてから作る。題名は伏せ字化後の本文の先頭行である。元の値は書き出し先のどのファイルにも残らない。索引は毎回 `note_fts` を作り直し、確定後に `VACUUM` で空きページを除くので、以前の版が平文で書いた索引の内容も残らない。
 - front matter には本文由来の値を入れない。`nota://notes/<UUID>` のリンクの辺（`edge`）は従来どおり作る。UUID・リンク・commit ID・URL は検出の対象でなく、伏せられない。
 - 既定で常に有効であり、メモ単位の解除は無い。`NoteStore` と画面の本文は平文のままである。
 - 伏せ字化は `Export.swift` の `redacted(_:)`（`Redaction.swift`）が、Markdown と索引を作る前に 1 回だけ行う。
