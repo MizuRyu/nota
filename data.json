@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T12:34:01.692Z",
-  "runNumber": "122",
+  "generatedAt": "2026-12-19T12:37:29.702Z",
+  "runNumber": "125",
   "issues": [
     {
       "number": 46,
@@ -393,7 +393,7 @@
               "state": "OPEN",
               "draft": false,
               "checks": "FAILURE",
-              "updatedAt": "2026-12-19T12:32:39Z"
+              "updatedAt": "2026-12-19T12:37:27Z"
             }
           ]
         },
