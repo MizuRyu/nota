@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T12:41:44.794Z",
-  "runNumber": "129",
+  "generatedAt": "2026-12-19T12:42:14.938Z",
+  "runNumber": "130",
   "issues": [
     {
       "number": 46,
@@ -326,6 +326,30 @@
       "parent": null,
       "children": [
         {
+          "number": 70,
+          "title": "書き出しの Markdown 本文と索引（title・body・note_fts）を伏せ字入りにする",
+          "url": "https://github.com/MizuRyu/nota/issues/70",
+          "state": "done",
+          "parent": 55,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-19T12:42:13Z",
+          "prs": [
+            {
+              "number": 75,
+              "title": "書き出しの Markdown 本文と索引を伏せ字入りにする",
+              "url": "https://github.com/MizuRyu/nota/pull/75",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-19T12:40:40Z"
+            }
+          ]
+        },
+        {
           "number": 71,
           "title": "エージェントの書き戻し（update・append・create）で伏せ字を元の値に戻す",
           "url": "https://github.com/MizuRyu/nota/issues/71",
@@ -346,30 +370,6 @@
               "draft": false,
               "checks": "FAILURE",
               "updatedAt": "2026-12-19T12:40:24Z"
-            }
-          ]
-        },
-        {
-          "number": 70,
-          "title": "書き出しの Markdown 本文と索引（title・body・note_fts）を伏せ字入りにする",
-          "url": "https://github.com/MizuRyu/nota/issues/70",
-          "state": "done",
-          "parent": 55,
-          "children": [],
-          "progress": {
-            "done": 0,
-            "total": 0
-          },
-          "updatedAt": "2026-12-19T12:41:35Z",
-          "prs": [
-            {
-              "number": 75,
-              "title": "書き出しの Markdown 本文と索引を伏せ字入りにする",
-              "url": "https://github.com/MizuRyu/nota/pull/75",
-              "state": "MERGED",
-              "draft": false,
-              "checks": "FAILURE",
-              "updatedAt": "2026-12-19T12:40:40Z"
             }
           ]
         },
@@ -426,7 +426,7 @@
         "done": 4,
         "total": 4
       },
-      "updatedAt": "2026-12-19T12:41:41Z",
+      "updatedAt": "2026-12-19T12:42:12Z",
       "prs": []
     },
     {
