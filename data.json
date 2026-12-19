@@ -1,8 +1,7 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T13:02:40.569Z",
-  "runNumber": "138",
+  "generatedAt": "2026-12-19T13:03:11.008Z",
   "issues": [
     {
       "number": 46,
@@ -322,7 +321,7 @@
       "number": 55,
       "title": "エージェントが読む書き出しで、秘密らしい文字列を自動で伏せる",
       "url": "https://github.com/MizuRyu/nota/issues/55",
-      "state": "running",
+      "state": "done",
       "parent": null,
       "children": [
         {
@@ -426,16 +425,16 @@
         "done": 4,
         "total": 4
       },
-      "updatedAt": "2026-12-19T12:44:28Z",
+      "updatedAt": "2026-12-19T13:03:11Z",
       "prs": [
         {
           "number": 76,
           "title": "エージェントが読む書き出しで、秘密らしい文字列を自動で伏せる",
           "url": "https://github.com/MizuRyu/nota/pull/76",
-          "state": "OPEN",
+          "state": "MERGED",
           "draft": false,
           "checks": "PENDING",
-          "updatedAt": "2026-12-19T13:02:37Z"
+          "updatedAt": "2026-12-19T13:02:51Z"
         }
       ]
     },
