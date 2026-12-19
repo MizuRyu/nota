@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T12:38:24.369Z",
-  "runNumber": "126",
+  "generatedAt": "2026-12-19T12:38:54.347Z",
+  "runNumber": "127",
   "issues": [
     {
       "number": 46,
@@ -345,7 +345,7 @@
               "state": "MERGED",
               "draft": false,
               "checks": "FAILURE",
-              "updatedAt": "2026-12-19T12:38:23Z"
+              "updatedAt": "2026-12-19T12:38:41Z"
             }
           ]
         },
@@ -369,7 +369,7 @@
               "state": "OPEN",
               "draft": false,
               "checks": "FAILURE",
-              "updatedAt": "2026-12-19T12:33:37Z"
+              "updatedAt": "2026-12-19T12:38:52Z"
             }
           ]
         },
