@@ -3,7 +3,7 @@
 # Every setting is explained in docs/, one entry per key. The comments here name
 # what a key is; the entry says why, and where the key goes is indexed here:
 #
-#   https://github.com/yuma-seno/atomaton/blob/main/docs/reference/config.md
+#   https://github.com/yuma-seno/atomaton/blob/main/docs/config/reference.md
 #
 # Grouped by who consumes the value. Nothing here says where a file lives --
 # .github/atomaton/README.md has that, and why.
@@ -49,6 +49,14 @@ checks:
   # Naming none runs them in the pull request's tree, with no secret slots in the job
   # at all — where most checks belong, because `bun test` should read the change.
   jobs:
+    - name: ui-lint
+      commands:
+        - bun scripts/ui-lint.ts
+        - bun test scripts/ui-lint.test.ts
+    - name: macos-test
+      runs_on: macos-26
+      commands:
+        - bash scripts/ci-macos.sh
     - name: secrets
       commands:
         - bun run "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/scripts/scan-secrets.ts"
@@ -81,7 +89,8 @@ checks:
 #
 # That is a change from declared order, which is what these lists used to run in.
 # When this release arrives, a list whose order was load-bearing has to say so with
-# `wave` in the same change — see docs/reference/pipeline-entries.md.
+# `wave` in the same change — see docs/pipeline/reference.md, "Migrating a
+# repository to waves".
 deploy:
   # Ships when a change lands on a branch. `branches` is how you say which; leave it
   # out and it means the default branch.
@@ -136,7 +145,13 @@ merge:
 #            opens one follow-up issue naming each of them, with its old content and
 #            where it still is. That pull request does not merge itself while the work
 #            is outstanding, so the restoring commits land on it before it lands.
-# `pr` needs the ATOMATON_UPDATE_TOKEN secret, which the update itself
+#   pr-agent the same, and `agents.on_update_conflict` names the agent the follow-up is
+#            started on -- on the update pull request, because that is the branch those
+#            commits go on. This template ships that mode and that name together, and
+#            they are read as a pair; `pr` and `issue` start nobody and leave the issue
+#            for a person.
+#
+# `pr` and `pr-agent` need the ATOMATON_UPDATE_TOKEN secret, which the update itself
 # needs anyway. Without it nothing is started and the machinery writes the notice
 # after all, headed by a warning that says why: neither that nor a refused dispatch
 # is a reason for the scheduled run to fail.
@@ -152,7 +167,7 @@ merge:
 # starts noticing only the releases whose notes carry the mark
 # `<!-- atomaton:adopt -->` -- to keep noticing every release, set this to `all`.
 update:
-  on_new_release: pr
+  on_new_release: pr-agent
   detection_scope:
     # One of `marked` or `all`.
     #
@@ -227,6 +242,12 @@ agents:
   # whether to act on; the rest name a run that always happens.
   on_agent_issue: atomaton
 
+  # Started on the update pull request whose overwrite replaced paths this repository
+  # had written, with the follow-up issue that names them. Required when
+  # `update.on_new_release` is `pr-agent` -- the shipped value above is that mode, so
+  # the name ships beside it: the two are checked as a pair.
+  on_update_conflict: engineer
+
 
 # What an agent can reach, and under what watch.
 #
@@ -242,7 +263,7 @@ tools:
   #
   # A name Atomaton does not ship is added. A name it does ship is overridden field by
   # field, so raising one timeout does not mean copying an argv. The shipped set is
-  # listed in .github/atomaton/README.md and in docs/reference/tools.md; it is not here
+  # listed in .github/atomaton/README.md and in docs/tools/reference.md; it is not here
   # because deleting one breaks a run, and an agent only starts the servers its own
   # `mcp_servers` names.
   servers: {}
