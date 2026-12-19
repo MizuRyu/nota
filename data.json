@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T12:27:28.589Z",
-  "runNumber": "120",
+  "generatedAt": "2026-12-19T12:29:07.975Z",
+  "runNumber": "121",
   "issues": [
     {
       "number": 46,
@@ -329,14 +329,14 @@
           "number": 56,
           "title": "秘密検出・伏せ字化の共通実装を NotaModel に追加する",
           "url": "https://github.com/MizuRyu/nota/issues/56",
-          "state": "running",
+          "state": "done",
           "parent": 55,
           "children": [],
           "progress": {
             "done": 0,
             "total": 0
           },
-          "updatedAt": "2026-12-19T12:27:27Z",
+          "updatedAt": "2026-12-19T12:29:06Z",
           "prs": [
             {
               "number": 57,
@@ -351,10 +351,10 @@
         }
       ],
       "progress": {
-        "done": 0,
+        "done": 1,
         "total": 1
       },
-      "updatedAt": "2026-12-16T14:23:39Z",
+      "updatedAt": "2026-12-19T12:29:07Z",
       "prs": []
     },
     {
