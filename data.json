@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T12:37:29.702Z",
-  "runNumber": "125",
+  "generatedAt": "2026-12-19T12:38:24.369Z",
+  "runNumber": "126",
   "issues": [
     {
       "number": 46,
@@ -326,6 +326,30 @@
       "parent": null,
       "children": [
         {
+          "number": 72,
+          "title": "MCP のツール説明に伏せ字の意味を書き、mcp.md と feature.md に反映する",
+          "url": "https://github.com/MizuRyu/nota/issues/72",
+          "state": "running",
+          "parent": 55,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-19T12:38:24Z",
+          "prs": [
+            {
+              "number": 73,
+              "title": "MCP のツール説明と文書に伏せ字の意味を書く",
+              "url": "https://github.com/MizuRyu/nota/pull/73",
+              "state": "MERGED",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-19T12:38:23Z"
+            }
+          ]
+        },
+        {
           "number": 70,
           "title": "書き出しの Markdown 本文と索引（title・body・note_fts）を伏せ字入りにする",
           "url": "https://github.com/MizuRyu/nota/issues/70",
@@ -369,31 +393,7 @@
               "state": "OPEN",
               "draft": false,
               "checks": "FAILURE",
-              "updatedAt": "2026-12-19T12:33:19Z"
-            }
-          ]
-        },
-        {
-          "number": 72,
-          "title": "MCP のツール説明に伏せ字の意味を書き、mcp.md と feature.md に反映する",
-          "url": "https://github.com/MizuRyu/nota/issues/72",
-          "state": "running",
-          "parent": 55,
-          "children": [],
-          "progress": {
-            "done": 0,
-            "total": 0
-          },
-          "updatedAt": "2026-12-19T12:33:03Z",
-          "prs": [
-            {
-              "number": 73,
-              "title": "MCP のツール説明と文書に伏せ字の意味を書く",
-              "url": "https://github.com/MizuRyu/nota/pull/73",
-              "state": "OPEN",
-              "draft": false,
-              "checks": "FAILURE",
-              "updatedAt": "2026-12-19T12:37:27Z"
+              "updatedAt": "2026-12-19T12:38:22Z"
             }
           ]
         },
