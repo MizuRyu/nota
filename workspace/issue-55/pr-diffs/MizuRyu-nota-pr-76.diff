@@ -1,0 +1,735 @@
+diff --git a/NotaCore/Sources/NotaExport/Export.swift b/NotaCore/Sources/NotaExport/Export.swift
+index b88dd52..13f7a34 100644
+--- a/NotaCore/Sources/NotaExport/Export.swift
++++ b/NotaCore/Sources/NotaExport/Export.swift
+@@ -44,13 +44,16 @@ extension NoteStore {
+ 
+         let stored = try notes()
+         // 内部リンクの表示名は、書き出すメモの現在のタイトルで差し込む。Markdown と索引の両方が同じ本文を使う
+-        let bodies = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0.body) })
++        // why: 表示名はリンク先の題名の先頭だけで、切り詰めた秘密は検出できない。切り詰める前のリンク先の本文で伏せる
++        let bodies = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, SecretRedactor.masked($0.body)) })
+         let notes = stored.map { note in
+             var note = note
+-            note.body = Body(note.body.runs.map { run -> Run in
++            let titled = Body(note.body.runs.map { run -> Run in
+                 guard case .link(let text, let url) = run else { return run }
+                 return .link(text: NoteLink.displayTitle(of: url, storedText: text) { bodies[$0] }, url: url)
+             })
++            // why: 秘密の元の値を書き出し先に残さない。Markdown と索引は、この伏せ字化後の本文だけから作る
++            note.body = SecretRedactor.redact(titled).body
+             return note
+         }
+         var written = 0
+diff --git a/NotaCore/Sources/NotaExport/Index.swift b/NotaCore/Sources/NotaExport/Index.swift
+index 8834d3f..d670930 100644
+--- a/NotaCore/Sources/NotaExport/Index.swift
++++ b/NotaCore/Sources/NotaExport/Index.swift
+@@ -38,7 +38,8 @@ private let schema = """
+       PRIMARY KEY (src_id, dst_id, kind)
+     ) STRICT, WITHOUT ROWID;
+     CREATE INDEX edge_dst ON edge (dst_id);
+-    CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
++    DROP TABLE IF EXISTS note_fts;
++    CREATE VIRTUAL TABLE note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
+     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+     """
+ 
+@@ -49,7 +50,7 @@ func writeIndex(of notes: [Note], to root: URL) throws {
+     try database.execute("PRAGMA journal_mode = DELETE; BEGIN IMMEDIATE;")
+     // 旧版の索引も同じ接続で再利用できるよう、派生テーブルをトランザクション内で再作成する。
+     try database.execute(schema)
+-    try database.execute("DELETE FROM note_fts; DELETE FROM meta;")
++    try database.execute("DELETE FROM meta;")
+     let exported = Set(notes.map(\.id))
+     for note in notes {
+         let id = note.id.description
+@@ -78,6 +79,8 @@ func writeIndex(of notes: [Note], to root: URL) throws {
+         try database.run("INSERT INTO meta (key, value) VALUES (?, ?)", [key, value])
+     }
+     try database.execute("COMMIT")
++    // why: 置き換えた行の元の内容は空きページに残る。以前の版が平文で書いた索引からも秘密を消すため、毎回ファイルを詰め直す
++    try database.execute("VACUUM")
+ }
+ 
+ /// 索引を作成する SQLite の接続。NotaStore の接続の型は internal なので、索引の作成に必要な呼び出しだけを持つ
+diff --git a/NotaCore/Sources/NotaMCP/main.swift b/NotaCore/Sources/NotaMCP/main.swift
+index 9cd6933..87afb4d 100644
+--- a/NotaCore/Sources/NotaMCP/main.swift
++++ b/NotaCore/Sources/NotaMCP/main.swift
+@@ -506,7 +506,7 @@ private let toolDefinitions: [[String: Any]] = [
+     ],
+     [
+         "name": "nota_read_note",
+-        "description": "指定した UUID のメモのメタデータと Markdown 本文全文を取得する。",
++        "description": "指定した UUID のメモのメタデータと Markdown 本文全文を取得する。本文中の ⟦secret:N⟧ は、秘密らしい文字列を自動で伏せた印（N は本文で現れた順の 1 始まり）。書き戻すと元の値に戻り、伏せ字を消すとその値を削除する。リンクの表示名の ⟦secret⟧ は、番号の無い伏せ字で元に戻らない。",
+         "inputSchema": [
+             "type": "object",
+             "additionalProperties": false,
+@@ -597,14 +597,14 @@ private let requestIDSchema: [String: Any] = [
+ ]
+ 
+ private let writeToolDefinitions: [[String: Any]] = [
+-    writeTool("nota_create_note", "Nota に新しいメモを作成する。text は Markdown として解析せずに本文として保存する。",
++    writeTool("nota_create_note", "Nota に新しいメモを作成する。text は Markdown として解析せずに本文として保存する。⟦secret:N⟧ の伏せ字を含む text は INVALID_ARGUMENT になる。",
+               required: ["request_id", "text"],
+               properties: ["request_id": requestIDSchema, "text": ["type": "string"], "is_pinned": ["type": "boolean"],
+                            "folder": labelSchema, "agent_flag": labelSchema]),
+-    writeTool("nota_update_note", "メモの本文全体を text で置換する。base_revision が古い場合は原本を残して衝突の複製に保存する。",
++    writeTool("nota_update_note", "メモの本文全体を text で置換する。base_revision が古い場合は原本を残して衝突の複製に保存する。本文中の ⟦secret:N⟧ は、秘密らしい文字列を自動で伏せた印（N は本文で現れた順の 1 始まり）。書き戻すと元の値に戻り、伏せ字を消すとその値を削除する。リンクの表示名の ⟦secret⟧ は元に戻らない。存在しない N は INVALID_ARGUMENT。base_revision が現在の版と一致しない更新は、伏せ字を含むと拒否されるので、読み直してやり直す。",
+               required: ["request_id", "id", "base_revision", "text"],
+               properties: ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema, "text": ["type": "string"]]),
+-    writeTool("nota_append_note", "base_revision が現在の版と一致する場合だけ、メモの末尾に text を追加する。改行は補わない。",
++    writeTool("nota_append_note", "base_revision が現在の版と一致する場合だけ、メモの末尾に text を追加する。改行は補わない。text 中の ⟦secret:N⟧ は、現在の本文で N 番目に伏せた秘密の元の値に戻る。既存の本文は変えない。存在しない N は INVALID_ARGUMENT。",
+               required: ["request_id", "id", "base_revision", "text"],
+               properties: ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema,
+                            "text": ["type": "string", "minLength": 1]]),
+diff --git a/NotaCore/Sources/NotaModel/Body.swift b/NotaCore/Sources/NotaModel/Body.swift
+index 9b5c46c..dbed652 100644
+--- a/NotaCore/Sources/NotaModel/Body.swift
++++ b/NotaCore/Sources/NotaModel/Body.swift
+@@ -69,8 +69,14 @@ public struct Body: Equatable, Sendable {
+         return try! JSONSerialization.data(withJSONObject: objects, options: [.sortedKeys, .withoutEscapingSlashes])
+     }
+ 
+-    public var title: String {
+-        displayText.split(whereSeparator: \.isNewline)
++    public var title: String { Self.title(ofText: displayText) }
++
++    /// 画面に表示される文字（`displayText`）を伏せ字化した本文などから題名を作るための入口
++    public var plainText: String { displayText }
++
++    /// 本文の先頭の空でない行。伏せ字化後の本文からも同じ規則で題名を作れる
++    public static func title(ofText text: String) -> String {
++        text.split(whereSeparator: \.isNewline)
+             .lazy
+             .map { $0.trimmingCharacters(in: .whitespaces) }
+             .first { !$0.isEmpty } ?? ""
+diff --git a/NotaCore/Sources/NotaModel/SecretRedactor.swift b/NotaCore/Sources/NotaModel/SecretRedactor.swift
+new file mode 100644
+index 0000000..a7d5c24
+--- /dev/null
++++ b/NotaCore/Sources/NotaModel/SecretRedactor.swift
+@@ -0,0 +1,183 @@
++import Foundation
++
++/// 秘密（API キー・秘密鍵・パスワード類・カード番号）の検出と伏せ字化。
++/// 書き出しは `redact`、書き戻しは `restore` を使う。どちらも同じ規則に基づき、結果は入力だけで決まる。
++///
++/// 既知形式の規則は gitleaks（MIT）の規則集の接頭辞と形を参考に、誤検出を減らす方向で手書きしたもの。
++public enum SecretRedactor {
++    public struct RestoreResult: Equatable, Sendable {
++        /// 戻せた伏せ字を元の値に置き換えた本文。`secrets` に無い番号の伏せ字はそのまま残る
++        public let text: String
++        /// `secrets` に対応する値が無かった伏せ字の番号（出現順、重複なし）
++        public let missing: [Int]
++    }
++
++    public static func placeholder(_ index: Int) -> String { "⟦secret:\(index)⟧" }
++
++    /// 書き戻しで元に戻さない伏せ字。リンクの表示名に使う
++    public static let mask = "⟦secret⟧"
++
++    public static func redact(_ text: String, numberingFrom first: Int = 1) -> (text: String, secrets: [String]) {
++        var secrets: [String] = []
++        let text = replacingSecrets(in: text) { secret in
++            secrets.append(secret)
++            return placeholder(first + secrets.count - 1)
++        }
++        return (text, secrets)
++    }
++
++    public static func masked(_ text: String) -> String {
++        replacingSecrets(in: text) { _ in mask }
++    }
++
++    public static func masked(_ body: Body) -> Body {
++        Body(body.runs.map { run in
++            switch run {
++            case .text(let text): .text(masked(text))
++            case .link(let text, let url): .link(text: masked(text), url: url)
++            case .image: run
++            }
++        })
++    }
++
++    /// why: 番号をこのメモの text だけで振るので、書き出しの番号を同じ版の本文から書き戻しで再現できる。
++    /// why: link の表示名はリンク先の題名（他のメモの本文）から作られ、このメモの版と独立に変わるため、番号を振らない
++    public static func redact(_ body: Body) -> (body: Body, secrets: [String]) {
++        var secrets: [String] = []
++        let runs = body.runs.map { run -> Run in
++            switch run {
++            case .text(let text):
++                let result = redact(text, numberingFrom: secrets.count + 1)
++                secrets += result.secrets
++                return .text(result.text)
++            case .link(let text, let url): return .link(text: masked(text), url: url)
++            case .image: return run
++            }
++        }
++        return (Body(runs), secrets)
++    }
++
++    private static func replacingSecrets(in text: String, with replacement: (String) -> String) -> String {
++        let ns = text as NSString
++        var out = ""
++        var cursor = 0
++        for span in mergedSpans(in: text).sorted(by: { $0.location < $1.location }) {
++            out += ns.substring(with: NSRange(location: cursor, length: span.location - cursor))
++            out += replacement(ns.substring(with: span))
++            cursor = span.location + span.length
++        }
++        return out + ns.substring(from: cursor)
++    }
++
++    public static func containsPlaceholder(_ text: String) -> Bool {
++        placeholderRegex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
++    }
++
++    public static func restore(_ text: String, secrets: [String]) -> RestoreResult {
++        let ns = text as NSString
++        var out = ""
++        var missing: [Int] = []
++        var cursor = 0
++        for match in placeholderRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
++            out += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
++            let number = Int(ns.substring(with: match.range(at: 1)))
++            if let number, number >= 1, number <= secrets.count {
++                out += secrets[number - 1]
++            } else {
++                out += ns.substring(with: match.range)
++                if let number, !missing.contains(number) { missing.append(number) }
++            }
++            cursor = match.range.location + match.range.length
++        }
++        out += ns.substring(from: cursor)
++        return RestoreResult(text: out, missing: missing)
++    }
++
++    // MARK: - 検出
++
++    private static let placeholderRegex = try! NSRegularExpression(pattern: "⟦secret:([0-9]{1,9})⟧")
++
++    private static let knownPatterns: [NSRegularExpression] = [
++        "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----",
++        "\\bgh[pousr]_[A-Za-z0-9]{36,}",
++        "\\bgithub_pat_[A-Za-z0-9_]{22,}",
++        "\\bglpat-[A-Za-z0-9_-]{20,}",
++        "\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b",
++        "\\bxox[abprs]-[A-Za-z0-9-]{10,}",
++        "\\b[spr]k_(?:live|test)_[A-Za-z0-9]{16,}",
++        "\\bsk-ant-[A-Za-z0-9_-]{20,}",
++        "\\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}",
++        "\\bAIza[0-9A-Za-z_-]{35}",
++    ].map { try! NSRegularExpression(pattern: $0) }
++
++    /// 見出し語（後ろに識別子の続きを許す: `client_secret`）＋ 区切り ＋ 値。値は第 1 グループ
++    private static let keywordPattern = try! NSRegularExpression(
++        pattern: "(?:token|secret|password|passwd|api[_-]?key|apikey|パスワード)[A-Za-z0-9_]*[\"']?(?:\\s*[:=]\\s*|\\s+)[\"']?([^\\s\"'`,;]{8,})",
++        options: .caseInsensitive)
++
++    private static let cardPattern = try! NSRegularExpression(
++        pattern: "(?<![A-Za-z0-9-])(?:[0-9][ -]?){12,18}[0-9](?![A-Za-z0-9-])")
++
++    private static let uuidPattern = try! NSRegularExpression(
++        pattern: "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")
++
++    private static func mergedSpans(in text: String) -> [NSRange] {
++        let ns = text as NSString
++        let all = NSRange(location: 0, length: ns.length)
++        var found: [NSRange] = []
++        for regex in knownPatterns {
++            found += regex.matches(in: text, range: all).map(\.range)
++        }
++        for match in keywordPattern.matches(in: text, range: all) {
++            let value = match.range(at: 1)
++            if isHighEntropyValue(ns.substring(with: value)) { found.append(value) }
++        }
++        for match in cardPattern.matches(in: text, range: all) {
++            let digits = ns.substring(with: match.range).filter(\.isNumber)
++            if (13...19).contains(digits.count), passesLuhn(digits) { found.append(match.range) }
++        }
++        // 重なりは先頭が早い方、同じなら長い方に寄せて 1 つにする
++        found.sort { ($0.location, -$0.length) < ($1.location, -$1.length) }
++        var merged: [NSRange] = []
++        for range in found {
++            if let last = merged.last, range.location < last.location + last.length {
++                let end = max(last.location + last.length, range.location + range.length)
++                merged[merged.count - 1] = NSRange(location: last.location, length: end - last.location)
++            } else {
++                merged.append(range)
++            }
++        }
++        return merged
++    }
++
++    private static func isHighEntropyValue(_ value: String) -> Bool {
++        let range = NSRange(location: 0, length: (value as NSString).length)
++        if uuidPattern.firstMatch(in: value, range: range) != nil { return false }
++        if value.contains("://") || containsPlaceholder(value) { return false }
++        guard value.contains(where: \.isLetter), value.contains(where: \.isNumber) else { return false }
++        return shannonEntropy(value) >= 3.0
++    }
++
++    private static func shannonEntropy(_ value: String) -> Double {
++        var counts: [Character: Int] = [:]
++        for character in value { counts[character, default: 0] += 1 }
++        let total = Double(value.count)
++        return counts.values.reduce(0) { sum, count in
++            let p = Double(count) / total
++            return sum - p * log2(p)
++        }
++    }
++
++    private static func passesLuhn(_ digits: String) -> Bool {
++        var sum = 0
++        for (offset, character) in digits.reversed().enumerated() {
++            guard var digit = character.wholeNumberValue else { return false }
++            if offset % 2 == 1 {
++                digit *= 2
++                if digit > 9 { digit -= 9 }
++            }
++            sum += digit
++        }
++        return sum % 10 == 0
++    }
++}
+diff --git a/NotaCore/Sources/NotaStore/NoteStore+Agent.swift b/NotaCore/Sources/NotaStore/NoteStore+Agent.swift
+index eff664a..fc93dfe 100644
+--- a/NotaCore/Sources/NotaStore/NoteStore+Agent.swift
++++ b/NotaCore/Sources/NotaStore/NoteStore+Agent.swift
+@@ -62,14 +62,19 @@ extension NoteStore {
+     private func apply(_ operation: AgentWrite, at date: Date) throws -> AgentWriteResult {
+         switch operation {
+         case .create(let text, let isPinned, let folder, let agentFlag):
++            // why: validate ではなく要求 ID の照合の後で検査する。この検査より前の版で確定した同じ要求の再送に、記録した結果を返すため
++            guard !SecretRedactor.containsPlaceholder(text) else {
++                throw AgentWriteError.invalidArgument("新規作成の text に伏せ字 ⟦secret:N⟧ は使えません")
++            }
+             let note = Note(id: NoteID(), body: try withinLimit(Body([.text(text)])), revision: RevisionID(),
+                             createdAt: date, modifiedAt: date, isPinned: isPinned, folder: folder, agentFlag: agentFlag)
+             try write(note)
+             try markPending(note)
+             return try result(.saved, of: note.id)
+         case .update(let id, let base, let text):
+-            _ = try live(id)
+-            switch try applySave(withinLimit(Body([.text(text)])), for: id, basedOn: base, at: date) {
++            let current = try live(id)
++            let restored = try restoringSecrets(in: text, of: current, basedOn: base)
++            switch try applySave(withinLimit(Body([.text(restored)])), for: id, basedOn: base, at: date) {
+             case .saved: return try result(.saved, of: id)
+             case .unchanged: return try result(.unchanged, of: id)
+             case .forked(let copy): return try result(.forked, of: copy)
+@@ -77,7 +82,8 @@ extension NoteStore {
+             }
+         case .append(let id, let base, let text):
+             let note = try live(id, at: base)
+-            _ = try replace(note, id: id, with: withinLimit(Body(note.body.runs + [.text(text)])), at: date)
++            let restored = try restoringSecrets(in: text, of: note, basedOn: base)
++            _ = try replace(note, id: id, with: withinLimit(Body(note.body.runs + [.text(restored)])), at: date)
+             return try result(.saved, of: id)
+         case .setMetadata(let id, let base, let isPinned, let folder, let agentFlag):
+             let note = try live(id, at: base)
+@@ -98,6 +104,19 @@ extension NoteStore {
+         return note
+     }
+ 
++    /// 伏せ字 `⟦secret:N⟧` を、書き出しと同じ規則で `note` の本文から検出した N 番目の元の値へ戻す。
++    /// 伏せ字が無ければ何もしない。N は版が同じ本文でしか一致しないので、`base` が現在の版と違えば特定できず、
++    /// 衝突の複製（誤った値を入れうる）を作らず拒否する。伏せ字を消した書き戻しは復元しないので、その値の削除になる
++    private func restoringSecrets(in text: String, of note: Note, basedOn base: RevisionID) throws -> String {
++        guard SecretRedactor.containsPlaceholder(text) else { return text }
++        guard note.revision == base else { throw AgentWriteError.revisionConflict }
++        let restored = SecretRedactor.restore(text, secrets: SecretRedactor.redact(note.body).secrets)
++        guard restored.missing.isEmpty else {
++            throw AgentWriteError.invalidArgument("存在しない伏せ字の番号があります: \(restored.missing.map(String.init).joined(separator: ", "))")
++        }
++        return restored.text
++    }
++
+     private func withinLimit(_ body: Body) throws -> Body {
+         guard body.json().count <= Body.maxEncodedBytes else { throw StoreError.bodyTooLarge }
+         return body
+diff --git a/NotaCore/Tests/NotaExportTests/RedactionTests.swift b/NotaCore/Tests/NotaExportTests/RedactionTests.swift
+new file mode 100644
+index 0000000..4897dbd
+--- /dev/null
++++ b/NotaCore/Tests/NotaExportTests/RedactionTests.swift
+@@ -0,0 +1,128 @@
++import Foundation
++@testable import NotaExport
++import NotaModel
++import NotaStore
++import Testing
++
++struct RedactionTests {
++    let workspace = Workspace()
++    // 検出器の試験と同じく、完成形をソースに書かず実行時に連結する（secret scanning に掛からないようにする）
++    let github = "gh" + "p_" + String(repeating: "aB3dE6", count: 6)
++    let aws = "AK" + "IA" + "ABCDEFGH12345678"
++    let commit = "0123456789abcdef0123456789abcdef01234567"
++
++    private func allExportedText() throws -> String {
++        var text = ""
++        for name in try workspace.names(in: "notes") { text += try workspace.contents(of: "notes/\(name)") }
++        text += String(decoding: try Data(contentsOf: workspace.file("index.sqlite")), as: UTF8.self)
++        return text
++    }
++
++    @Test("R01 書き出した Markdown と索引に秘密の元の値が残らず、伏せ字が入る。UUID・リンク・commit ID・URL は伏せない")
++    func redactsExport() async throws {
++        let store = try workspace.open()
++        let target = NoteID(), source = NoteID()
++        _ = try await store.save(text("リンク先"), for: target, basedOn: nil)
++        let body = Body([
++            .text("\(github) の件\n鍵 \(aws) と \(commit) と https://example.com/a/b と id \(UUID().uuidString)\n"),
++            .link(text: "リンク先", url: NoteLink.url(for: target)),
++        ])
++        _ = try await store.save(body, for: source, basedOn: nil)
++
++        _ = try await workspace.export(from: store)
++
++        let everything = try allExportedText()
++        #expect(!everything.contains(github))
++        #expect(!everything.contains(aws))
++        let document = try workspace.contents(of: "notes/\(source).md")
++        #expect(document.contains("⟦secret:1⟧") && document.contains("⟦secret:2⟧"))
++        #expect(document.contains(commit) && document.contains("https://example.com/a/b"))
++        #expect(document.contains("nota://notes/\(target)"))
++        #expect(try workspace.query("SELECT title FROM note WHERE id = ?", source.description) == [["⟦secret:1⟧ の件"]])
++        #expect(try workspace.query("SELECT instr(body, '⟦secret:2⟧') > 0 FROM note WHERE id = ?", source.description) == [["1"]])
++        #expect(try workspace.query("SELECT id FROM note_fts WHERE note_fts MATCH '\"secret:1\"'") == [[source.description]])
++        #expect(try workspace.query("SELECT src_id, dst_id, kind FROM edge") == [[source.description, target.description, "link"]])
++    }
++
++    @Test("R02 NoteStore から読む本文は平文のままである")
++    func storeKeepsPlainText() async throws {
++        let store = try workspace.open()
++        let id = NoteID()
++        _ = try await store.save(text(github), for: id, basedOn: nil)
++
++        _ = try await workspace.export(from: store)
++
++        let stored = try await store.notes().first { $0.id == id }
++        #expect(stored?.body.plainText == github)
++    }
++
++    @Test("R03 伏せ字化前の書き出しがあっても、次の書き出しで Markdown と索引が書き直される")
++    func rewritesPlainExport() async throws {
++        let store = try workspace.open()
++        let id = NoteID()
++        _ = try await store.save(text(github), for: id, basedOn: nil)
++        _ = try await workspace.export(from: store)
++        // 旧版の書き出しを再現する: 元の値を含む Markdown
++        try Data("---\nid: \(id)\n---\n\(github)".utf8).write(to: workspace.file("notes/\(id).md"))
++
++        let summary = try await workspace.export(from: store)
++
++        #expect(summary.written == 1)
++        #expect(try workspace.contents(of: "notes/\(id).md").contains("⟦secret:1⟧"))
++        #expect(!(try allExportedText()).contains(github))
++    }
++
++    @Test("R04 text の秘密は本文の全体で通し番号になり、link の表示名の秘密は番号の無い伏せ字になる")
++    func numbering() {
++        let body = SecretRedactor.redact(Body([.text(github), .link(text: aws, url: URL(string: "https://example.com")!), .text(" " + github)]))
++        #expect(body.body.plainText == "⟦secret:1⟧⟦secret⟧ ⟦secret:2⟧")
++        #expect(body.secrets == [github, github])
++    }
++
++    @Test("R05 リンクを挟む本文を書き出しから読み、同じ版で全文を書き戻すと、伏せ字が元の値に戻る")
++    func multiRunWriteBack() async throws {
++        let store = try workspace.open()
++        let id = NoteID()
++        let body = Body([.text(github), .link(text: aws, url: URL(string: "https://example.com")!), .text(" " + github)])
++        _ = try await store.save(body, for: id, basedOn: nil)
++        _ = try await workspace.export(from: store)
++        let exported = try #require(try workspace.contents(of: "notes/\(id).md").components(separatedBy: "---\n").last)
++        #expect(exported.hasPrefix("⟦secret:1⟧[⟦secret⟧]") && exported.hasSuffix(" ⟦secret:2⟧"))
++
++        let revision = try #require(try await store.note(id)).revision
++        let result = try await store.perform(.update(id: id, baseRevision: revision, text: exported + "確認済み"), requestID: UUID())
++
++        #expect(result.status == .saved)
++        let restored = try #require(try await store.note(id)).body.plainText
++        #expect(restored.hasPrefix(github + "[⟦secret⟧]") && restored.hasSuffix(" \(github)確認済み"))
++    }
++
++    @Test("R06 リンクの表示名に入るリンク先の題名は、切り詰める前に伏せる")
++    func linkTitleIsMaskedBeforeTruncation() async throws {
++        let store = try workspace.open()
++        let target = NoteID(), source = NoteID()
++        _ = try await store.save(text(github + " の件"), for: target, basedOn: nil)
++        _ = try await store.save(Body([.link(text: "件", url: NoteLink.url(for: target))]), for: source, basedOn: nil)
++
++        _ = try await workspace.export(from: store)
++
++        #expect(try workspace.contents(of: "notes/\(source).md").contains("[⟦secret⟧ の件]"))
++        #expect(!(try allExportedText()).contains(String(github.prefix(12))))
++    }
++
++    @Test("R07 以前の版が平文の行を書いた索引も、次の書き出しの後はファイルのどこにも元の値が残らない")
++    func rewritesPlainIndex() async throws {
++        let store = try workspace.open()
++        let id = NoteID()
++        _ = try await store.save(text("メモ"), for: id, basedOn: nil)
++        _ = try await workspace.export(from: store)
++        try workspace.write(index: "UPDATE note SET title = ?1, body = ?1", github)
++        // why: 新しい索引で上書きされない量の空きページを作る。少量だと書き直しで同じページが再利用され、残存を検出できない
++        try workspace.write(index: "INSERT INTO note_fts (id, title, body) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300) SELECT i, ?1, ?1 FROM n", github)
++        #expect((try allExportedText()).contains(github))
++
++        _ = try await workspace.export(from: store)
++
++        #expect(!(try allExportedText()).contains(github))
++    }
++}
+diff --git a/NotaCore/Tests/NotaExportTests/Support.swift b/NotaCore/Tests/NotaExportTests/Support.swift
+index be82aeb..d5e1eb2 100644
+--- a/NotaCore/Tests/NotaExportTests/Support.swift
++++ b/NotaCore/Tests/NotaExportTests/Support.swift
+@@ -48,9 +48,18 @@ final class Workspace: Sendable {
+ 
+     /// 書き出しのコードとは別の接続で、`index.sqlite` を読み取り専用で開いて問い合わせる
+     func query(_ sql: String, _ arguments: String...) throws -> [[String?]] {
++        try rows(sql, arguments, flags: SQLITE_OPEN_READONLY)
++    }
++
++    /// 以前の版が書いた索引の内容を再現する
++    func write(index sql: String, _ arguments: String...) throws {
++        _ = try rows(sql, arguments, flags: SQLITE_OPEN_READWRITE)
++    }
++
++    private func rows(_ sql: String, _ arguments: [String], flags: Int32) throws -> [[String?]] {
+         var handle: OpaquePointer?
+         defer { sqlite3_close_v2(handle) }
+-        guard sqlite3_open_v2(file("index.sqlite").path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
++        guard sqlite3_open_v2(file("index.sqlite").path, &handle, flags, nil) == SQLITE_OK else {
+             throw SQLiteFailure(message: "sqlite3_open_v2")
+         }
+         var statement: OpaquePointer?
+diff --git a/NotaCore/Tests/NotaModelTests/SecretRedactorTests.swift b/NotaCore/Tests/NotaModelTests/SecretRedactorTests.swift
+new file mode 100644
+index 0000000..05b1e7d
+--- /dev/null
++++ b/NotaCore/Tests/NotaModelTests/SecretRedactorTests.swift
+@@ -0,0 +1,87 @@
++import Foundation
++import NotaModel
++import Testing
++
++/// 試験用の秘密は作り物。secret scanning に掛からないよう、完成形をソースに置かず実行時に連結する
++struct SecretRedactorTests {
++    let github = "gh" + "p_" + String(repeating: "aB3dE6", count: 6)
++    let aws = "AK" + "IA" + "ABCDEFGH12345678"
++    let slack = "xo" + "xb-" + "1234567890-abcdefghij"
++    let stripe = "sk" + "_live_" + "abcdefgh12345678ABCD"
++    let anthropic = "sk" + "-ant-" + "api03-abcdefghijklmnopqrstuv"
++    let google = "AI" + "za" + String(repeating: "Ab3-_", count: 7)
++    let pem = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIabc\ndef\n-----END " + "RSA PRIVATE KEY-----"
++    let card = "4111 1111 1111 " + "1111"
++
++    @Test("既知形式が伏せられる")
++    func knownFormats() {
++        for secret in [github, aws, slack, stripe, anthropic, google, pem] {
++            let result = SecretRedactor.redact("before \(secret) after")
++            #expect(result.text == "before ⟦secret:1⟧ after")
++            #expect(result.secrets == [secret])
++        }
++    }
++
++    @Test("見出し語の直後の高エントロピー文字列が伏せられる")
++    func keywords() {
++        let value = "k8Zq" + "93xLm2Pw"
++        for text in ["password: \(value)", "API_KEY=\(value)", "token \(value)", "client_secret = \(value)"] {
++            let result = SecretRedactor.redact(text)
++            #expect(result.secrets == [value], "\(text)")
++            #expect(!result.text.contains(value))
++        }
++    }
++
++    @Test("Luhn に合うカード番号が伏せられ、合わない数字は残る")
++    func cards() {
++        #expect(SecretRedactor.redact("card \(card)").secrets == [card])
++        #expect(SecretRedactor.redact("n 4111 1111 1111 1112").secrets.isEmpty)
++    }
++
++    @Test("伏せない対象")
++    func notRedacted() {
++        let samples = [
++            "nota://notes/3F2504E0-4F89-41D3-9A0C-0305E82C3301",
++            "id 3f2504e0-4f89-41d3-9a0c-0305e82c3301",
++            "commit 9fceb02d0ae598e95dc970b74767f19372d61af8",
++            "https://example.com/path/to/page?x=1",
++            "The password should be changed regularly. token is required.",
++            "パスワードを変更してください。今日は晴れです。",
++        ]
++        for sample in samples {
++            let result = SecretRedactor.redact(sample)
++            #expect(result.text == sample, "\(sample)")
++            #expect(result.secrets.isEmpty)
++        }
++    }
++
++    @Test("決定的で、redact→restore で元に戻る")
++    func roundTrip() {
++        let value = "k8Zq" + "93xLm2Pw"
++        let text = "a \(github)\npassword: \(value)\n\(card) \(github)\n\(pem)"
++        let first = SecretRedactor.redact(text)
++        #expect(first.secrets.count == 5)
++        #expect(first.text.contains("⟦secret:1⟧") && first.text.contains("⟦secret:5⟧"))
++        let second = SecretRedactor.redact(text)
++        #expect(second.text == first.text && second.secrets == first.secrets)
++        let restored = SecretRedactor.restore(first.text, secrets: first.secrets)
++        #expect(restored.text == text)
++        #expect(restored.missing.isEmpty)
++    }
++
++    @Test("存在しない番号は missing に出て、伏せ字は残る")
++    func missing() {
++        let result = SecretRedactor.restore("x ⟦secret:1⟧ ⟦secret:3⟧ ⟦secret:0⟧", secrets: ["A"])
++        #expect(result.text == "x A ⟦secret:3⟧ ⟦secret:0⟧")
++        #expect(result.missing == [3, 0])
++        #expect(SecretRedactor.containsPlaceholder(result.text))
++        #expect(!SecretRedactor.containsPlaceholder("plain"))
++    }
++
++    @Test("伏せ字化後の本文から題名を作れる")
++    func title() {
++        let redacted = SecretRedactor.redact("\n  \(github)\nbody").text
++        #expect(Body.title(ofText: redacted) == "⟦secret:1⟧")
++        #expect(Body([.text("  hi\nx")]).title == "hi")
++    }
++}
+diff --git a/NotaCore/Tests/NotaStoreTests/AgentWriteTests.swift b/NotaCore/Tests/NotaStoreTests/AgentWriteTests.swift
+index 0e292c8..a5e9cb1 100644
+--- a/NotaCore/Tests/NotaStoreTests/AgentWriteTests.swift
++++ b/NotaCore/Tests/NotaStoreTests/AgentWriteTests.swift
+@@ -273,4 +273,79 @@ struct AgentWriteTests {
+         }
+         #expect(try await store.note(copy)?.agentFlag == nil)
+     }
++
++    // 作り物のトークン。秘密検出に掛からないよう、実行時に連結して組み立てる
++    private var fakeToken: String { "gh" + "p_" + String(repeating: "aB3dE", count: 8) }
++
++    @Test func updateAndAppendRestorePlaceholdersToTheOriginalSecret() async throws {
++        let store = try workspace.open()
++        let created = try await create("鍵 \(fakeToken) です", in: store)
++        let placeholder = SecretRedactor.placeholder(1)
++
++        let updated = try await store.perform(
++            .update(id: created.id, baseRevision: created.revision, text: "新しい鍵 \(placeholder)"), requestID: UUID())
++        #expect(updated.status == .saved)
++        #expect(try await savedNote(created.id, in: store).body == text("新しい鍵 \(fakeToken)"))
++
++        let appended = try await store.perform(
++            .append(id: created.id, baseRevision: updated.revision, text: " 再掲 \(placeholder)"), requestID: UUID())
++        #expect(try await savedNote(created.id, in: store).body == text("新しい鍵 \(fakeToken) 再掲 \(fakeToken)"))
++
++        // 伏せ字を消した更新は、その値の削除になる
++        _ = try await store.perform(.update(id: created.id, baseRevision: appended.revision, text: "鍵なし"), requestID: UUID())
++        #expect(try await savedNote(created.id, in: store).body == text("鍵なし"))
++    }
++
++    @Test func placeholdersWithStaleRevisionAreRejectedWithoutConflictCopy() async throws {
++        let store = try workspace.open()
++        let created = try await create("鍵 \(fakeToken)", in: store)
++        let next = try await store.perform(.update(id: created.id, baseRevision: created.revision, text: "鍵 \(SecretRedactor.placeholder(1)) 2"),
++                                           requestID: UUID())
++        for operation: AgentWrite in [.update(id: created.id, baseRevision: created.revision, text: SecretRedactor.placeholder(1)),
++                                      .append(id: created.id, baseRevision: created.revision, text: SecretRedactor.placeholder(1))] {
++            await #expect(throws: AgentWriteError.revisionConflict) { try await store.perform(operation, requestID: UUID()) }
++        }
++        #expect(try await store.notes().count == 1)
++        #expect(try await savedNote(created.id, in: store).revision == next.revision)
++    }
++
++    @Test func unknownPlaceholderNumberAndPlaceholderInCreateAreInvalidArguments() async throws {
++        let store = try workspace.open()
++        let created = try await create("鍵 \(fakeToken)", in: store)
++        let unknown = SecretRedactor.placeholder(2)
++        for operation: AgentWrite in [.update(id: created.id, baseRevision: created.revision, text: unknown),
++                                      .append(id: created.id, baseRevision: created.revision, text: unknown),
++                                      .create(text: unknown, isPinned: false, folder: nil, agentFlag: nil)] {
++            await #expect(throws: AgentWriteError.self) { try await store.perform(operation, requestID: UUID()) }
++            do { _ = try await store.perform(operation, requestID: UUID()) } catch let error as AgentWriteError {
++                guard case .invalidArgument = error else { Issue.record("invalidArgument ではない: \(error)"); continue }
++            }
++        }
++        #expect(try await store.notes().count == 1)
++        #expect(try await savedNote(created.id, in: store).body == text("鍵 \(fakeToken)"))
++    }
++}
++
++extension AgentWriteTests {
++    @Test func resendOfCreateConfirmedBeforeThePlaceholderCheckReturnsTheRecordedResult() async throws {
++        let store = try workspace.open()
++        let created = try await create("伏せ字の記法の説明", in: store)
++        let operation = AgentWrite.create(text: "記法の例 \(SecretRedactor.placeholder(1))", isPinned: false, folder: nil, agentFlag: nil)
++        let requestID = UUID()
++        try await store.recordConfirmedRequest(requestID, of: operation, result: created)
++
++        #expect(try await store.perform(operation, requestID: requestID) == created)
++        #expect(try await store.notes().count == 1)
++    }
++}
++
++private extension NoteStore {
++    /// 伏せ字の検査が無かった版で確定した要求の記録を再現する
++    func recordConfirmedRequest(_ requestID: UUID, of operation: AgentWrite, result: AgentWriteResult) throws {
++        try database.run("""
++            INSERT INTO agent_request (request_id, digest, status, note_id, revision, conflict_of)
++            VALUES (?, ?, ?, ?, ?, NULL)
++            """, [.text(requestID.uuidString.lowercased()), .blob(operation.digest), .text(result.status.rawValue),
++                  .text(result.id.description), .text(result.revision.description)])
++    }
+ }
+diff --git a/docs/design/export.md b/docs/design/export.md
+index f7fd6f3..f9ecbe3 100644
+--- a/docs/design/export.md
++++ b/docs/design/export.md
+@@ -44,6 +44,14 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?)
+ - `index.sqlite` は、全部の行を 1 つのトランザクションで置換する。読み取るプロセスは、置換の前か後の索引だけを読む。開いたままの読み取りの接続は、次の問い合わせで新しい内容を読む。ファイルを置換する方式は、開いたままの接続が古いファイルを読み続けるので使用しない。ジャーナルのモードは DELETE にして、`-wal` と `-shm` のファイルを作成しない。
+ - 処理の順序は、メモと画像のファイルの書き込み、索引の更新、不要になったファイルの削除である。索引が指すファイルは、索引の更新まで存在する。
+ 
++## 秘密の伏せ字化
++
++- 本文（Markdown の front matter より後ろ）と索引の `note.title`・`note.body`・`note_fts` の `title`・`body` は、`SecretRedactor.redact` で秘密（API キー・秘密鍵・パスワード類・カード番号）を `⟦secret:N⟧` にした本文から作る。`Run.text` が対象で、N は本文の全体で出現順の通し番号である。`Run.link` の表示名は、リンク先の本文の秘密を切り詰める前に番号の無い `⟦secret⟧` にしてから作る。題名は伏せ字化後の本文の先頭行である。元の値は書き出し先のどのファイルにも残らない。索引は毎回 `note_fts` を作り直し、確定後に `VACUUM` で空きページを除くので、以前の版が平文で書いた索引の内容も残らない。
++- front matter には本文由来の値を入れない。`nota://notes/<UUID>` のリンクの辺（`edge`）は従来どおり作る。UUID・リンク・commit ID・URL は検出の対象でなく、伏せられない。
++- 既定で常に有効であり、メモ単位の解除は無い。`NoteStore` と画面の本文は平文のままである。
++- 伏せ字化は `Export.swift` の `redacted(_:)`（`Redaction.swift`）が、Markdown と索引を作る前に 1 回だけ行う。
++- 既存の書き出しの書き直し: 書き出しは毎回、全メモの内容を既存のファイルと比較する。伏せ字化で内容が変わるメモの Markdown は、アプリの更新後の最初の書き出しで書き直される。索引は毎回全行を置換する。差分判定が内容だけに依存するので、`schema_version` は `"5"` のままである。
++
+ ## Markdown
+ 
+ ```markdown
+diff --git a/docs/design/mcp.md b/docs/design/mcp.md
+index e332c8f..59903c7 100644
+--- a/docs/design/mcp.md
++++ b/docs/design/mcp.md
+@@ -85,6 +85,14 @@
+ - メタデータだけの変更でも新しい版を発行して送信待ちに登録する。本文の最終編集時刻（`modified`）は維持する。同一値の再設定は `unchanged`。メタデータ追加後は同期の内容比較にも 3 項目を含め、本文一致だけで分類変更を消失させない。
+ - `request_id` は論理操作ごとにクライアントが発行する。アプリはツール名と正規化した引数のダイジェスト、確定結果をストア内のローカル専用表に永続化する。判定、変更、結果記録は一つのトランザクションとする。同一 ID・同一内容の再送は、後続の編集やアプリ再起動後も記録した結果を返す。異なる内容は `REQUEST_ID_REUSED`。初期版は記録を期限削除しない。JSON-RPC の `id` はこの用途に流用しない。
+ 
++### 秘密の伏せ字
++
++秘密らしい文字列は、ファイルへの書き出しと MCP の応答でだけ自動で伏せる。アプリの画面と保存データは平文のままとする。伏せる機能は常に有効で、メモ単位の解除は無い。
++
++- 形式: 本文中の秘密を `⟦secret:N⟧` に置き換える。`N` は本文で現れた順の 1 始まりの整数。`nota_read_note` と `nota://notes/{id}` の本文に適用する。リンクの表示名はリンク先の題名から作られ、このメモの版と独立に変わるため、番号の無い `⟦secret⟧` にし、書き戻しでは戻さない。
++- 書き戻し: `nota_update_note` の `text` にある `⟦secret:N⟧` は、保存時に元の値へ戻す。伏せ字を消した場合は、その値を削除したものとして扱う。`nota_append_note` の `text` にある `⟦secret:N⟧` も元の値へ戻すが、追記は既存の本文を変えないので、既存の値は削除できない。
++- 拒否: `base_revision` が現在の版と一致しない `nota_update_note` が伏せ字を含む場合は、複製を作らず拒否する。クライアントは読み直してやり直す。存在しない `N` の伏せ字と、`nota_create_note` の `text` に含まれる伏せ字は `INVALID_ARGUMENT` とする。`nota_create_note` の検査は `request_id` の照合の後に行い、確定済みの要求の再送には記録した結果を返す。
++
+ ### エラー契約
+ 
+ 成功時は `structuredContent` に宣言した出力を設定し、`content` に同じ JSON の text を含める。ツールの実行失敗は `isError:true`、`content` の text に `{code,message,retryable}` の JSON を返す。JSON-RPC の構文・メソッドの不正はプロトコルエラーとして区別する。
+diff --git a/docs/feature.md b/docs/feature.md
+index 0d9692d..9989dab 100644
+--- a/docs/feature.md
++++ b/docs/feature.md
+@@ -46,4 +46,5 @@ Nota が提供する macOS・iOS アプリおよびコア層の機能一覧で
+ | Apple メモ取り込み | macOS 純正「メモ」からロックされていないメモと添付画像を複製取り込み。最終取り込み日時と結果を表示（元データは無変更） | macOS |
+ | iCloud 同期 | `CKSyncEngine` による本文・添付・メタデータの双方向同期と、`NSUbiquitousKeyValueStore` によるアプリ設定同期。版不一致時は複製で衝突保護 | macOS / iOS |
+ | 自動エクスポート | 保存から 2 秒後に `~/.local/share/nota/export` へ Markdown（YAML front matter 付き）と SQLite FTS5 索引（`index.sqlite`）を出力 | macOS |
++| 秘密の伏せ字 | 秘密らしい文字列を、書き出しと MCP の応答でだけ `⟦secret:N⟧`（N は本文で現れた順の 1 始まり）に自動で伏せる。画面は平文のまま。MCP で書き戻すと元の値に戻り、伏せ字を消すとその値を削除する。版が一致しない更新、存在しない N、`nota_create_note` の伏せ字は拒否。常に有効でメモ単位の解除は無い | macOS |
+ | MCP 設定画面 | 「MCP 書き込みを許可」トグル、バイナリ配置確認、手動書き出し、Claude Code / Codex / Gemini CLI / OpenCode 向け接続スニペットおよび接続プロンプトのコピー | macOS |
