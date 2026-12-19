@@ -9,9 +9,11 @@ import { parseArgs } from "util";
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -66,7 +68,6 @@ var AGENT_ENV_NAMES = [
   "PIP_CACHE_DIR",
   "CARGO_HOME",
   "OPENAI_BASE_URL",
-  "ATOMA_PROVIDER",
   "ATOMA_CLAUDE_BIN",
   "ATOMA_CLAUDE_ACP_BIN",
   "ATOMA_ANTIGRAVITY_BIN",
@@ -79,7 +80,7 @@ var RUN_STEP_NAMES = [
   "ORCAROUTER_BASE_URL",
   "ANTHROPIC_BASE_URL",
   "COPILOT_BASE_URL",
-  "ATOMA_PROVIDER_IN",
+  "ATOMA_PROVIDER",
   "OPENAI_BASE_URL_IN",
   "ATOMA_CLAUDE_BIN_IN",
   "ATOMA_CLAUDE_ACP_BIN_IN",

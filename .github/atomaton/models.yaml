@@ -1,0 +1,117 @@
+# Which provider and model each agent runs.
+#
+# This is the one place a model is chosen. The definitions in `agent-definitions/` and
+# `delegates/` name no provider and no model, and a definition that does is refused.
+# Yours to edit: an upgrade never overwrites it.
+#
+# Every agent and every delegate has an entry, and every entry names a definition that
+# exists. Under it:
+#
+#   vision   true when the model can read an image. Said once per agent: it is the same
+#            whichever row runs. Left out, false. Whether it is true of the model is for
+#            you to know; nothing checks it.
+#   models   rows in priority order. A run takes the first row whose provider has its
+#            secret set, so the order is the order you prefer. When none has one, the run
+#            stops before it starts and says which providers the list names.
+#
+# A row takes:
+#
+#   provider       openai | openrouter | orcarouter | anthropic | github-copilot |
+#                  claude-code | antigravity | codex. Once per list.
+#   model          the name in that provider's own spelling. A name ending `/free` is the
+#                  shared no-charge model, and its delegate is offered as the FREE one.
+#   context_limit  the model's window in tokens; a session crossing it compacts in place.
+#   api            `responses` for the provider's Responses dialect, the only one whose
+#                  tool results can carry an image. Left out, chat completions.
+#   extra_headers  sent with every request. Not for claude-code, codex, antigravity.
+#   extra_body     merged into every request body. Not for those three either.
+#
+# OrcaRouter's session header keeps consecutive requests of one agent on one deployment,
+# so the provider's prompt cache still holds the conversation.
+
+agents:
+  architect:
+    vision: false
+    models:
+      - provider: orcarouter
+        model: anthropic/claude-sonnet-5.5
+        context_limit: 200000
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-architect }
+      - { provider: claude-code, model: opus, context_limit: 200000 }
+  atomaton:
+    vision: false
+    models:
+      - provider: orcarouter
+        model: z-ai/glm-5.3-flash
+        context_limit: 200000
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-atomaton }
+      - { provider: claude-code, model: haiku, context_limit: 200000 }
+  auditor:
+    vision: false
+    models:
+      - provider: orcarouter
+        model: deepseek/deepseek-v4.1-flash
+        api: responses
+        context_limit: 200000
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-auditor }
+      - { provider: claude-code, model: sonnet, context_limit: 200000 }
+  designer:
+    vision: true
+    models:
+      - provider: orcarouter
+        model: deepseek/deepseek-v4.1-flash
+        api: responses
+        context_limit: 200000
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-designer }
+      - { provider: claude-code, model: sonnet, context_limit: 200000 }
+  engineer:
+    vision: true
+    models:
+      - provider: orcarouter
+        model: deepseek/deepseek-v4.1-flash
+        api: responses
+        context_limit: 200000
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-engineer }
+      - { provider: claude-code, model: sonnet, context_limit: 200000 }
+  reviewer:
+    vision: true
+    models:
+      - provider: orcarouter
+        model: deepseek/deepseek-v4.1-flash
+        api: responses
+        context_limit: 200000
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-reviewer }
+      - { provider: claude-code, model: sonnet, context_limit: 200000 }
+
+  # Delegates. `delegate` and `delegate_readonly` are the free pair: their request limit is
+  # shared with every other agent using the same free model.
+  delegate:
+    vision: false
+    models:
+      - provider: orcarouter
+        model: orcarouter/free
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-delegate }
+      - { provider: claude-code, model: haiku }
+  delegate_large:
+    vision: false
+    models:
+      - provider: orcarouter
+        model: z-ai/glm-5.3-flash
+        context_limit: 200000
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-delegate-large }
+      - { provider: claude-code, model: haiku, context_limit: 200000 }
+  delegate_readonly:
+    vision: false
+    models:
+      - provider: orcarouter
+        model: orcarouter/free
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-delegate-readonly }
+      - { provider: claude-code, model: haiku }
+  delegate_readonly_large:
+    vision: false
+    models:
+      - provider: orcarouter
+        model: z-ai/glm-5.3-flash
+        context_limit: 200000
+        extra_headers: { X-OrcaRouter-Session-Id: atomaton-delegate-readonly-large }
+      - { provider: claude-code, model: haiku, context_limit: 200000 }

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>comparison-table</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    /* 日本語のフォントは環境ごとに別のファミリ名で入る。1 つに絞ると、
+       その名前を持たない環境で全部が豆腐(□)になる。 */
+    font-family: "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Kaku Gothic ProN",
+      "Yu Gothic", Meiryo, ui-sans-serif, sans-serif;
+    background: #f7f7f5;
+  }
+  .sheet {
+    width: 1200px;
+    margin: 0 auto;
+    padding: 64px 72px;
+    background: #ffffff;
+    border: 1.5px solid #e4e4e2;
+  }
+  h1 { font-size: 44px; line-height: 1.35; color: #1b1b1f; margin-bottom: 36px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td {
+    padding: 20px 24px;
+    font-size: 24px;
+    line-height: 1.5;
+    text-align: left;
+    border: 1.5px solid #e4e4e2;
+  }
+  th { background: #f4f4f3; color: #1b1b1f; font-weight: 700; }
+  td.criterion { background: #f4f4f3; font-weight: 700; width: 240px; }
+  td.best { background: #eff4fd; color: #1b1b1f; font-weight: 700; }
+  .verdict {
+    margin-top: 36px;
+    padding: 20px 32px;
+    border-left: 4px solid #2563eb;
+    background: #eff4fd;
+    font-size: 26px;
+    color: #1b1b1f;
+  }
+  /* ▼▼ すべてのセルは呼び出し側が置き換えるプレースホルダ ▼▼ */
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <h1>【見出し:何と何を比べるか】</h1>
+    <table>
+      <tr>
+        <th>【基準の見出し】</th>
+        <th>【選択肢 A の名前】</th>
+        <th>【選択肢 B の名前】</th>
+      </tr>
+      <tr>
+        <td class="criterion">【比較基準 1】</td>
+        <td class="best">【A の値・特徴】</td>
+        <td>【B の値・特徴】</td>
+      </tr>
+      <tr>
+        <td class="criterion">【比較基準 2】</td>
+        <td>【A の値・特徴】</td>
+        <td class="best">【B の値・特徴】</td>
+      </tr>
+      <tr>
+        <td class="criterion">【比較基準 3】</td>
+        <td>【A の値・特徴】</td>
+        <td>【B の値・特徴】</td>
+      </tr>
+    </table>
+    <div class="verdict">【結論:どちらをどんな条件で選ぶべきかを 1 文で】</div>
+  </div>
+</body>
+</html>

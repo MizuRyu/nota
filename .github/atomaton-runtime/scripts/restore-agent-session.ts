@@ -22,7 +22,65 @@ import {
 import { tmpdir } from "os";
 import { dirname, join, relative } from "path";
 
+// src/domain/delivery/api-usage.ts
+var VALUE_FLAGS = new Set([
+  "-X",
+  "--method",
+  "-f",
+  "--raw-field",
+  "-F",
+  "--field",
+  "-H",
+  "--header",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "-R",
+  "--repo",
+  "--cache",
+  "--hostname"
+]);
+function endpointKey(args) {
+  const positional = [];
+  for (let i = 0;i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith("-")) {
+      if (VALUE_FLAGS.has(arg))
+        i++;
+      continue;
+    }
+    positional.push(arg);
+  }
+  if (positional[0] !== "api")
+    return positional.slice(0, 2).join(" ") || "(none)";
+  const path = (positional[1] ?? "(none)").split(/[?#]/)[0].replace(/^\//, "");
+  return `api ${path.replace(/^repos\/[^/]+\/[^/]+/, "repos/:repo").replace(/\/\d+(?=\/|$)/g, "/:n")}`;
+}
+
+class CallCounter {
+  counts = new Map;
+  record(args) {
+    const key = endpointKey(args);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+  }
+  get total() {
+    let sum = 0;
+    for (const n of this.counts.values())
+      sum += n;
+    return sum;
+  }
+  summary() {
+    if (this.total === 0)
+      return "";
+    const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+  }
+}
+
 // src/adapters/github/gh.ts
+var calls = new CallCounter;
 function run(cmd, env) {
   const proc = Bun.spawnSync({
     cmd,
@@ -139,9 +197,11 @@ import { fileURLToPath } from "url";
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -168,7 +228,7 @@ function writeRestoredSession(out, content) {
   writeFileSync2(out, content);
   const readBack = readFileSync(out, "utf8");
   if (readBack !== content) {
-    throw new Error(`the restored session did not read back from ${out}; not starting a run from a half-written history`);
+    throw new Error(`the restored session did not read back from ${out} right after it was written. Re-run; if it repeats, check the runner's disk. Not starting a run from a half-written history`);
   }
 }
 function main() {
@@ -189,7 +249,7 @@ function main() {
   const restored = findAgentSession(values.type, values.number, values.agent);
   const { target } = restored;
   if (restored.kind === "failed") {
-    throw new Error(`could not read the stored session at atomaton-data:${target}: ${restored.why}. ` + "Not starting from an empty session: that would rebuild this run without its history and save the thinner one back over it.");
+    throw new Error(`could not read the stored session at atomaton-data:${target}: ${restored.why}. ` + "Not starting from an empty session: that would rebuild this run without its history and save the thinner one back over it. " + "Re-running leaves the stored session untouched.");
   }
   if (values["session-mode"] === "recover") {
     if (restored.kind === "absent") {
@@ -198,7 +258,7 @@ function main() {
     }
     const archivedPath = archiveSession(values.type, values.number, values.agent, restored.content);
     if (!archivedPath)
-      throw new Error(`Failed to archive existing session before recovery: ${target}`);
+      throw new Error(`archiveSession returned no path, so the session at ${target} was not archived before recovery. The stored session is untouched`);
     console.error(`Archived session to atomaton-data:${archivedPath}; starting fresh.`);
     return;
   }

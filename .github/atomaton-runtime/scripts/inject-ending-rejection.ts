@@ -25,7 +25,7 @@ var MENTION = new RegExp(`(^|[^\\w@/-])@(${LOGIN_PATTERN})\\b(?!\\/)`, "g");
 function rejectionMessage(problem) {
   return `Your closing message was not posted, and nothing it named was started or notified.
 
-Your closing message ${problem}. A closing message calls at most one thing:
+Your closing message ${problem}. A closing message calls at most one thing. Every call in the text counts, wherever it stands: a \`@login\` inside a sentence, a line inside a quotation or a code block, and a bullet such as "- \`/name\` ..." are all read, so write a name you do not mean to call without the \`@\` or the leading slash.
 
 - one agent, as a line holding nothing but \`/name\`, taken from the colleagues named in your instructions, with the request on the lines after it;
 - or one person, as a single \`@login\` mention of somebody who is a collaborator or has taken part in this thread;
@@ -42,9 +42,11 @@ import { fileURLToPath } from "url";
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
