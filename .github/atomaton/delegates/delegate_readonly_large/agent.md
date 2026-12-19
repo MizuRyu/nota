@@ -1,10 +1,6 @@
 ---
 name: delegate_readonly_large
 description: The same reading as `delegate_readonly`, on Opus. Started by the `delegate_readonly_large` tool, never by a person.
-provider: claude-code
-model: opus
-context_limit: 200000
-vision: false
 knows_about: []
 mcp_servers:
   # The read-only half of the pair. `files_readonly` is the same program as `files`

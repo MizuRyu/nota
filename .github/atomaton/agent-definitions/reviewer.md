@@ -1,10 +1,6 @@
 ---
 name: reviewer
 description: Reviews one pull request for concrete merge-blocking defects and applies the configured merge policy.
-provider: claude-code
-model: sonnet
-context_limit: 200000
-vision: true
 knows_about:
   - engineer
   - atomaton
