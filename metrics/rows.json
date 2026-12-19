@@ -3046,5 +3046,30 @@
         "loop_recoveries": 0
       }
     ]
+  },
+  {
+    "path": "sessions/pr-68/reviewer.json",
+    "agent": "reviewer",
+    "messages": 8,
+    "calls": 0,
+    "failed": 0,
+    "refused": 0,
+    "skills": [],
+    "reported": true,
+    "tools": {},
+    "acts": {},
+    "runs": [
+      {
+        "started": "2026-12-19T10:40:44Z",
+        "ended": "2026-12-19T10:40:53Z",
+        "seconds": 9,
+        "ended_because": "completed",
+        "messages": 8,
+        "compactions": 0,
+        "iterations": 1,
+        "server_calls": {},
+        "loop_recoveries": 0
+      }
+    ]
   }
 ]
