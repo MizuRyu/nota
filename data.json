@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T12:25:44.777Z",
+  "generatedAt": "2026-12-19T12:27:24.764Z",
   "runNumber": "119",
   "issues": [
     {
@@ -336,16 +336,16 @@
             "done": 0,
             "total": 0
           },
-          "updatedAt": "2026-12-16T14:26:42Z",
+          "updatedAt": "2026-12-19T12:27:19Z",
           "prs": [
             {
               "number": 57,
               "title": "秘密検出・伏せ字化の共通実装 SecretRedactor を NotaModel に追加",
               "url": "https://github.com/MizuRyu/nota/pull/57",
-              "state": "OPEN",
+              "state": "MERGED",
               "draft": false,
               "checks": "PENDING",
-              "updatedAt": "2026-12-19T12:25:43Z"
+              "updatedAt": "2026-12-19T12:27:21Z"
             }
           ]
         }
