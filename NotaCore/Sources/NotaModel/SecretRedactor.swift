@@ -14,21 +14,59 @@ public enum SecretRedactor {
 
     public static func placeholder(_ index: Int) -> String { "⟦secret:\(index)⟧" }
 
-    /// 検出した秘密を出現順に `⟦secret:1⟧`… へ置き換える。N 番目の元の値は `secrets[N-1]`
-    public static func redact(_ text: String) -> (text: String, secrets: [String]) {
-        let ns = text as NSString
-        let spans = mergedSpans(in: text).sorted { $0.location < $1.location }
-        var out = ""
+    /// 書き戻しで元に戻さない伏せ字。リンクの表示名に使う
+    public static let mask = "⟦secret⟧"
+
+    public static func redact(_ text: String, numberingFrom first: Int = 1) -> (text: String, secrets: [String]) {
         var secrets: [String] = []
+        let text = replacingSecrets(in: text) { secret in
+            secrets.append(secret)
+            return placeholder(first + secrets.count - 1)
+        }
+        return (text, secrets)
+    }
+
+    public static func masked(_ text: String) -> String {
+        replacingSecrets(in: text) { _ in mask }
+    }
+
+    public static func masked(_ body: Body) -> Body {
+        Body(body.runs.map { run in
+            switch run {
+            case .text(let text): .text(masked(text))
+            case .link(let text, let url): .link(text: masked(text), url: url)
+            case .image: run
+            }
+        })
+    }
+
+    /// why: 番号をこのメモの text だけで振るので、書き出しの番号を同じ版の本文から書き戻しで再現できる。
+    /// why: link の表示名はリンク先の題名（他のメモの本文）から作られ、このメモの版と独立に変わるため、番号を振らない
+    public static func redact(_ body: Body) -> (body: Body, secrets: [String]) {
+        var secrets: [String] = []
+        let runs = body.runs.map { run -> Run in
+            switch run {
+            case .text(let text):
+                let result = redact(text, numberingFrom: secrets.count + 1)
+                secrets += result.secrets
+                return .text(result.text)
+            case .link(let text, let url): return .link(text: masked(text), url: url)
+            case .image: return run
+            }
+        }
+        return (Body(runs), secrets)
+    }
+
+    private static func replacingSecrets(in text: String, with replacement: (String) -> String) -> String {
+        let ns = text as NSString
+        var out = ""
         var cursor = 0
-        for span in spans {
+        for span in mergedSpans(in: text).sorted(by: { $0.location < $1.location }) {
             out += ns.substring(with: NSRange(location: cursor, length: span.location - cursor))
-            secrets.append(ns.substring(with: span))
-            out += placeholder(secrets.count)
+            out += replacement(ns.substring(with: span))
             cursor = span.location + span.length
         }
-        out += ns.substring(from: cursor)
-        return (out, secrets)
+        return out + ns.substring(from: cursor)
     }
 
     public static func containsPlaceholder(_ text: String) -> Bool {

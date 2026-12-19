@@ -62,6 +62,10 @@ extension NoteStore {
     private func apply(_ operation: AgentWrite, at date: Date) throws -> AgentWriteResult {
         switch operation {
         case .create(let text, let isPinned, let folder, let agentFlag):
+            // why: validate ではなく要求 ID の照合の後で検査する。この検査より前の版で確定した同じ要求の再送に、記録した結果を返すため
+            guard !SecretRedactor.containsPlaceholder(text) else {
+                throw AgentWriteError.invalidArgument("新規作成の text に伏せ字 ⟦secret:N⟧ は使えません")
+            }
             let note = Note(id: NoteID(), body: try withinLimit(Body([.text(text)])), revision: RevisionID(),
                             createdAt: date, modifiedAt: date, isPinned: isPinned, folder: folder, agentFlag: agentFlag)
             try write(note)
@@ -106,7 +110,7 @@ extension NoteStore {
     private func restoringSecrets(in text: String, of note: Note, basedOn base: RevisionID) throws -> String {
         guard SecretRedactor.containsPlaceholder(text) else { return text }
         guard note.revision == base else { throw AgentWriteError.revisionConflict }
-        let restored = SecretRedactor.restore(text, secrets: SecretRedactor.redact(note.body.plainText).secrets)
+        let restored = SecretRedactor.restore(text, secrets: SecretRedactor.redact(note.body).secrets)
         guard restored.missing.isEmpty else {
             throw AgentWriteError.invalidArgument("存在しない伏せ字の番号があります: \(restored.missing.map(String.init).joined(separator: ", "))")
         }
@@ -127,10 +131,7 @@ extension NoteStore {
 extension AgentWrite {
     func validate() throws(AgentWriteError) {
         switch self {
-        case .create(let text, _, let folder, let agentFlag):
-            guard !SecretRedactor.containsPlaceholder(text) else {
-                throw .invalidArgument("新規作成の text に伏せ字 ⟦secret:N⟧ は使えません")
-            }
+        case .create(_, _, let folder, let agentFlag):
             try Self.check(folder, "folder")
             try Self.check(agentFlag, "agent_flag")
         case .update:

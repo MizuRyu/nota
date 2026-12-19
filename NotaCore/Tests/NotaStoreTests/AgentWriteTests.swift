@@ -325,3 +325,27 @@ struct AgentWriteTests {
         #expect(try await savedNote(created.id, in: store).body == text("鍵 \(fakeToken)"))
     }
 }
+
+extension AgentWriteTests {
+    @Test func resendOfCreateConfirmedBeforeThePlaceholderCheckReturnsTheRecordedResult() async throws {
+        let store = try workspace.open()
+        let created = try await create("伏せ字の記法の説明", in: store)
+        let operation = AgentWrite.create(text: "記法の例 \(SecretRedactor.placeholder(1))", isPinned: false, folder: nil, agentFlag: nil)
+        let requestID = UUID()
+        try await store.recordConfirmedRequest(requestID, of: operation, result: created)
+
+        #expect(try await store.perform(operation, requestID: requestID) == created)
+        #expect(try await store.notes().count == 1)
+    }
+}
+
+private extension NoteStore {
+    /// 伏せ字の検査が無かった版で確定した要求の記録を再現する
+    func recordConfirmedRequest(_ requestID: UUID, of operation: AgentWrite, result: AgentWriteResult) throws {
+        try database.run("""
+            INSERT INTO agent_request (request_id, digest, status, note_id, revision, conflict_of)
+            VALUES (?, ?, ?, ?, ?, NULL)
+            """, [.text(requestID.uuidString.lowercased()), .blob(operation.digest), .text(result.status.rawValue),
+                  .text(result.id.description), .text(result.revision.description)])
+    }
+}
