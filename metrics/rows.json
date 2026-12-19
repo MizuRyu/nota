@@ -3068,7 +3068,7 @@
   {
     "path": "sessions/pr-68/reviewer.json",
     "agent": "reviewer",
-    "messages": 36,
+    "messages": 40,
     "calls": 12,
     "failed": 0,
     "refused": 0,
@@ -3119,6 +3119,28 @@
             "fetch": 2
           }
         },
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-19T10:49:36Z",
+        "ended": "2026-12-19T10:49:42Z",
+        "seconds": 6,
+        "ended_because": "completed",
+        "messages": 38,
+        "compactions": 0,
+        "iterations": 3,
+        "server_calls": {},
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-19T10:49:44Z",
+        "ended": "2026-12-19T10:49:50Z",
+        "seconds": 6,
+        "ended_because": "completed",
+        "messages": 40,
+        "compactions": 0,
+        "iterations": 3,
+        "server_calls": {},
         "loop_recoveries": 0
       }
     ]
