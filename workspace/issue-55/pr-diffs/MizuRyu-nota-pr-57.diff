@@ -1,0 +1,265 @@
+diff --git a/NotaCore/Sources/NotaModel/Body.swift b/NotaCore/Sources/NotaModel/Body.swift
+index 9b5c46c..dbed652 100644
+--- a/NotaCore/Sources/NotaModel/Body.swift
++++ b/NotaCore/Sources/NotaModel/Body.swift
+@@ -69,8 +69,14 @@ public struct Body: Equatable, Sendable {
+         return try! JSONSerialization.data(withJSONObject: objects, options: [.sortedKeys, .withoutEscapingSlashes])
+     }
+ 
+-    public var title: String {
+-        displayText.split(whereSeparator: \.isNewline)
++    public var title: String { Self.title(ofText: displayText) }
++
++    /// 画面に表示される文字（`displayText`）を伏せ字化した本文などから題名を作るための入口
++    public var plainText: String { displayText }
++
++    /// 本文の先頭の空でない行。伏せ字化後の本文からも同じ規則で題名を作れる
++    public static func title(ofText text: String) -> String {
++        text.split(whereSeparator: \.isNewline)
+             .lazy
+             .map { $0.trimmingCharacters(in: .whitespaces) }
+             .first { !$0.isEmpty } ?? ""
+diff --git a/NotaCore/Sources/NotaModel/SecretRedactor.swift b/NotaCore/Sources/NotaModel/SecretRedactor.swift
+new file mode 100644
+index 0000000..ab25823
+--- /dev/null
++++ b/NotaCore/Sources/NotaModel/SecretRedactor.swift
+@@ -0,0 +1,145 @@
++import Foundation
++
++/// 秘密（API キー・秘密鍵・パスワード類・カード番号）の検出と伏せ字化。
++/// 書き出しは `redact`、書き戻しは `restore` を使う。どちらも同じ規則に基づき、結果は入力だけで決まる。
++///
++/// 既知形式の規則は gitleaks（MIT）の規則集の接頭辞と形を参考に、誤検出を減らす方向で手書きしたもの。
++public enum SecretRedactor {
++    public struct RestoreResult: Equatable, Sendable {
++        /// 戻せた伏せ字を元の値に置き換えた本文。`secrets` に無い番号の伏せ字はそのまま残る
++        public let text: String
++        /// `secrets` に対応する値が無かった伏せ字の番号（出現順、重複なし）
++        public let missing: [Int]
++    }
++
++    public static func placeholder(_ index: Int) -> String { "⟦secret:\(index)⟧" }
++
++    /// 検出した秘密を出現順に `⟦secret:1⟧`… へ置き換える。N 番目の元の値は `secrets[N-1]`
++    public static func redact(_ text: String) -> (text: String, secrets: [String]) {
++        let ns = text as NSString
++        let spans = mergedSpans(in: text).sorted { $0.location < $1.location }
++        var out = ""
++        var secrets: [String] = []
++        var cursor = 0
++        for span in spans {
++            out += ns.substring(with: NSRange(location: cursor, length: span.location - cursor))
++            secrets.append(ns.substring(with: span))
++            out += placeholder(secrets.count)
++            cursor = span.location + span.length
++        }
++        out += ns.substring(from: cursor)
++        return (out, secrets)
++    }
++
++    public static func containsPlaceholder(_ text: String) -> Bool {
++        placeholderRegex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
++    }
++
++    public static func restore(_ text: String, secrets: [String]) -> RestoreResult {
++        let ns = text as NSString
++        var out = ""
++        var missing: [Int] = []
++        var cursor = 0
++        for match in placeholderRegex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
++            out += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
++            let number = Int(ns.substring(with: match.range(at: 1)))
++            if let number, number >= 1, number <= secrets.count {
++                out += secrets[number - 1]
++            } else {
++                out += ns.substring(with: match.range)
++                if let number, !missing.contains(number) { missing.append(number) }
++            }
++            cursor = match.range.location + match.range.length
++        }
++        out += ns.substring(from: cursor)
++        return RestoreResult(text: out, missing: missing)
++    }
++
++    // MARK: - 検出
++
++    private static let placeholderRegex = try! NSRegularExpression(pattern: "⟦secret:([0-9]{1,9})⟧")
++
++    private static let knownPatterns: [NSRegularExpression] = [
++        "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----",
++        "\\bgh[pousr]_[A-Za-z0-9]{36,}",
++        "\\bgithub_pat_[A-Za-z0-9_]{22,}",
++        "\\bglpat-[A-Za-z0-9_-]{20,}",
++        "\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b",
++        "\\bxox[abprs]-[A-Za-z0-9-]{10,}",
++        "\\b[spr]k_(?:live|test)_[A-Za-z0-9]{16,}",
++        "\\bsk-ant-[A-Za-z0-9_-]{20,}",
++        "\\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}",
++        "\\bAIza[0-9A-Za-z_-]{35}",
++    ].map { try! NSRegularExpression(pattern: $0) }
++
++    /// 見出し語（後ろに識別子の続きを許す: `client_secret`）＋ 区切り ＋ 値。値は第 1 グループ
++    private static let keywordPattern = try! NSRegularExpression(
++        pattern: "(?:token|secret|password|passwd|api[_-]?key|apikey|パスワード)[A-Za-z0-9_]*[\"']?(?:\\s*[:=]\\s*|\\s+)[\"']?([^\\s\"'`,;]{8,})",
++        options: .caseInsensitive)
++
++    private static let cardPattern = try! NSRegularExpression(
++        pattern: "(?<![A-Za-z0-9-])(?:[0-9][ -]?){12,18}[0-9](?![A-Za-z0-9-])")
++
++    private static let uuidPattern = try! NSRegularExpression(
++        pattern: "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")
++
++    private static func mergedSpans(in text: String) -> [NSRange] {
++        let ns = text as NSString
++        let all = NSRange(location: 0, length: ns.length)
++        var found: [NSRange] = []
++        for regex in knownPatterns {
++            found += regex.matches(in: text, range: all).map(\.range)
++        }
++        for match in keywordPattern.matches(in: text, range: all) {
++            let value = match.range(at: 1)
++            if isHighEntropyValue(ns.substring(with: value)) { found.append(value) }
++        }
++        for match in cardPattern.matches(in: text, range: all) {
++            let digits = ns.substring(with: match.range).filter(\.isNumber)
++            if (13...19).contains(digits.count), passesLuhn(digits) { found.append(match.range) }
++        }
++        // 重なりは先頭が早い方、同じなら長い方に寄せて 1 つにする
++        found.sort { ($0.location, -$0.length) < ($1.location, -$1.length) }
++        var merged: [NSRange] = []
++        for range in found {
++            if let last = merged.last, range.location < last.location + last.length {
++                let end = max(last.location + last.length, range.location + range.length)
++                merged[merged.count - 1] = NSRange(location: last.location, length: end - last.location)
++            } else {
++                merged.append(range)
++            }
++        }
++        return merged
++    }
++
++    private static func isHighEntropyValue(_ value: String) -> Bool {
++        let range = NSRange(location: 0, length: (value as NSString).length)
++        if uuidPattern.firstMatch(in: value, range: range) != nil { return false }
++        if value.contains("://") || containsPlaceholder(value) { return false }
++        guard value.contains(where: \.isLetter), value.contains(where: \.isNumber) else { return false }
++        return shannonEntropy(value) >= 3.0
++    }
++
++    private static func shannonEntropy(_ value: String) -> Double {
++        var counts: [Character: Int] = [:]
++        for character in value { counts[character, default: 0] += 1 }
++        let total = Double(value.count)
++        return counts.values.reduce(0) { sum, count in
++            let p = Double(count) / total
++            return sum - p * log2(p)
++        }
++    }
++
++    private static func passesLuhn(_ digits: String) -> Bool {
++        var sum = 0
++        for (offset, character) in digits.reversed().enumerated() {
++            guard var digit = character.wholeNumberValue else { return false }
++            if offset % 2 == 1 {
++                digit *= 2
++                if digit > 9 { digit -= 9 }
++            }
++            sum += digit
++        }
++        return sum % 10 == 0
++    }
++}
+diff --git a/NotaCore/Tests/NotaModelTests/SecretRedactorTests.swift b/NotaCore/Tests/NotaModelTests/SecretRedactorTests.swift
+new file mode 100644
+index 0000000..05b1e7d
+--- /dev/null
++++ b/NotaCore/Tests/NotaModelTests/SecretRedactorTests.swift
+@@ -0,0 +1,87 @@
++import Foundation
++import NotaModel
++import Testing
++
++/// 試験用の秘密は作り物。secret scanning に掛からないよう、完成形をソースに置かず実行時に連結する
++struct SecretRedactorTests {
++    let github = "gh" + "p_" + String(repeating: "aB3dE6", count: 6)
++    let aws = "AK" + "IA" + "ABCDEFGH12345678"
++    let slack = "xo" + "xb-" + "1234567890-abcdefghij"
++    let stripe = "sk" + "_live_" + "abcdefgh12345678ABCD"
++    let anthropic = "sk" + "-ant-" + "api03-abcdefghijklmnopqrstuv"
++    let google = "AI" + "za" + String(repeating: "Ab3-_", count: 7)
++    let pem = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIabc\ndef\n-----END " + "RSA PRIVATE KEY-----"
++    let card = "4111 1111 1111 " + "1111"
++
++    @Test("既知形式が伏せられる")
++    func knownFormats() {
++        for secret in [github, aws, slack, stripe, anthropic, google, pem] {
++            let result = SecretRedactor.redact("before \(secret) after")
++            #expect(result.text == "before ⟦secret:1⟧ after")
++            #expect(result.secrets == [secret])
++        }
++    }
++
++    @Test("見出し語の直後の高エントロピー文字列が伏せられる")
++    func keywords() {
++        let value = "k8Zq" + "93xLm2Pw"
++        for text in ["password: \(value)", "API_KEY=\(value)", "token \(value)", "client_secret = \(value)"] {
++            let result = SecretRedactor.redact(text)
++            #expect(result.secrets == [value], "\(text)")
++            #expect(!result.text.contains(value))
++        }
++    }
++
++    @Test("Luhn に合うカード番号が伏せられ、合わない数字は残る")
++    func cards() {
++        #expect(SecretRedactor.redact("card \(card)").secrets == [card])
++        #expect(SecretRedactor.redact("n 4111 1111 1111 1112").secrets.isEmpty)
++    }
++
++    @Test("伏せない対象")
++    func notRedacted() {
++        let samples = [
++            "nota://notes/3F2504E0-4F89-41D3-9A0C-0305E82C3301",
++            "id 3f2504e0-4f89-41d3-9a0c-0305e82c3301",
++            "commit 9fceb02d0ae598e95dc970b74767f19372d61af8",
++            "https://example.com/path/to/page?x=1",
++            "The password should be changed regularly. token is required.",
++            "パスワードを変更してください。今日は晴れです。",
++        ]
++        for sample in samples {
++            let result = SecretRedactor.redact(sample)
++            #expect(result.text == sample, "\(sample)")
++            #expect(result.secrets.isEmpty)
++        }
++    }
++
++    @Test("決定的で、redact→restore で元に戻る")
++    func roundTrip() {
++        let value = "k8Zq" + "93xLm2Pw"
++        let text = "a \(github)\npassword: \(value)\n\(card) \(github)\n\(pem)"
++        let first = SecretRedactor.redact(text)
++        #expect(first.secrets.count == 5)
++        #expect(first.text.contains("⟦secret:1⟧") && first.text.contains("⟦secret:5⟧"))
++        let second = SecretRedactor.redact(text)
++        #expect(second.text == first.text && second.secrets == first.secrets)
++        let restored = SecretRedactor.restore(first.text, secrets: first.secrets)
++        #expect(restored.text == text)
++        #expect(restored.missing.isEmpty)
++    }
++
++    @Test("存在しない番号は missing に出て、伏せ字は残る")
++    func missing() {
++        let result = SecretRedactor.restore("x ⟦secret:1⟧ ⟦secret:3⟧ ⟦secret:0⟧", secrets: ["A"])
++        #expect(result.text == "x A ⟦secret:3⟧ ⟦secret:0⟧")
++        #expect(result.missing == [3, 0])
++        #expect(SecretRedactor.containsPlaceholder(result.text))
++        #expect(!SecretRedactor.containsPlaceholder("plain"))
++    }
++
++    @Test("伏せ字化後の本文から題名を作れる")
++    func title() {
++        let redacted = SecretRedactor.redact("\n  \(github)\nbody").text
++        #expect(Body.title(ofText: redacted) == "⟦secret:1⟧")
++        #expect(Body([.text("  hi\nx")]).title == "hi")
++    }
++}
