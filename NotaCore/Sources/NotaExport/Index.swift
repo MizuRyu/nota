@@ -38,7 +38,8 @@ private let schema = """
       PRIMARY KEY (src_id, dst_id, kind)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX edge_dst ON edge (dst_id);
-    CREATE VIRTUAL TABLE IF NOT EXISTS note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
+    DROP TABLE IF EXISTS note_fts;
+    CREATE VIRTUAL TABLE note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     """
 
@@ -49,7 +50,7 @@ func writeIndex(of notes: [Note], to root: URL) throws {
     try database.execute("PRAGMA journal_mode = DELETE; BEGIN IMMEDIATE;")
     // 旧版の索引も同じ接続で再利用できるよう、派生テーブルをトランザクション内で再作成する。
     try database.execute(schema)
-    try database.execute("DELETE FROM note_fts; DELETE FROM meta;")
+    try database.execute("DELETE FROM meta;")
     let exported = Set(notes.map(\.id))
     for note in notes {
         let id = note.id.description
@@ -78,6 +79,8 @@ func writeIndex(of notes: [Note], to root: URL) throws {
         try database.run("INSERT INTO meta (key, value) VALUES (?, ?)", [key, value])
     }
     try database.execute("COMMIT")
+    // why: 置き換えた行の元の内容は空きページに残る。以前の版が平文で書いた索引からも秘密を消すため、毎回ファイルを詰め直す
+    try database.execute("VACUUM")
 }
 
 /// 索引を作成する SQLite の接続。NotaStore の接続の型は internal なので、索引の作成に必要な呼び出しだけを持つ

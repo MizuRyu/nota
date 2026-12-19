@@ -273,4 +273,79 @@ struct AgentWriteTests {
         }
         #expect(try await store.note(copy)?.agentFlag == nil)
     }
+
+    // 作り物のトークン。秘密検出に掛からないよう、実行時に連結して組み立てる
+    private var fakeToken: String { "gh" + "p_" + String(repeating: "aB3dE", count: 8) }
+
+    @Test func updateAndAppendRestorePlaceholdersToTheOriginalSecret() async throws {
+        let store = try workspace.open()
+        let created = try await create("鍵 \(fakeToken) です", in: store)
+        let placeholder = SecretRedactor.placeholder(1)
+
+        let updated = try await store.perform(
+            .update(id: created.id, baseRevision: created.revision, text: "新しい鍵 \(placeholder)"), requestID: UUID())
+        #expect(updated.status == .saved)
+        #expect(try await savedNote(created.id, in: store).body == text("新しい鍵 \(fakeToken)"))
+
+        let appended = try await store.perform(
+            .append(id: created.id, baseRevision: updated.revision, text: " 再掲 \(placeholder)"), requestID: UUID())
+        #expect(try await savedNote(created.id, in: store).body == text("新しい鍵 \(fakeToken) 再掲 \(fakeToken)"))
+
+        // 伏せ字を消した更新は、その値の削除になる
+        _ = try await store.perform(.update(id: created.id, baseRevision: appended.revision, text: "鍵なし"), requestID: UUID())
+        #expect(try await savedNote(created.id, in: store).body == text("鍵なし"))
+    }
+
+    @Test func placeholdersWithStaleRevisionAreRejectedWithoutConflictCopy() async throws {
+        let store = try workspace.open()
+        let created = try await create("鍵 \(fakeToken)", in: store)
+        let next = try await store.perform(.update(id: created.id, baseRevision: created.revision, text: "鍵 \(SecretRedactor.placeholder(1)) 2"),
+                                           requestID: UUID())
+        for operation: AgentWrite in [.update(id: created.id, baseRevision: created.revision, text: SecretRedactor.placeholder(1)),
+                                      .append(id: created.id, baseRevision: created.revision, text: SecretRedactor.placeholder(1))] {
+            await #expect(throws: AgentWriteError.revisionConflict) { try await store.perform(operation, requestID: UUID()) }
+        }
+        #expect(try await store.notes().count == 1)
+        #expect(try await savedNote(created.id, in: store).revision == next.revision)
+    }
+
+    @Test func unknownPlaceholderNumberAndPlaceholderInCreateAreInvalidArguments() async throws {
+        let store = try workspace.open()
+        let created = try await create("鍵 \(fakeToken)", in: store)
+        let unknown = SecretRedactor.placeholder(2)
+        for operation: AgentWrite in [.update(id: created.id, baseRevision: created.revision, text: unknown),
+                                      .append(id: created.id, baseRevision: created.revision, text: unknown),
+                                      .create(text: unknown, isPinned: false, folder: nil, agentFlag: nil)] {
+            await #expect(throws: AgentWriteError.self) { try await store.perform(operation, requestID: UUID()) }
+            do { _ = try await store.perform(operation, requestID: UUID()) } catch let error as AgentWriteError {
+                guard case .invalidArgument = error else { Issue.record("invalidArgument ではない: \(error)"); continue }
+            }
+        }
+        #expect(try await store.notes().count == 1)
+        #expect(try await savedNote(created.id, in: store).body == text("鍵 \(fakeToken)"))
+    }
+}
+
+extension AgentWriteTests {
+    @Test func resendOfCreateConfirmedBeforeThePlaceholderCheckReturnsTheRecordedResult() async throws {
+        let store = try workspace.open()
+        let created = try await create("伏せ字の記法の説明", in: store)
+        let operation = AgentWrite.create(text: "記法の例 \(SecretRedactor.placeholder(1))", isPinned: false, folder: nil, agentFlag: nil)
+        let requestID = UUID()
+        try await store.recordConfirmedRequest(requestID, of: operation, result: created)
+
+        #expect(try await store.perform(operation, requestID: requestID) == created)
+        #expect(try await store.notes().count == 1)
+    }
+}
+
+private extension NoteStore {
+    /// 伏せ字の検査が無かった版で確定した要求の記録を再現する
+    func recordConfirmedRequest(_ requestID: UUID, of operation: AgentWrite, result: AgentWriteResult) throws {
+        try database.run("""
+            INSERT INTO agent_request (request_id, digest, status, note_id, revision, conflict_of)
+            VALUES (?, ?, ?, ?, ?, NULL)
+            """, [.text(requestID.uuidString.lowercased()), .blob(operation.digest), .text(result.status.rawValue),
+                  .text(result.id.description), .text(result.revision.description)])
+    }
 }

@@ -48,9 +48,18 @@ final class Workspace: Sendable {
 
     /// 書き出しのコードとは別の接続で、`index.sqlite` を読み取り専用で開いて問い合わせる
     func query(_ sql: String, _ arguments: String...) throws -> [[String?]] {
+        try rows(sql, arguments, flags: SQLITE_OPEN_READONLY)
+    }
+
+    /// 以前の版が書いた索引の内容を再現する
+    func write(index sql: String, _ arguments: String...) throws {
+        _ = try rows(sql, arguments, flags: SQLITE_OPEN_READWRITE)
+    }
+
+    private func rows(_ sql: String, _ arguments: [String], flags: Int32) throws -> [[String?]] {
         var handle: OpaquePointer?
         defer { sqlite3_close_v2(handle) }
-        guard sqlite3_open_v2(file("index.sqlite").path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        guard sqlite3_open_v2(file("index.sqlite").path, &handle, flags, nil) == SQLITE_OK else {
             throw SQLiteFailure(message: "sqlite3_open_v2")
         }
         var statement: OpaquePointer?

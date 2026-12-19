@@ -44,6 +44,14 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) 
 - `index.sqlite` は、全部の行を 1 つのトランザクションで置換する。読み取るプロセスは、置換の前か後の索引だけを読む。開いたままの読み取りの接続は、次の問い合わせで新しい内容を読む。ファイルを置換する方式は、開いたままの接続が古いファイルを読み続けるので使用しない。ジャーナルのモードは DELETE にして、`-wal` と `-shm` のファイルを作成しない。
 - 処理の順序は、メモと画像のファイルの書き込み、索引の更新、不要になったファイルの削除である。索引が指すファイルは、索引の更新まで存在する。
 
+## 秘密の伏せ字化
+
+- 本文（Markdown の front matter より後ろ）と索引の `note.title`・`note.body`・`note_fts` の `title`・`body` は、`SecretRedactor.redact` で秘密（API キー・秘密鍵・パスワード類・カード番号）を `⟦secret:N⟧` にした本文から作る。`Run.text` が対象で、N は本文の全体で出現順の通し番号である。`Run.link` の表示名は、リンク先の本文の秘密を切り詰める前に番号の無い `⟦secret⟧` にしてから作る。題名は伏せ字化後の本文の先頭行である。元の値は書き出し先のどのファイルにも残らない。索引は毎回 `note_fts` を作り直し、確定後に `VACUUM` で空きページを除くので、以前の版が平文で書いた索引の内容も残らない。
+- front matter には本文由来の値を入れない。`nota://notes/<UUID>` のリンクの辺（`edge`）は従来どおり作る。UUID・リンク・commit ID・URL は検出の対象でなく、伏せられない。
+- 既定で常に有効であり、メモ単位の解除は無い。`NoteStore` と画面の本文は平文のままである。
+- 伏せ字化は `Export.swift` が `SecretRedactor.redact(_: Body)` で、Markdown と索引を作る前に 1 回だけ行う。MCP の書き戻し（`NoteStore+Agent.swift` の `restoringSecrets`）も保存済みの本文に同じ関数を使うので、同じ版の本文なら N が一致する。
+- 既存の書き出しの書き直し: 書き出しは毎回、全メモの内容を既存のファイルと比較する。伏せ字化で内容が変わるメモの Markdown は、アプリの更新後の最初の書き出しで書き直される。索引は毎回全行を置換する。差分判定が内容だけに依存するので、`schema_version` は `"5"` のままである。
+
 ## Markdown
 
 ```markdown

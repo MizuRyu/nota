@@ -44,13 +44,16 @@ extension NoteStore {
 
         let stored = try notes()
         // 内部リンクの表示名は、書き出すメモの現在のタイトルで差し込む。Markdown と索引の両方が同じ本文を使う
-        let bodies = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0.body) })
+        // why: 表示名はリンク先の題名の先頭だけで、切り詰めた秘密は検出できない。切り詰める前のリンク先の本文で伏せる
+        let bodies = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, SecretRedactor.masked($0.body)) })
         let notes = stored.map { note in
             var note = note
-            note.body = Body(note.body.runs.map { run -> Run in
+            let titled = Body(note.body.runs.map { run -> Run in
                 guard case .link(let text, let url) = run else { return run }
                 return .link(text: NoteLink.displayTitle(of: url, storedText: text) { bodies[$0] }, url: url)
             })
+            // why: 秘密の元の値を書き出し先に残さない。Markdown と索引は、この伏せ字化後の本文だけから作る
+            note.body = SecretRedactor.redact(titled).body
             return note
         }
         var written = 0

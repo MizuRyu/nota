@@ -62,14 +62,19 @@ extension NoteStore {
     private func apply(_ operation: AgentWrite, at date: Date) throws -> AgentWriteResult {
         switch operation {
         case .create(let text, let isPinned, let folder, let agentFlag):
+            // why: validate ではなく要求 ID の照合の後で検査する。この検査より前の版で確定した同じ要求の再送に、記録した結果を返すため
+            guard !SecretRedactor.containsPlaceholder(text) else {
+                throw AgentWriteError.invalidArgument("新規作成の text に伏せ字 ⟦secret:N⟧ は使えません")
+            }
             let note = Note(id: NoteID(), body: try withinLimit(Body([.text(text)])), revision: RevisionID(),
                             createdAt: date, modifiedAt: date, isPinned: isPinned, folder: folder, agentFlag: agentFlag)
             try write(note)
             try markPending(note)
             return try result(.saved, of: note.id)
         case .update(let id, let base, let text):
-            _ = try live(id)
-            switch try applySave(withinLimit(Body([.text(text)])), for: id, basedOn: base, at: date) {
+            let current = try live(id)
+            let restored = try restoringSecrets(in: text, of: current, basedOn: base)
+            switch try applySave(withinLimit(Body([.text(restored)])), for: id, basedOn: base, at: date) {
             case .saved: return try result(.saved, of: id)
             case .unchanged: return try result(.unchanged, of: id)
             case .forked(let copy): return try result(.forked, of: copy)
@@ -77,7 +82,8 @@ extension NoteStore {
             }
         case .append(let id, let base, let text):
             let note = try live(id, at: base)
-            _ = try replace(note, id: id, with: withinLimit(Body(note.body.runs + [.text(text)])), at: date)
+            let restored = try restoringSecrets(in: text, of: note, basedOn: base)
+            _ = try replace(note, id: id, with: withinLimit(Body(note.body.runs + [.text(restored)])), at: date)
             return try result(.saved, of: id)
         case .setMetadata(let id, let base, let isPinned, let folder, let agentFlag):
             let note = try live(id, at: base)
@@ -96,6 +102,19 @@ extension NoteStore {
         guard let note = try note(id), note.deletedAt == nil else { throw AgentWriteError.notFound }
         if let base, note.revision != base { throw AgentWriteError.revisionConflict }
         return note
+    }
+
+    /// 伏せ字 `⟦secret:N⟧` を、書き出しと同じ規則で `note` の本文から検出した N 番目の元の値へ戻す。
+    /// 伏せ字が無ければ何もしない。N は版が同じ本文でしか一致しないので、`base` が現在の版と違えば特定できず、
+    /// 衝突の複製（誤った値を入れうる）を作らず拒否する。伏せ字を消した書き戻しは復元しないので、その値の削除になる
+    private func restoringSecrets(in text: String, of note: Note, basedOn base: RevisionID) throws -> String {
+        guard SecretRedactor.containsPlaceholder(text) else { return text }
+        guard note.revision == base else { throw AgentWriteError.revisionConflict }
+        let restored = SecretRedactor.restore(text, secrets: SecretRedactor.redact(note.body).secrets)
+        guard restored.missing.isEmpty else {
+            throw AgentWriteError.invalidArgument("存在しない伏せ字の番号があります: \(restored.missing.map(String.init).joined(separator: ", "))")
+        }
+        return restored.text
     }
 
     private func withinLimit(_ body: Body) throws -> Body {

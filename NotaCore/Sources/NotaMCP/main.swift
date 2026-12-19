@@ -506,7 +506,7 @@ private let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "nota_read_note",
-        "description": "指定した UUID のメモのメタデータと Markdown 本文全文を取得する。",
+        "description": "指定した UUID のメモのメタデータと Markdown 本文全文を取得する。本文中の ⟦secret:N⟧ は、秘密らしい文字列を自動で伏せた印（N は本文で現れた順の 1 始まり）。書き戻すと元の値に戻り、伏せ字を消すとその値を削除する。リンクの表示名の ⟦secret⟧ は、番号の無い伏せ字で元に戻らない。",
         "inputSchema": [
             "type": "object",
             "additionalProperties": false,
@@ -597,14 +597,14 @@ private let requestIDSchema: [String: Any] = [
 ]
 
 private let writeToolDefinitions: [[String: Any]] = [
-    writeTool("nota_create_note", "Nota に新しいメモを作成する。text は Markdown として解析せずに本文として保存する。",
+    writeTool("nota_create_note", "Nota に新しいメモを作成する。text は Markdown として解析せずに本文として保存する。⟦secret:N⟧ の伏せ字を含む text は INVALID_ARGUMENT になる。",
               required: ["request_id", "text"],
               properties: ["request_id": requestIDSchema, "text": ["type": "string"], "is_pinned": ["type": "boolean"],
                            "folder": labelSchema, "agent_flag": labelSchema]),
-    writeTool("nota_update_note", "メモの本文全体を text で置換する。base_revision が古い場合は原本を残して衝突の複製に保存する。",
+    writeTool("nota_update_note", "メモの本文全体を text で置換する。base_revision が古い場合は原本を残して衝突の複製に保存する。本文中の ⟦secret:N⟧ は、秘密らしい文字列を自動で伏せた印（N は本文で現れた順の 1 始まり）。書き戻すと元の値に戻り、伏せ字を消すとその値を削除する。リンクの表示名の ⟦secret⟧ は元に戻らない。存在しない N は INVALID_ARGUMENT。base_revision が現在の版と一致しない更新は、伏せ字を含むと拒否されるので、読み直してやり直す。",
               required: ["request_id", "id", "base_revision", "text"],
               properties: ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema, "text": ["type": "string"]]),
-    writeTool("nota_append_note", "base_revision が現在の版と一致する場合だけ、メモの末尾に text を追加する。改行は補わない。",
+    writeTool("nota_append_note", "base_revision が現在の版と一致する場合だけ、メモの末尾に text を追加する。改行は補わない。text 中の ⟦secret:N⟧ は、現在の本文で N 番目に伏せた秘密の元の値に戻る。既存の本文は変えない。存在しない N は INVALID_ARGUMENT。",
               required: ["request_id", "id", "base_revision", "text"],
               properties: ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema,
                            "text": ["type": "string", "minLength": 1]]),
