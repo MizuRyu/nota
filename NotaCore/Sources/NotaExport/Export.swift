@@ -47,10 +47,12 @@ extension NoteStore {
         let bodies = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0.body) })
         let notes = stored.map { note in
             var note = note
-            note.body = Body(note.body.runs.map { run -> Run in
+            let titled = Body(note.body.runs.map { run -> Run in
                 guard case .link(let text, let url) = run else { return run }
                 return .link(text: NoteLink.displayTitle(of: url, storedText: text) { bodies[$0] }, url: url)
             })
+            // why: 秘密の元の値を書き出し先に残さない。Markdown と索引は、この伏せ字化後の本文だけから作る
+            note.body = redacted(titled)
             return note
         }
         var written = 0
