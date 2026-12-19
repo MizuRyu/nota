@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T12:31:05.516Z",
-  "runNumber": "122",
+  "generatedAt": "2026-12-19T12:31:17.466Z",
+  "runNumber": "123",
   "issues": [
     {
       "number": 46,
@@ -326,6 +326,20 @@
       "parent": null,
       "children": [
         {
+          "number": 71,
+          "title": "エージェントの書き戻し（update・append・create）で伏せ字を元の値に戻す",
+          "url": "https://github.com/MizuRyu/nota/issues/71",
+          "state": "running",
+          "parent": 55,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-19T12:31:16Z",
+          "prs": []
+        },
+        {
           "number": 70,
           "title": "書き出しの Markdown 本文と索引（title・body・note_fts）を伏せ字入りにする",
           "url": "https://github.com/MizuRyu/nota/issues/70",
@@ -351,20 +365,6 @@
             "total": 0
           },
           "updatedAt": "2026-12-19T12:30:50Z",
-          "prs": []
-        },
-        {
-          "number": 71,
-          "title": "エージェントの書き戻し（update・append・create）で伏せ字を元の値に戻す",
-          "url": "https://github.com/MizuRyu/nota/issues/71",
-          "state": "open",
-          "parent": 55,
-          "children": [],
-          "progress": {
-            "done": 0,
-            "total": 0
-          },
-          "updatedAt": "2026-12-19T12:30:42Z",
           "prs": []
         },
         {
