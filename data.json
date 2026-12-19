@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T12:31:32.511Z",
+  "generatedAt": "2026-12-19T12:33:04.884Z",
   "runNumber": "124",
   "issues": [
     {
@@ -336,8 +336,18 @@
             "done": 0,
             "total": 0
           },
-          "updatedAt": "2026-12-19T12:31:31Z",
-          "prs": []
+          "updatedAt": "2026-12-19T12:33:03Z",
+          "prs": [
+            {
+              "number": 73,
+              "title": "MCP のツール説明と文書に伏せ字の意味を書く",
+              "url": "https://github.com/MizuRyu/nota/pull/73",
+              "state": "OPEN",
+              "draft": false,
+              "checks": "FAILURE",
+              "updatedAt": "2026-12-19T12:32:39Z"
+            }
+          ]
         },
         {
           "number": 71,
