@@ -3010,19 +3010,19 @@
   {
     "path": "sessions/pr-68/engineer.json",
     "agent": "engineer",
-    "messages": 14,
-    "calls": 4,
+    "messages": 30,
+    "calls": 10,
     "failed": 0,
     "refused": 0,
     "skills": [],
     "reported": true,
     "tools": {
       "get_issue": 1,
-      "bash": 2,
-      "commit_and_push": 1
+      "bash": 7,
+      "commit_and_push": 2
     },
     "acts": {
-      "other": 1,
+      "other": 6,
       "edit": 1
     },
     "runs": [
@@ -3041,6 +3041,24 @@
           },
           "shell": {
             "bash": 2
+          }
+        },
+        "loop_recoveries": 0
+      },
+      {
+        "started": "2026-12-19T10:42:57Z",
+        "ended": "2026-12-19T10:43:33Z",
+        "seconds": 36,
+        "ended_because": "completed",
+        "messages": 30,
+        "compactions": 0,
+        "iterations": 8,
+        "server_calls": {
+          "github": {
+            "commit_and_push": 1
+          },
+          "shell": {
+            "bash": 5
           }
         },
         "loop_recoveries": 0
