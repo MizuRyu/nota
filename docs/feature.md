@@ -46,4 +46,5 @@ Nota が提供する macOS・iOS アプリおよびコア層の機能一覧で�
 | Apple メモ取り込み | macOS 純正「メモ」からロックされていないメモと添付画像を複製取り込み。最終取り込み日時と結果を表示（元データは無変更） | macOS |
 | iCloud 同期 | `CKSyncEngine` による本文・添付・メタデータの双方向同期と、`NSUbiquitousKeyValueStore` によるアプリ設定同期。版不一致時は複製で衝突保護 | macOS / iOS |
 | 自動エクスポート | 保存から 2 秒後に `~/.local/share/nota/export` へ Markdown（YAML front matter 付き）と SQLite FTS5 索引（`index.sqlite`）を出力 | macOS |
+| 秘密の伏せ字 | 秘密らしい文字列を、書き出しと MCP の応答でだけ `⟦secret:N⟧`（N は本文で現れた順の 1 始まり）に自動で伏せる。画面は平文のまま。MCP で書き戻すと元の値に戻り、伏せ字を消すとその値を削除する。版が一致しない更新、存在しない N、`nota_create_note` の伏せ字は拒否。常に有効でメモ単位の解除は無い | macOS |
 | MCP 設定画面 | 「MCP 書き込みを許可」トグル、バイナリ配置確認、手動書き出し、Claude Code / Codex / Gemini CLI / OpenCode 向け接続スニペットおよび接続プロンプトのコピー | macOS |
