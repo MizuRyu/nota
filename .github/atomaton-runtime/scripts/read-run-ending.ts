@@ -67,6 +67,10 @@ function endedBecauseFromSession(session) {
 function reachedLimit(endedBecause) {
   return endedBecause === "runtime" || endedBecause === "iterations" || endedBecause === "loop" || endedBecause === "context_limit";
 }
+function promptTooLong(log) {
+  return log.split(`
+`).some((line) => line.includes("ATOMA_LLM_ERROR") && /prompt is too long/i.test(line));
+}
 
 // src/entrypoints/machinery/lib/script-ref.ts
 import { basename } from "path";
@@ -76,9 +80,11 @@ import { fileURLToPath } from "url";
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -128,15 +134,26 @@ var SOFT_STOP = "2";
 function main() {
   const { values } = parseArgs({
     args: Bun.argv.slice(2),
-    options: { session: { type: "string" }, "exit-code": { type: "string" }, "stop-file": { type: "string" } }
+    options: {
+      session: { type: "string" },
+      "exit-code": { type: "string" },
+      "stop-file": { type: "string" },
+      "logs-file": { type: "string" }
+    }
   });
   const exitCode = values["exit-code"] ?? "";
   const sessionPath = values.session ?? "";
   const session = parseSession(existsSync(sessionPath) ? readFileSync(sessionPath, "utf8") : undefined);
   const recorded = endedBecauseFromSession(session);
   const reported = leftClosingReport(session);
+  const logsFile = values["logs-file"] ?? "";
+  const tooLong = logsFile !== "" && existsSync(logsFile) && promptTooLong(readFileSync(logsFile, "utf8"));
+  if (!tooLong && exitCode !== "0" && exitCode !== SOFT_STOP)
+    return;
   let ending;
-  if (recorded !== undefined) {
+  if (tooLong) {
+    ending = "context_limit";
+  } else if (recorded !== undefined) {
     ending = recorded;
   } else if (exitCode === SOFT_STOP) {
     const stopFile = values["stop-file"] ?? "";

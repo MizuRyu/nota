@@ -3,7 +3,7 @@
 
 // src/entrypoints/machinery/ask-again.ts
 import { spawnSync as spawnSync2 } from "child_process";
-import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { copyFileSync, existsSync, readFileSync as readFileSync2, rmSync, writeFileSync as writeFileSync2 } from "fs";
 import { join as join2 } from "path";
 import { parseArgs } from "util";
 
@@ -11,9 +11,11 @@ import { parseArgs } from "util";
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -81,7 +83,6 @@ function buildAgentEnv(source, paths) {
   ];
   for (const name of [
     "OPENAI_BASE_URL",
-    "ATOMA_PROVIDER",
     "ATOMA_CLAUDE_BIN",
     "ATOMA_CLAUDE_ACP_BIN",
     "ATOMA_ANTIGRAVITY_BIN",
@@ -98,15 +99,73 @@ function buildAgentEnv(source, paths) {
 
 // src/entrypoints/machinery/lib/atoma-launch.ts
 import { spawn, spawnSync } from "child_process";
-import { closeSync, openSync, writeSync } from "fs";
+import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "fs";
 import { join } from "path";
+
+// src/domain/work/session.ts
+function parseSession(raw) {
+  if (raw === undefined)
+    return;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return;
+  }
+}
+function lastAssistantMessage(session) {
+  const messages = session?.messages ?? [];
+  for (let i = messages.length - 1;i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message?.role === "assistant")
+      return message;
+  }
+  return;
+}
+function lastTurnText(session, from, previous) {
+  const messages = session?.messages ?? [];
+  const compacted = messages.length < from;
+  if (compacted)
+    from = 0;
+  const last = lastAssistantMessage(session);
+  if (last === undefined || messages.indexOf(last) < from)
+    return;
+  const content = last.content;
+  const calls = last.tool_calls;
+  if (Array.isArray(calls) && calls.length > 0)
+    return;
+  if (typeof content !== "string" || content.trim() === "")
+    return;
+  return compacted && content === previous ? undefined : content;
+}
+
+// src/entrypoints/machinery/lib/atoma-launch.ts
 var LAUNCH_HEADROOM_SECS = 180;
 var TIMED_OUT = 124;
 var KILL_GRACE_SECS = 10;
 function launchCeilingSecs(budgetSecs) {
   return budgetSecs + LAUNCH_HEADROOM_SECS;
 }
+function agentDefinitionPath(agent, machineryRoot) {
+  return process.env.ATOMA_COMPOSED_AGENT_DEF || join(machineryRoot, AGENT_DEFINITIONS_DIR, `${agent}.md`);
+}
+function sessionMessageCount(path) {
+  try {
+    return parseSession(readFileSync(path, "utf8"))?.messages?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+function sessionLastReply(path) {
+  try {
+    const content = lastAssistantMessage(parseSession(readFileSync(path, "utf8")))?.content;
+    return typeof content === "string" ? content : undefined;
+  } catch {
+    return;
+  }
+}
 async function launchAtoma(opts) {
+  const boundary = sessionMessageCount(opts.session);
+  const previousReply = sessionLastReply(opts.session);
   const argv = [
     "sudo",
     "-n",
@@ -117,7 +176,7 @@ async function launchAtoma(opts) {
     "atoma",
     "run",
     "--agent-def",
-    join(opts.machineryRoot, AGENT_DEFINITIONS_DIR, `${opts.agent}.md`),
+    agentDefinitionPath(opts.agent, opts.machineryRoot),
     "--in-session",
     opts.session,
     "--out-session",
@@ -136,10 +195,9 @@ async function launchAtoma(opts) {
     "--tools-file",
     opts.toolsFile
   ];
-  return runBounded(argv, {
+  const status = await runBounded(argv, {
     ceilingSecs: launchCeilingSecs(opts.budgetSecs),
     killGraceSecs: KILL_GRACE_SECS,
-    outFile: opts.outFile,
     logsFile: opts.logsFile,
     appendLogs: opts.appendLogs,
     mirror: (chunk) => {
@@ -147,14 +205,21 @@ async function launchAtoma(opts) {
     },
     stop: stopProcess
   });
+  let text = "";
+  try {
+    text = lastTurnText(parseSession(readFileSync(opts.session, "utf8")), boundary, previousReply) ?? "";
+  } catch {}
+  writeFileSync(opts.outFile, text);
+  return status;
 }
 async function runBounded(argv, bounds) {
-  const outFd = openSync(bounds.outFile, "w");
   const logsFd = openSync(bounds.logsFile, bounds.appendLogs ? "a" : "w");
+  const outFd = bounds.outFile === undefined ? logsFd : openSync(bounds.outFile, "w");
   try {
     return await watchChild(argv, bounds, outFd, logsFd);
   } finally {
-    closeSync(outFd);
+    if (outFd !== logsFd)
+      closeSync(outFd);
     closeSync(logsFd);
   }
 }
@@ -259,7 +324,7 @@ function defineScript(importMetaUrl) {
 // src/entrypoints/machinery/ask-again.ts
 var ref = defineScript(import.meta.url);
 function beside(firstFile, again) {
-  const first = (existsSync(firstFile) ? readFileSync(firstFile, "utf8") : "").replace(/\s+$/, "");
+  const first = (existsSync(firstFile) ? readFileSync2(firstFile, "utf8") : "").replace(/\s+$/, "");
   return first.length > 0 ? `${first}
 
 ${again}` : again;
@@ -291,6 +356,7 @@ async function main() {
   const output = join2(runDir, "atomaton_output.txt");
   const outputAgain = join2(runDir, "atomaton_output_again.txt");
   const problemFile = join2(runDir, "ending-problem.txt");
+  const routeFile = join2(runDir, "ending-route.txt");
   const peopleFile = join2(runDir, "callees.json");
   const stopFile = values["stop-file"];
   const root = machineryRoot() ?? ".";
@@ -319,26 +385,29 @@ async function main() {
     outFile: outputAgain,
     budgetSecs: Number(values["budget-secs"])
   });
-  if (secondExit === 0 && existsSync(outputAgain) && readFileSync(outputAgain, "utf8").length > 0) {
-    const again = readFileSync(outputAgain, "utf8");
-    writeFileSync(output, again);
+  if (secondExit === 0 && existsSync(outputAgain) && readFileSync2(outputAgain, "utf8").length > 0) {
+    const again = readFileSync2(outputAgain, "utf8");
+    writeFileSync2(output, again);
     rmSync(outputAgain, { force: true });
     exitCode = "0";
     sibling("check-ending.ts", checkArgs);
-    if (readFileSync(problemFile, "utf8").length > 0) {
+    if (readFileSync2(problemFile, "utf8").length > 0) {
       console.error(`::warning::the closing message still ${NOT_ONE_CALL}; nothing it calls will be started`);
       endingInvalid = true;
+      writeFileSync2(routeFile, "asked-again-still-invalid");
     }
   } else if (existsSync(stopFile)) {
     exitCode = "2";
-    const stopped = existsSync(outputAgain) ? readFileSync(outputAgain, "utf8") : "";
+    const stopped = existsSync(outputAgain) ? readFileSync2(outputAgain, "utf8") : "";
     if (stopped.length > 0)
-      writeFileSync(output, beside(output, stopped));
+      writeFileSync2(output, beside(output, stopped));
     rmSync(outputAgain, { force: true });
   } else {
     copyFileSync(sessionBefore, session);
-    if (reask === "ending")
+    if (reask === "ending") {
       endingInvalid = true;
+      writeFileSync2(routeFile, "asked-again-failed");
+    }
     rmSync(outputAgain, { force: true });
   }
   console.error(`ask-again: exit_code=${exitCode} ending_invalid=${endingInvalid}`);

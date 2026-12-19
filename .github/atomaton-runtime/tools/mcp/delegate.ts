@@ -6601,10 +6601,10 @@ var require_dist = __commonJS(function(exports, module) {
 });
 
 // src/entrypoints/tools/mcp/delegate.ts
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync as readFileSync2, rmSync, writeFileSync as writeFileSync2 } from "fs";
 import { tmpdir } from "os";
 import { join as join3 } from "path";
-import { existsSync } from "fs";
+import { existsSync as existsSync2 } from "fs";
 import { parseArgs } from "util";
 
 // node_modules/zod/v3/helpers/util.js
@@ -17645,6 +17645,8 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
   return by === undefined || run === undefined ? { supersede: Number(supersede) } : { supersede: Number(supersede), by: Number(by), run: Number(run) };
 }, ({ supersede, by, run }) => by === undefined || run === undefined ? `${supersede}` : `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
+var WAITING_ISSUE_TAG = numericTag("waiting-issue");
+var RESUMED_BY_TAG = numericTag("resumed-by");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
@@ -17657,6 +17659,7 @@ var REPORT_HEAD_TAG = stringTag("report-head", "[0-9a-f]{7,40}");
 var CHANGED_TAG = stringTag("changed", "yes|no");
 var LLM_CONTEXT_TAG = stringTag("llm-context", "include|exclude");
 var AGGREGATED_TAG = numericTag("aggregated");
+var LINK_INVALIDATED_TAG = stringTag("link-invalidated", "[A-Za-z0-9_:@.+-]+");
 var SUB_RESULT_TAG = numericTag("sub-result");
 var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?`, (match) => {
   const head = match[1];
@@ -17673,6 +17676,7 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
+var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
 var SESSION_UNSAVED_TAG = stringTag("session", "unsaved");
 var PATROL_TAG = stringTag("patrol", "redispatched|escalated");
@@ -17927,9 +17931,11 @@ function hardenCredentialHolder(log) {
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
 var CONFIG_FILE = `${USER_ROOT}/config.yaml`;
+var MODELS_FILE = `${USER_ROOT}/models.yaml`;
 var AGENT_DEFINITIONS_DIR = `${USER_ROOT}/agent-definitions`;
 var PROMPT_TEMPLATE = `${USER_ROOT}/prompt-template.md`;
 var SKILLS_DIR = `${USER_ROOT}/skills`;
+var USER_README = `${USER_ROOT}/README.md`;
 var TOOLS_DIR = `${RUNTIME_ROOT}/tools`;
 var DEFAULTS_FILE = `${RUNTIME_ROOT}/defaults.yaml`;
 var DELEGATES_DIR = `${USER_ROOT}/delegates`;
@@ -17949,6 +17955,144 @@ function machineryRoot() {
 function machineryPath(relative) {
   const root = machineryRoot();
   return root ? `${root}/${relative}` : relative;
+}
+
+// src/adapters/runner/models.ts
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+// src/domain/machinery/models-config.ts
+var PROVIDERS = [
+  "openai",
+  "openrouter",
+  "orcarouter",
+  "anthropic",
+  "github-copilot",
+  "claude-code",
+  "antigravity",
+  "codex"
+];
+var ACP_PROVIDERS = ["claude-code", "codex", "antigravity"];
+var CREDENTIAL_OF_PROVIDER = {
+  openai: "OPENAI_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+  orcarouter: "ORCAROUTER_API_KEY",
+  anthropic: "ANTHROPIC_API_KEY",
+  "github-copilot": "ATOMA_COPILOT_TOKEN",
+  "claude-code": "CLAUDE_CODE_OAUTH_TOKEN",
+  antigravity: "ANTIGRAVITY_OAUTH_TOKEN_FILE",
+  codex: "CODEX_API_KEY"
+};
+var HAS_RESPONSES_VARIANT = ["openai", "openrouter", "orcarouter"];
+class ModelsConfigError extends Error {
+  source;
+  problems;
+  constructor(source, problems) {
+    super(`${source}: ${problems.join("; ")}`);
+    this.source = source;
+    this.problems = problems;
+    this.name = "ModelsConfigError";
+  }
+}
+var rowSchema = objectType({
+  provider: enumType(PROVIDERS),
+  model: stringType().trim().min(1, "a model name cannot be empty"),
+  context_limit: numberType().int().positive().optional(),
+  api: enumType(["responses", "chat-completions"]).optional(),
+  extra_headers: recordType(stringType()).optional(),
+  extra_body: recordType(unknownType()).optional()
+}).strict().superRefine((row, ctx) => {
+  if (!ACP_PROVIDERS.includes(row.provider))
+    return;
+  for (const field of ["extra_headers", "extra_body"]) {
+    if (row[field] !== undefined) {
+      ctx.addIssue({
+        code: ZodIssueCode.custom,
+        path: [field],
+        message: `${row.provider} is reached through its CLI and takes no \`${field}\``
+      });
+    }
+  }
+});
+var agentSchema = objectType({
+  vision: booleanType().default(false),
+  models: arrayType(rowSchema).min(1, "the models list cannot be empty")
+}).strict().superRefine((agent, ctx) => {
+  const seen = new Set;
+  agent.models.forEach((row, index) => {
+    if (seen.has(row.provider)) {
+      ctx.addIssue({
+        code: ZodIssueCode.custom,
+        path: ["models", index, "provider"],
+        message: `provider '${row.provider}' is listed twice in one list`
+      });
+    }
+    seen.add(row.provider);
+  });
+});
+var fileSchema = objectType({ agents: recordType(stringType().min(1), agentSchema) }).strict();
+function parseModelsConfig(text, source = "models.yaml") {
+  let parsed;
+  try {
+    parsed = Bun.YAML.parse(text);
+  } catch (e) {
+    throw new ModelsConfigError(source, [`not valid YAML: ${e.message}`]);
+  }
+  const result = fileSchema.safeParse(parsed ?? {});
+  if (result.success)
+    return result.data;
+  throw new ModelsConfigError(source, result.error.issues.map((i) => `${i.path.join(".") || "(top level)"}: ${i.message}`));
+}
+var FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n[\s\S]*)?$/;
+function split(definition) {
+  const match = FRONT_MATTER.exec(definition.text);
+  if (!match)
+    throw new ModelsConfigError(definition.path, ["the definition has no front matter"]);
+  let fields;
+  try {
+    fields = Bun.YAML.parse(match[1]);
+  } catch (e) {
+    throw new ModelsConfigError(definition.path, [`front matter is not valid YAML: ${e.message}`]);
+  }
+  if (fields === null || typeof fields !== "object" || Array.isArray(fields)) {
+    throw new ModelsConfigError(definition.path, ["the front matter is not a mapping"]);
+  }
+  return { fields, body: match[2] ?? "" };
+}
+class SelectionError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "SelectionError";
+  }
+}
+function selectRow(agent, entry, credentials) {
+  const row = entry.models.find((candidate) => credentials.includes(CREDENTIAL_OF_PROVIDER[candidate.provider]));
+  if (row !== undefined)
+    return row;
+  const listed = entry.models.map((r) => `${r.provider} (${CREDENTIAL_OF_PROVIDER[r.provider]})`).join(", ");
+  throw new SelectionError(`no model can be chosen for agent '${agent}': none of its providers has a secret. ` + `models.yaml lists ${listed}. Secrets set: ${credentials.length === 0 ? "(none)" : credentials.join(", ")}. ` + `Add the secret for one of them, or add a provider you have a secret for to the list.`);
+}
+function isFree(row) {
+  return row.model.endsWith("/free");
+}
+function coreProviderName(row) {
+  return row.api === "responses" && HAS_RESPONSES_VARIANT.includes(row.provider) ? `${row.provider}-responses` : row.provider;
+}
+function composeDefinition(definition, vision, row) {
+  const { fields, body } = split(definition);
+  const composed = { ...fields, provider: coreProviderName(row), model: row.model, vision };
+  if (row.context_limit !== undefined)
+    composed.context_limit = row.context_limit;
+  if (row.extra_headers !== undefined)
+    composed.extra_headers = row.extra_headers;
+  if (row.extra_body !== undefined)
+    composed.extra_body = row.extra_body;
+  return `---
+${Bun.YAML.stringify(composed, null, 2)}
+---${body}`;
+}
+
+// src/adapters/runner/models.ts
+function readModelsConfig(path) {
+  return parseModelsConfig(readFileSync(path, "utf8"), path);
 }
 
 // src/domain/machinery/tools-file.ts
@@ -18030,11 +18174,14 @@ function serverNamesOf(tools) {
   return Object.keys(tools).filter((name) => name !== "hooks" && name !== "watch");
 }
 function requestedServersIn(agentText) {
+  return frontmatterListIn(agentText, "mcp_servers");
+}
+function frontmatterListIn(agentText, key) {
   const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(agentText);
   if (!block)
     return [];
   const lines = (block[1] ?? "").split(/\r?\n/);
-  const at = lines.findIndex((line) => /^mcp_servers:\s*$/.test(line));
+  const at = lines.findIndex((line) => line.trimEnd() === `${key}:`);
   if (at === -1)
     return [];
   const names = [];
@@ -18189,7 +18336,6 @@ var AGENT_ENV_NAMES = [
   "PIP_CACHE_DIR",
   "CARGO_HOME",
   "OPENAI_BASE_URL",
-  "ATOMA_PROVIDER",
   "ATOMA_CLAUDE_BIN",
   "ATOMA_CLAUDE_ACP_BIN",
   "ATOMA_ANTIGRAVITY_BIN",
@@ -18202,7 +18348,7 @@ var RUN_STEP_NAMES = [
   "ORCAROUTER_BASE_URL",
   "ANTHROPIC_BASE_URL",
   "COPILOT_BASE_URL",
-  "ATOMA_PROVIDER_IN",
+  "ATOMA_PROVIDER",
   "OPENAI_BASE_URL_IN",
   "ATOMA_CLAUDE_BIN_IN",
   "ATOMA_CLAUDE_ACP_BIN_IN",
@@ -18254,21 +18400,6 @@ hardenCredentialHolder(log);
 function defaultDelegatesDir() {
   return machineryPath(DELEGATES_DIR);
 }
-function frontmatter(text, defPath) {
-  const out = new Map;
-  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  if (!block) {
-    console.error(`[atomaton-delegate] ${defPath} has no frontmatter block`);
-    process.exit(2);
-  }
-  for (const line of (block[1] ?? "").split(/\r?\n/)) {
-    const at = line.indexOf(":");
-    if (at === -1)
-      continue;
-    out.set(line.slice(0, at).trim(), line.slice(at + 1).trim());
-  }
-  return out;
-}
 function rolePrompt(text) {
   return text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
 }
@@ -18280,7 +18411,7 @@ function callerServers() {
   const path = join3(machineryPath(AGENT_DEFINITIONS_DIR), `${agent}.md`);
   let text;
   try {
-    text = readFileSync(path, "utf8");
+    text = readFileSync2(path, "utf8");
   } catch (e) {
     throw new Error(`Cannot delegate: ${path} could not be read (${e.message}), so what this run may ` + "reach is unknown and a sub-run's servers cannot be checked against it. A sub-run's servers " + "must be a subset of its caller's, so no sub-run was started.");
   }
@@ -18289,7 +18420,7 @@ function callerServers() {
 function readToolsFile(path, toolsDir) {
   let parsed;
   try {
-    parsed = Bun.YAML.parse(readFileSync(path, "utf8"));
+    parsed = Bun.YAML.parse(readFileSync2(path, "utf8"));
   } catch (e) {
     const message = e.message;
     console.error(`[atomaton-delegate] could not read ${path}: ${message}`);
@@ -18326,7 +18457,7 @@ if (!ROSTER_KEY) {
   console.error("[atomaton-delegate] no --roster given. Pass the roster key this server should offer, " + "which is its own name in `defaults.yaml`: `delegate` offers the writing folders " + "and `delegate_readonly` the read-only ones. There is no default, because which entry is " + "wanted is what tells the two apart.");
   process.exit(2);
 }
-var { defs, problems } = resolveRoster(join3(DELEGATES_ROOT, "delegates.yaml"), (path) => readFileSync(path, "utf8"), (path) => existsSync(path));
+var { defs, problems } = resolveRoster(join3(DELEGATES_ROOT, "delegates.yaml"), (path) => readFileSync2(path, "utf8"), (path) => existsSync2(path));
 if (problems.length > 0) {
   for (const problem of problems)
     console.error(`[atomaton-delegate] ${problem}`);
@@ -18342,7 +18473,7 @@ var DEFAULTS = MINE.map((def) => {
   const servers = serverNamesOf(tools);
   const canWrite = servers.includes("files");
   const hasShell = servers.includes("shell");
-  return { ...def, tools, servers, canWrite, hasShell, role: rolePrompt(readFileSync(def.agentFile, "utf8")) };
+  return { ...def, tools, servers, canWrite, hasShell, role: rolePrompt(readFileSync2(def.agentFile, "utf8")) };
 });
 var SUB_RUN_MAX_RUNTIME_SECS = 600;
 var WRAPPER_TIMEOUT_MS = (SUB_RUN_MAX_RUNTIME_SECS + 60) * 1000;
@@ -18382,6 +18513,12 @@ function subRunEnv(env) {
   }
   return out;
 }
+function delegateModels(name) {
+  const entry = readModelsConfig(machineryPath(MODELS_FILE)).agents[name];
+  if (entry === undefined)
+    throw new Error(`${MODELS_FILE} has no entry for delegate '${name}'.`);
+  return entry;
+}
 async function handleDelegateRun(def, args) {
   const caller = callerServers();
   const outside = serversOutsideCaller(caller, def.servers);
@@ -18396,9 +18533,12 @@ async function handleDelegateRun(def, args) {
   const toolsFile = join3(dir, "tools.yaml");
   const credentialsFile = join3(dir, "credentials.json");
   try {
-    writeFileSync(toolsFile, Bun.YAML.stringify(def.tools, null, 2));
-    writeFileSync(credentialsFile, JSON.stringify(credentials), { mode: 384 });
-    const agentDef = def.agentFile;
+    writeFileSync2(toolsFile, Bun.YAML.stringify(def.tools, null, 2));
+    writeFileSync2(credentialsFile, JSON.stringify(credentials), { mode: 384 });
+    const models = delegateModels(def.name);
+    const row = selectRow(def.name, models, Object.keys(credentials));
+    const agentDef = join3(dir, "agent.md");
+    writeFileSync2(agentDef, composeDefinition({ name: def.name, path: def.agentFile, kind: "delegate", text: readFileSync2(def.agentFile, "utf8") }, models.vision, row));
     const prompt = buildPrompt(args.task, args.context);
     log(`delegating: ${args.task.slice(0, 120).replace(/\s+/g, " ")}`);
     const child = Bun.spawn([
@@ -18467,19 +18607,30 @@ async function handleDelegateRun(def, args) {
 function delegateDescription(def, shared) {
   return "Do one small piece of work in a separate run and return what it found. Use it for the " + "reading you will not use again \u2014 the transcript you do not want in this session. It is for " + "a large file, or several, opened for one thing you will not edit (a signature, a config " + "value, a line); for candidate files opened in turn to narrow down, when only the last one " + "is kept; for grep hits you would otherwise read one by one, when the few that match are " + "enough; and for a question whose answer is one line, such as whether something still " + "exists. What it saves is the transcript: what you read here is resent on every later turn, " + "and one report comes back. The file you are about to edit, and anything you will consult " + "again during this run, stay here. " + "It has its own `grep`, `glob` and `read`, and no memory of this conversation: put everything " + "it needs in `task` and `context`, name the files you know and the ground to cover, and say " + "what a useful answer looks like. " + "It CANNOT reach GitHub, dispatch an agent, or delegate again. " + (def.canWrite ? "It can also change files in the same tree, so what it writes is what you commit. " : "It CANNOT change anything: a change it was asked to make comes back as a description, " + "not an edit. ") + (def.hasShell ? "It can also run one command to answer a question \u2014 a measurement no reading can give you. " : "It CANNOT run commands: no shell, so a measurement \u2014 stdout, an exit code, a test run \u2014 " + "comes back as a reading. Ask a run with a shell, or a person, for that. ") + "Ten minutes, one report, no session: if the task is larger, or needs a decision, do it here." + shared;
 }
-function tierText(frontmatter) {
-  const free = (frontmatter.get("model") ?? "").endsWith("/free");
-  return free ? " This one is FREE, and its request limit is shared with every other agent using that tier " + "\u2014 so the way to find out whether a task fits is to try it. A refusal before you get an " + "answer means the task was too large for the tier, not that the task was wrong: ask for " + "less, or do the work here instead. When the shared allowance itself is used up, the " + "refusal says so (a 402 that names the exhausted free allowance) and no task fits: send " + "the task to one of the paid delegates in your tool list instead, or do the work here." : " This one is PAID, so reach for the free delegate first and come here when it has said the " + "task is too large or its allowance is used up \u2014 or when the task is obviously big enough " + "that the refusal is certain.";
+function tierText(row) {
+  return isFree(row) ? " This one is FREE, and its request limit is shared with every other agent using that tier " + "\u2014 so the way to find out whether a task fits is to try it. A refusal before you get an " + "answer means the task was too large for the tier, not that the task was wrong: ask for " + "less, or do the work here instead. When the shared allowance itself is used up, the " + "refusal says so (a 402 that names the exhausted free allowance) and no task fits: send " + "the task to one of the paid delegates in your tool list instead, or do the work here." : " This one is PAID, so reach for the free delegate first and come here when it has said the " + "task is too large or its allowance is used up \u2014 or when the task is obviously big enough " + "that the refusal is certain.";
 }
 function distinguishingText(role) {
   const firstParagraph = role.split(/\n\s*\n/)[0]?.trim() ?? "";
   return firstParagraph ? ` ${firstParagraph.replace(/\s+/g, " ")}` : "";
 }
+function listedRow(name) {
+  try {
+    const models = delegateModels(name);
+    try {
+      return selectRow(name, models, Object.keys(providerCredentials(process.env)));
+    } catch {
+      return models.models[0];
+    }
+  } catch (e) {
+    console.error(`[atomaton-delegate] ${e.message}`);
+    process.exit(2);
+  }
+}
 function definitionTool(def) {
-  const front = frontmatter(readFileSync(def.agentFile, "utf8"), def.agentFile);
   return defineMcpTool({
     name: def.name,
-    description: delegateDescription(def, distinguishingText(def.role) + tierText(front)),
+    description: delegateDescription(def, distinguishingText(def.role) + tierText(listedRow(def.name))),
     schema: DELEGATE_RUN_SCHEMA,
     handler: (args) => handleDelegateRun(def, args)
   });

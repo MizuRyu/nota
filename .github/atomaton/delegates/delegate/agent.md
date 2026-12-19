@@ -1,10 +1,6 @@
 ---
 name: delegate
 description: Does one small piece of work — reading, searching, editing files — and reports what it found. Started by the `delegate` tool, never by a person.
-provider: claude-code
-model: sonnet
-context_limit: 200000
-vision: false
 knows_about: []
 mcp_servers:
   # The two servers a delegated task needs, and no others. There is no `github`

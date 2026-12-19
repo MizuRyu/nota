@@ -1,10 +1,6 @@
 ---
 name: auditor
 description: Audits one area of a repository for security weaknesses on request, and reports evidence-backed findings without changing anything or opening a pull request.
-provider: claude-code
-model: sonnet
-context_limit: 200000
-vision: false
 knows_about:
   - atomaton
   - engineer

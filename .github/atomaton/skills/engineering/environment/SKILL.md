@@ -31,7 +31,24 @@ question — go to 2.
 that is deliberate: an install done during a run does not exist on the next one, so
 it would work once and then look like a flake.
 
-It belongs in `environment.setup_commands` in `.github/atomaton/config.yaml`:
+It belongs in the environment's declaration, and the same goes for anything else
+the environment lacks: a tool, a device or emulator, a skill, an agent, a prompt.
+The thing to fix is not only CI — prompts, agent definitions and skills under
+`.github/atomaton/` are environment too. Never stand in for the missing piece with
+a weaker check; fix the environment.
+
+**File an environment issue.** Call `create_root_issue` for the gap, and pass
+`waiting_issue` (the number of the issue you are working on) when your issue
+cannot go on without it. Say what is missing, what it is needed for, and where it
+belongs. When the environment issue is closed as completed, the machinery comments
+on the waiting issue and starts an agent on it again. Then report and stop.
+
+Why an issue rather than a fix on your own branch: a sub-issue's branch merges into
+its parent's, so a change there reaches the default branch only when the whole tree
+delivers — and `environment.setup_commands` is read from the default branch. A fix
+made on your branch is not in the environment you, your siblings or CI will get.
+The environment issue's deliverable is a change under `.github/atomaton/**`, a
+governed path: a person merges it.
 
 ```yaml
 environment:
@@ -40,11 +57,14 @@ environment:
     - bun install --frozen-lockfile
 ```
 
-**Add it, then say so in your report and stop.** That file is a governed path — a
-person merges it — and until they do, the package is not there. Do not reload
-hoping it will appear: the setup commands come from the default branch, so a line
-you just added to your branch is not in them yet. You would get the same
-environment back and spend a run finding out.
+`setup_commands` run on every job. Something heavy (an Android SDK, an emulator
+image) goes under `environment.extras` instead: a named set of `commands` and
+`cache`, installed only by the checks that list the name in `extras` and the
+agents whose definition lists it in `extras`.
+
+Do not reload hoping it will appear: the setup commands come from the default
+branch, so a line you added to your branch is not in them yet. You would get the
+same environment back and spend a run finding out.
 
 ## 3. Is the environment broken, or does it need what you just declared?
 

@@ -1,10 +1,6 @@
 ---
 name: delegate_large
 description: The same work as `delegate`, on Opus. Started by the `delegate_large` tool, never by a person.
-provider: claude-code
-model: opus
-context_limit: 200000
-vision: false
 knows_about: []
 mcp_servers:
   # The two servers a delegated task needs, and no others. There is no `github`

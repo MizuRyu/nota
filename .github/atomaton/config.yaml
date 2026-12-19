@@ -145,13 +145,8 @@ merge:
 #            opens one follow-up issue naming each of them, with its old content and
 #            where it still is. That pull request does not merge itself while the work
 #            is outstanding, so the restoring commits land on it before it lands.
-#   pr-agent the same, and `agents.on_update_conflict` names the agent the follow-up is
-#            started on -- on the update pull request, because that is the branch those
-#            commits go on. This template ships that mode and that name together, and
-#            they are read as a pair; `pr` and `issue` start nobody and leave the issue
-#            for a person.
 #
-# `pr` and `pr-agent` need the ATOMATON_UPDATE_TOKEN secret, which the update itself
+# `pr` needs the ATOMATON_UPDATE_TOKEN secret, which the update itself
 # needs anyway. Without it nothing is started and the machinery writes the notice
 # after all, headed by a warning that says why: neither that nor a refused dispatch
 # is a reason for the scheduled run to fail.
@@ -167,7 +162,7 @@ merge:
 # starts noticing only the releases whose notes carry the mark
 # `<!-- atomaton:adopt -->` -- to keep noticing every release, set this to `all`.
 update:
-  on_new_release: pr-agent
+  on_new_release: pr
   detection_scope:
     # One of `marked` or `all`.
     #
@@ -241,12 +236,6 @@ agents:
   # off switch, because a report nobody asked to be acted on is a project's call
   # whether to act on; the rest name a run that always happens.
   on_agent_issue: atomaton
-
-  # Started on the update pull request whose overwrite replaced paths this repository
-  # had written, with the follow-up issue that names them. Required when
-  # `update.on_new_release` is `pr-agent` -- the shipped value above is that mode, so
-  # the name ships beside it: the two are checked as a pair.
-  on_update_conflict: engineer
 
 
 # What an agent can reach, and under what watch.

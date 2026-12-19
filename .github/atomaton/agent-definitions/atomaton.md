@@ -1,10 +1,6 @@
 ---
 name: atomaton
 description: The agent a person reaches first. Answers what it is asked, decomposes work into sub-issues, hands implementation to `engineer`, and aggregates what its children deliver.
-provider: claude-code
-model: sonnet
-context_limit: 200000
-vision: false
 knows_about:
   - engineer
   - reviewer
