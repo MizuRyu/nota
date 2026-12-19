@@ -273,4 +273,55 @@ struct AgentWriteTests {
         }
         #expect(try await store.note(copy)?.agentFlag == nil)
     }
+
+    // 作り物のトークン。秘密検出に掛からないよう、実行時に連結して組み立てる
+    private var fakeToken: String { "gh" + "p_" + String(repeating: "aB3dE", count: 8) }
+
+    @Test func updateAndAppendRestorePlaceholdersToTheOriginalSecret() async throws {
+        let store = try workspace.open()
+        let created = try await create("鍵 \(fakeToken) です", in: store)
+        let placeholder = SecretRedactor.placeholder(1)
+
+        let updated = try await store.perform(
+            .update(id: created.id, baseRevision: created.revision, text: "新しい鍵 \(placeholder)"), requestID: UUID())
+        #expect(updated.status == .saved)
+        #expect(try await savedNote(created.id, in: store).body == text("新しい鍵 \(fakeToken)"))
+
+        let appended = try await store.perform(
+            .append(id: created.id, baseRevision: updated.revision, text: " 再掲 \(placeholder)"), requestID: UUID())
+        #expect(try await savedNote(created.id, in: store).body == text("新しい鍵 \(fakeToken) 再掲 \(fakeToken)"))
+
+        // 伏せ字を消した更新は、その値の削除になる
+        _ = try await store.perform(.update(id: created.id, baseRevision: appended.revision, text: "鍵なし"), requestID: UUID())
+        #expect(try await savedNote(created.id, in: store).body == text("鍵なし"))
+    }
+
+    @Test func placeholdersWithStaleRevisionAreRejectedWithoutConflictCopy() async throws {
+        let store = try workspace.open()
+        let created = try await create("鍵 \(fakeToken)", in: store)
+        let next = try await store.perform(.update(id: created.id, baseRevision: created.revision, text: "鍵 \(SecretRedactor.placeholder(1)) 2"),
+                                           requestID: UUID())
+        for operation: AgentWrite in [.update(id: created.id, baseRevision: created.revision, text: SecretRedactor.placeholder(1)),
+                                      .append(id: created.id, baseRevision: created.revision, text: SecretRedactor.placeholder(1))] {
+            await #expect(throws: AgentWriteError.revisionConflict) { try await store.perform(operation, requestID: UUID()) }
+        }
+        #expect(try await store.notes().count == 1)
+        #expect(try await savedNote(created.id, in: store).revision == next.revision)
+    }
+
+    @Test func unknownPlaceholderNumberAndPlaceholderInCreateAreInvalidArguments() async throws {
+        let store = try workspace.open()
+        let created = try await create("鍵 \(fakeToken)", in: store)
+        let unknown = SecretRedactor.placeholder(2)
+        for operation: AgentWrite in [.update(id: created.id, baseRevision: created.revision, text: unknown),
+                                      .append(id: created.id, baseRevision: created.revision, text: unknown),
+                                      .create(text: unknown, isPinned: false, folder: nil, agentFlag: nil)] {
+            await #expect(throws: AgentWriteError.self) { try await store.perform(operation, requestID: UUID()) }
+            do { _ = try await store.perform(operation, requestID: UUID()) } catch let error as AgentWriteError {
+                guard case .invalidArgument = error else { Issue.record("invalidArgument ではない: \(error)"); continue }
+            }
+        }
+        #expect(try await store.notes().count == 1)
+        #expect(try await savedNote(created.id, in: store).body == text("鍵 \(fakeToken)"))
+    }
 }
