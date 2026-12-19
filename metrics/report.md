@@ -10,10 +10,10 @@ A session appears in a dated window only if it recorded when its runs ended. Ses
 
 | window | runs | gave up | median seconds | longest | median round trips | median seconds each |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Last 7 days | 150 | 0% | 26 | 230 | 1 | 8.6 |
-| Last 30 days | 150 | 0% | 26 | 230 | 1 | 8.6 |
-| Last year | 150 | 0% | 26 | 230 | 1 | 8.6 |
-| All time | 150 | 0% | 26 | 230 | 1 | 8.6 |
+| Last 7 days | 151 | 0% | 26 | 230 | 1 | 8.6 |
+| Last 30 days | 151 | 0% | 26 | 230 | 1 | 8.6 |
+| Last year | 151 | 0% | 26 | 230 | 1 | 8.6 |
+| All time | 151 | 0% | 26 | 230 | 1 | 8.6 |
 
 **Gave up** is every ending that is not `completed` — a ceiling reached, a person asking, a provider hanging up, a loop cut short. Each one is a mechanism deciding the run should not continue, which is worth watching whether or not it was right.
 
@@ -21,7 +21,7 @@ What is left over is not the same as work delivered. `completed` is the core say
 
 | ended because | runs |
 | --- | ---: |
-| `completed` | 150 |
+| `completed` | 151 |
 
 ## Last 7 days
 
@@ -36,7 +36,7 @@ What is left over is not the same as work delivered. `completed` is the core say
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 199,138 | 506,725 | 2,436,544 | 3,215,497 | 34,890,792 |
-| messages per session | 16 | 44 | 87 | 87 | 1,632 |
+| messages per session | 16 | 44 | 87 | 87 | 1,639 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -61,8 +61,8 @@ What is left over is not the same as work delivered. `completed` is the core say
 | `get_issue` | 11 | 0 | 0 | 0% |
 | `get_branch` | 10 | 0 | 0 | 0% |
 | `merge_pr` | 9 | 0 | 0 | 0% |
+| `request_close_issue` | 9 | 0 | 0 | 0% |
 | `fetch` | 8 | 0 | 0 | 0% |
-| `request_close_issue` | 8 | 0 | 0 | 0% |
 | `list` | 5 | 0 | 0 | 0% |
 | `write` | 5 | 0 | 0 | 0% |
 | `create_sub_issue` | 4 | 0 | 0 | 0% |
@@ -101,7 +101,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 199,138 | 506,725 | 2,436,544 | 3,215,497 | 34,890,792 |
-| messages per session | 16 | 44 | 87 | 87 | 1,632 |
+| messages per session | 16 | 44 | 87 | 87 | 1,639 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -126,8 +126,8 @@ No skill recorded.
 | `get_issue` | 11 | 0 | 0 | 0% |
 | `get_branch` | 10 | 0 | 0 | 0% |
 | `merge_pr` | 9 | 0 | 0 | 0% |
+| `request_close_issue` | 9 | 0 | 0 | 0% |
 | `fetch` | 8 | 0 | 0 | 0% |
-| `request_close_issue` | 8 | 0 | 0 | 0% |
 | `list` | 5 | 0 | 0 | 0% |
 | `write` | 5 | 0 | 0 | 0% |
 | `create_sub_issue` | 4 | 0 | 0 | 0% |
@@ -166,7 +166,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 199,138 | 506,725 | 2,436,544 | 3,215,497 | 34,890,792 |
-| messages per session | 16 | 44 | 87 | 87 | 1,632 |
+| messages per session | 16 | 44 | 87 | 87 | 1,639 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -191,8 +191,8 @@ No skill recorded.
 | `get_issue` | 11 | 0 | 0 | 0% |
 | `get_branch` | 10 | 0 | 0 | 0% |
 | `merge_pr` | 9 | 0 | 0 | 0% |
+| `request_close_issue` | 9 | 0 | 0 | 0% |
 | `fetch` | 8 | 0 | 0 | 0% |
-| `request_close_issue` | 8 | 0 | 0 | 0% |
 | `list` | 5 | 0 | 0 | 0% |
 | `write` | 5 | 0 | 0 | 0% |
 | `create_sub_issue` | 4 | 0 | 0 | 0% |
@@ -231,7 +231,7 @@ No skill recorded.
 | | p50 | p90 | p99 | max | total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | tokens per run | 199,138 | 506,725 | 2,436,544 | 3,215,497 | 34,890,792 |
-| messages per session | 16 | 44 | 87 | 87 | 1,632 |
+| messages per session | 16 | 44 | 87 | 87 | 1,639 |
 
 | agent | sessions | share |
 | --- | ---: | ---: |
@@ -256,8 +256,8 @@ No skill recorded.
 | `get_issue` | 11 | 0 | 0 | 0% |
 | `get_branch` | 10 | 0 | 0 | 0% |
 | `merge_pr` | 9 | 0 | 0 | 0% |
+| `request_close_issue` | 9 | 0 | 0 | 0% |
 | `fetch` | 8 | 0 | 0 | 0% |
-| `request_close_issue` | 8 | 0 | 0 | 0% |
 | `list` | 5 | 0 | 0 | 0% |
 | `write` | 5 | 0 | 0 | 0% |
 | `create_sub_issue` | 4 | 0 | 0 | 0% |
