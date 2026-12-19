@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-19T12:31:28.666Z",
-  "runNumber": "121",
+  "generatedAt": "2026-12-19T12:31:32.511Z",
+  "runNumber": "124",
   "issues": [
     {
       "number": 46,
@@ -326,6 +326,20 @@
       "parent": null,
       "children": [
         {
+          "number": 72,
+          "title": "MCP のツール説明に伏せ字の意味を書き、mcp.md と feature.md に反映する",
+          "url": "https://github.com/MizuRyu/nota/issues/72",
+          "state": "running",
+          "parent": 55,
+          "children": [],
+          "progress": {
+            "done": 0,
+            "total": 0
+          },
+          "updatedAt": "2026-12-19T12:31:31Z",
+          "prs": []
+        },
+        {
           "number": 71,
           "title": "エージェントの書き戻し（update・append・create）で伏せ字を元の値に戻す",
           "url": "https://github.com/MizuRyu/nota/issues/71",
@@ -351,20 +365,6 @@
             "total": 0
           },
           "updatedAt": "2026-12-19T12:31:04Z",
-          "prs": []
-        },
-        {
-          "number": 72,
-          "title": "MCP のツール説明に伏せ字の意味を書き、mcp.md と feature.md に反映する",
-          "url": "https://github.com/MizuRyu/nota/issues/72",
-          "state": "open",
-          "parent": 55,
-          "children": [],
-          "progress": {
-            "done": 0,
-            "total": 0
-          },
-          "updatedAt": "2026-12-19T12:31:25Z",
           "prs": []
         },
         {
