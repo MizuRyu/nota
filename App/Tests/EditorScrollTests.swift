@@ -76,13 +76,16 @@ struct EditorScrollTests {
         }
     }
 
-    @Test(arguments: [500, 700, 1200] as [CGFloat])
-    func textColumnIsCenteredAndLimitedInWidth(width: CGFloat) async throws {
-        try await withEditor(showing: { _ in Body([.text("題名\n本文")]) }, width: width) { _, _, textView in
+    @Test(arguments: [500, 700, 1200] as [CGFloat], [false, true])
+    func textColumnIsCenteredAndLimitedInWidth(width: CGFloat, legacyScroller: Bool) async throws {
+        try await withEditor(showing: { _ in Body([.text("題名\n本文")]) }, width: width) { window, scroll, textView in
+            // why: 常に表示するスクロールバーは本文の領域を狭める。どちらの設定の Mac でも確かめる
+            scroll.scrollerStyle = legacyScroller ? .legacy : .overlay
+            window.contentView?.layoutSubtreeIfNeeded()
             let left = textView.textContainerOrigin.x
             let column = try #require(textView.textContainer).size.width
             #expect(abs(left - (textView.bounds.width - left - column)) <= 1)
-            #expect(abs(column - min(width - 32, BodyTextView.maxTextWidth)) <= 1)
+            #expect(abs(column - min(textView.bounds.width - 32, BodyTextView.maxTextWidth)) <= 1)
         }
     }
 }
