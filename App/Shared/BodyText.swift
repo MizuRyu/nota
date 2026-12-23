@@ -500,6 +500,25 @@ enum BodyText {
         }
     }
 
+    /// 表示中の本文を `restyle` の結果にする。
+    /// why: 属性を書いた行は高さが推定値に戻り、カーソルの移動とスクロールの位置が狂うので、変わった行だけに書く
+    static func update(_ storage: NSTextStorage, restyle: (NSMutableAttributedString) -> Void) {
+        let styled = NSMutableAttributedString(attributedString: storage)
+        restyle(styled)
+        let full = NSRange(location: 0, length: styled.length)
+        // why: storage のフォントは日本語用に置換済みなので、同じ置換をしてから比較する
+        styled.fixAttributes(in: full)
+        storage.beginEditing()
+        let string = styled.string as NSString
+        var line = NSRange(location: 0, length: 0)
+        while NSMaxRange(line) < full.length {
+            line = string.lineRange(for: NSRange(location: NSMaxRange(line), length: 0))
+            guard !storage.attributedSubstring(from: line).isEqual(to: styled.attributedSubstring(from: line)) else { continue }
+            styled.enumerateAttributes(in: line) { attributes, range, _ in storage.setAttributes(attributes, range: range) }
+        }
+        storage.endEditing()
+    }
+
     static func selectedLines(in string: NSString, selection: NSRange?) -> NSRange? {
         guard let selection, selection.location <= string.length, selection.length <= string.length - selection.location else { return nil }
         return string.lineRange(for: selection)

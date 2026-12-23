@@ -75,10 +75,10 @@ final class EditorController: NSObject {
         defer { styling = false }
         let storage = storage(of: textView)
         let selection = selection(in: textView)
-        storage.beginEditing()
-        BodyText.decorate(storage, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces,
-                          lineSpacing: lineSpacing, letterSpacing: letterSpacing)
-        storage.endEditing()
+        BodyText.update(storage) {
+            BodyText.decorate($0, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces,
+                              lineSpacing: lineSpacing, letterSpacing: letterSpacing)
+        }
         updateTypingAttributes(in: textView)
         #if os(macOS)
         textView.needsDisplay = true
@@ -185,10 +185,10 @@ final class EditorController: NSObject {
         if grew { convertMarkdownLink(in: storage, textView: textView) }
         let selection = selection(in: textView)
         activeLines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
-        storage.beginEditing()
-        BodyText.normalize(storage, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces,
-                           lineSpacing: lineSpacing, letterSpacing: letterSpacing)
-        storage.endEditing()
+        BodyText.update(storage) {
+            BodyText.normalize($0, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces,
+                               lineSpacing: lineSpacing, letterSpacing: letterSpacing)
+        }
         updateTypingAttributes(in: textView)
         #if os(macOS)
         textView.needsDisplay = true
@@ -211,10 +211,10 @@ final class EditorController: NSObject {
         let lines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
         if lines != activeLines {
             activeLines = lines
-            storage.beginEditing()
-            BodyText.decorate(storage, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces,
-                              lineSpacing: lineSpacing, letterSpacing: letterSpacing)
-            storage.endEditing()
+            BodyText.update(storage) {
+                BodyText.decorate($0, selection: selection, startStyle: startStyle, indentSpaces: indentSpaces,
+                                  lineSpacing: lineSpacing, letterSpacing: letterSpacing)
+            }
             #if os(macOS)
             textView.needsDisplay = true
             #else
