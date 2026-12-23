@@ -79,8 +79,9 @@ private struct NativeNoteText: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = BodyTextView.scrollableTextView()
         let textView = scrollView.documentView as! BodyTextView
-        // 描画時に layoutManager を使用するため、初期化時に TextKit 1 互換モードへ確定させ、非連続レイアウトでスクロール負荷を抑える
-        textView.layoutManager?.allowsNonContiguousLayout = true
+        // 描画時に layoutManager を使用するため、初期化時に TextKit 1 互換モードへ確定させる。
+        // why: 非連続レイアウトでは画面外の行の高さが推定値になり、離れた位置へ移動した直後の上下キーが別の行へ飛ぶ
+        textView.layoutManager?.allowsNonContiguousLayout = false
         textView.delegate = context.coordinator
         textView.isRichText = true
         // why: 画像の貼り付けとドラッグを OS の text view が添付として受け取り、EditorController が取り込む
@@ -111,7 +112,7 @@ private struct NativeNoteText: NSViewRepresentable {
         textView.addSubview(header)
         NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo: textView.topAnchor, constant: 16),
                                      header.centerXAnchor.constraint(equalTo: textView.centerXAnchor)])
-        textView.textContainerInset = NSSize(width: 16, height: 36 + header.intrinsicContentSize.height)
+        textView.textContainerInset = NSSize(width: 16, height: 36 + header.fittingSize.height)
         textView.lastStartStyle = settings.startStyle
         textView.lastTabIndentSpaces = settings.tabIndentSpaces
         textView.lastLineSpacing = settings.editorLineSpacing
@@ -177,6 +178,15 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
             attributes: [.font: NSFont.preferredFont(forTextStyle: .caption1),
                          .foregroundColor: status.map { NSColor($0.color) } ?? NSColor.secondaryLabelColor])
         header.spacing = 6
+    }
+
+    /// 本文の列の最大幅。これより広い画面では、列を中央に置く
+    static let maxTextWidth: CGFloat = 660
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let margin = max(16, ((newSize.width - Self.maxTextWidth) / 2).rounded(.down))
+        if textContainerInset.width != margin { textContainerInset.width = margin }
+        super.setFrameSize(newSize)
     }
 
     @objc private func openSession() {
