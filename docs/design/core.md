@@ -320,7 +320,7 @@ Markdown への対応。生成のコードはターゲット `NotaExport` が所
 |---|---|
 | メモ 1 件 | ファイル 1 個。名前は `NoteID` の文字列に `.md` を付与する |
 | `id`、`createdAt`、`modifiedAt`、`conflict.originalID` | YAML の front matter の `id`、`created`、`modified`、`conflict_of`。時刻は ISO 8601 |
-| `Run.text` | CommonMark が記法として解釈する文字の前に `\` を付与する。対象は `\`、`` ` ``、`*`、`_`、`[`、`]`、`<`、`#` を含み、P7 で一覧を確定する。改行は変更しない |
+| `Run.text` | CommonMark が記法として解釈する文字の前に `\` を付与する。対象は `\`、`` ` ``、`*`、`_`、`[`、`]`、`<`、`#` を含み、P7 で一覧を確定する。改行は変更しない。行の先頭の 4 桁以上の字下げは、最初の空白を文字参照にする |
 | `Run.image` | `![](../attachments/<ID>.<拡張子>)`。拡張子は `typeIdentifier` から求める。実体が未受信の場合は、画像の記法の代わりに `<!-- missing-attachment: <ID> -->` を出力する |
 | `Run.link` | `[表示文字列](<URL>)`。表示文字列が URL と等しい場合は `<URL>` |
 | 削除済みのメモ | ファイルを生成せず、既存のファイルを削除する |
