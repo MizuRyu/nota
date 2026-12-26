@@ -15,7 +15,8 @@ public func resolve(local: LocalState?, server: Note) -> Resolution {
     if local.note.deletedAt != nil { return .takeServer }
     if server.body == local.note.body, server.isPinned == local.note.isPinned,
        server.folder == local.note.folder, server.agentFlag == local.note.agentFlag,
-       server.agentStatus == local.note.agentStatus, server.sessionLink == local.note.sessionLink { return .takeServer }
+       server.agentStatus == local.note.agentStatus, server.sessionLink == local.note.sessionLink,
+       server.agentLog == local.note.agentLog { return .takeServer }
     return .keepBoth(copy: conflictCopy(of: local, server: server))
 }
 
@@ -39,7 +40,7 @@ private func conflictCopy(of local: LocalState, server: Note) -> Note {
         conflict: ConflictOrigin(originalID: note.id, baseRevision: local.baseRevision,
                                  serverRevision: server.revision, localRevision: note.revision),
         isPinned: note.isPinned, folder: note.folder, agentFlag: note.agentFlag,
-        agentStatus: note.agentStatus, sessionLink: note.sessionLink,
+        agentStatus: note.agentStatus, sessionLink: note.sessionLink, agentLog: note.agentLog,
         parentID: note.parentID
     )
 }

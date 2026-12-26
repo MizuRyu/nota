@@ -50,7 +50,7 @@ public func markdown(for note: Note, attachmentPath: (AttachmentID) -> String?) 
 - front matter には本文由来の値を入れない。`nota://notes/<UUID>` のリンクの辺（`edge`）は従来どおり作る。UUID・リンク・commit ID・URL は検出の対象でなく、伏せられない。
 - 既定で常に有効であり、メモ単位の解除は無い。`NoteStore` と画面の本文は平文のままである。
 - 伏せ字化は `Export.swift` が `SecretRedactor.redact(_: Body)` で、Markdown と索引を作る前に 1 回だけ行う。MCP の書き戻し（`NoteStore+Agent.swift` の `restoringSecrets`）も保存済みの本文に同じ関数を使うので、同じ版の本文なら N が一致する。
-- 既存の書き出しの書き直し: 書き出しは毎回、全メモの内容を既存のファイルと比較する。伏せ字化で内容が変わるメモの Markdown は、アプリの更新後の最初の書き出しで書き直される。索引は毎回全行を置換する。差分判定が内容だけに依存するので、`schema_version` は `"5"` のままである。
+- 既存の書き出しの書き直し: 書き出しは毎回、全メモの内容を既存のファイルと比較する。伏せ字化で内容が変わるメモの Markdown は、アプリの更新後の最初の書き出しで書き直される。索引は毎回全行を置換する。伏せ字化だけでは `schema_version` は変更しない。
 
 ## Markdown
 
@@ -65,6 +65,7 @@ parent: nota://notes/3a9e…
 本文
 ```
 
+- `agent_log` は作業ログがある場合だけ、改行をエスケープした文字列として出力する。本文の伏せ字化・全文検索の対象外。
 - `conflict_of` は衝突の複製だけに出力する。
 - `parent` は切り出して作成したメモ（`parentID` を持つメモ）だけに出力する。
 - `Run.link` が `nota://notes/<id>` で、書き出すメモに解決できる場合、表示文字列にはリンクに保存した文字列ではなくリンク先の現在のタイトル（`NoteLink.displayTitle`）を使う。索引の `title`・`body` にも同じ文字列を使う。
@@ -83,6 +84,13 @@ CREATE TABLE note (
   created     TEXT NOT NULL,      -- ISO 8601
   modified    TEXT NOT NULL,
   conflict_of TEXT,
+  is_pinned   INTEGER NOT NULL,
+  folder      TEXT,
+  agent_flag  TEXT,
+  agent_status TEXT,
+  session_link TEXT,
+  agent_log   TEXT,
+  revision    TEXT NOT NULL,
   parent_id   TEXT                -- 切り出し元のメモの ID
 ) STRICT;
 CREATE VIRTUAL TABLE note_fts USING fts5(id UNINDEXED, title, body, tokenize = 'trigram');
@@ -96,7 +104,7 @@ CREATE TABLE edge (
 ) STRICT, WITHOUT ROWID;
 ```
 
-`edge` は `note` と同じトランザクションで全部を作り直す。削除済みメモは `note` にも `edge` にも無く、削除済みメモへの辺、自己リンクも作らない。同じリンクが本文に複数あっても 1 行にする。`meta.schema_version` は `"5"` である。
+`edge` は `note` と同じトランザクションで全部を作り直す。削除済みメモは `note` にも `edge` にも無く、削除済みメモへの辺、自己リンクも作らない。同じリンクが本文に複数あっても 1 行にする。`meta.schema_version` は `"6"` である。
 
 FTS5 の `trigram` は 3 文字未満の検索語で 0 件を返す。読み取る側は、3 文字未満の検索語では `note` の `body` に対する `instr` を使用する。この規則を `index.sqlite` の中の表 `meta` の行 `search_hint` にも文字列で保存し、読み取る側が索引だけから規則を取得できるようにする。
 

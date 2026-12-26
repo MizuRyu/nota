@@ -66,11 +66,12 @@ public actor NoteStore {
     @discardableResult
     public func updateMetadata(for id: NoteID, isPinned: Bool? = nil, folder: String?? = nil,
                                agentFlag: String?? = nil, agentStatus: AgentStatus?? = nil,
-                               sessionLink: String?? = nil, at date: Date = .now) throws -> (previous: RevisionID, note: Note)? {
+                               sessionLink: String?? = nil, agentLog: String?? = nil,
+                               at date: Date = .now) throws -> (previous: RevisionID, note: Note)? {
         try database.transaction {
             guard let previous = try note(id), previous.deletedAt == nil else { return nil }
             let updated = try applyMetadata(to: previous, isPinned: isPinned, folder: folder, agentFlag: agentFlag,
-                                           agentStatus: agentStatus, sessionLink: sessionLink, at: date)
+                                           agentStatus: agentStatus, sessionLink: sessionLink, agentLog: agentLog, at: date)
             return (previous.revision, updated)
         }
     }
@@ -165,7 +166,7 @@ public actor NoteStore {
     }
 
     func write(_ note: Note) throws {
-        try database.run("INSERT OR REPLACE INTO note (\(noteColumns), search_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        try database.run("INSERT OR REPLACE INTO note (\(noteColumns), search_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
             .text(note.id.description),
             .text(String(decoding: note.body.json(), as: UTF8.self)),
             .text(note.revision.description),
@@ -178,7 +179,7 @@ public actor NoteStore {
             .optional(note.conflict?.localRevision),
             .integer(note.isPinned ? 1 : 0), .optional(note.folder), .optional(note.agentFlag),
             .optional(note.agentStatus?.rawValue), .optional(note.sessionLink), .optional(note.parentID),
-            .text(searchKey(note.body.searchText)),
+            .optional(note.agentLog), .text(searchKey(note.body.searchText)),
         ])
     }
 
@@ -204,13 +205,20 @@ public actor NoteStore {
     /// 呼び出し元のトランザクションの内側で、メタデータを更新した Note を返す。値が変わらなければ版を進めない。
     /// modifiedAt は本文の最終編集時刻として維持し、ピン留め・フォルダ・ラベル変更で一覧の並び順を変えない
     func applyMetadata(to previous: Note, isPinned: Bool?, folder: String??, agentFlag: String??,
-                       agentStatus: AgentStatus?? = nil, sessionLink: String?? = nil, at date: Date) throws -> Note {
+                       agentStatus: AgentStatus?? = nil, sessionLink: String?? = nil, agentLog: String?? = nil,
+                       at date: Date) throws -> Note {
         var updated = previous
         if let isPinned { updated.isPinned = isPinned }
         if let folder { updated.folder = folder }
         if let agentFlag { updated.agentFlag = agentFlag }
         if let agentStatus { updated.agentStatus = agentStatus }
-        if let sessionLink { updated.sessionLink = sessionLink }
+        if let sessionLink { updated.sessionLink = sessionLink == "" ? nil : sessionLink }
+        if let agentLog {
+            if let agentLog, agentLog.utf8.count > 16_384 {
+                throw AgentWriteError.invalidArgument("作業ログは追記後の全文を UTF-8 で 16,384 バイト以内にしてください")
+            }
+            updated.agentLog = agentLog == "" ? nil : agentLog
+        }
         guard updated != previous else { return previous }
         updated.revision = RevisionID()
         try write(updated)
@@ -223,7 +231,7 @@ public actor NoteStore {
         let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
                         modifiedAt: date, conflict: existing?.conflict, isPinned: existing?.isPinned ?? false,
                         folder: existing?.folder, agentFlag: existing?.agentFlag,
-                        agentStatus: existing?.agentStatus, sessionLink: existing?.sessionLink,
+                        agentStatus: existing?.agentStatus, sessionLink: existing?.sessionLink, agentLog: existing?.agentLog,
                         parentID: existing == nil ? parentID : existing?.parentID)
         try write(note)
         try markPending(note)
@@ -238,7 +246,7 @@ public actor NoteStore {
                         conflict: ConflictOrigin(originalID: original.id, baseRevision: revision,
                                                  serverRevision: original.revision, localRevision: local),
                         isPinned: original.isPinned, folder: original.folder, agentFlag: original.agentFlag,
-                        agentStatus: original.agentStatus, sessionLink: original.sessionLink,
+                        agentStatus: original.agentStatus, sessionLink: original.sessionLink, agentLog: original.agentLog,
                         parentID: original.parentID)
         try write(copy)
         try markPending(copy)
@@ -267,14 +275,14 @@ public actor NoteStore {
                     deletedAt: row[5].integer.map(date(milliseconds:)),
                     conflict: conflict, isPinned: row[10].integer == 1, folder: row[11].text, agentFlag: row[12].text,
                     agentStatus: row[13].text.flatMap(AgentStatus.init(rawValue:)), sessionLink: row[14].text,
-                    parentID: row[15].text.flatMap(NoteID.init))
+                    agentLog: row[16].text, parentID: row[15].text.flatMap(NoteID.init))
     }
 }
 
 private let noteColumns = """
     id, body, revision, created_at, modified_at, deleted_at,
     conflict_original_id, conflict_base_revision, conflict_server_revision, conflict_local_revision,
-    is_pinned, folder, agent_flag, agent_status, session_link, parent_id
+    is_pinned, folder, agent_flag, agent_status, session_link, parent_id, agent_log
     """
 
 /// 大文字と小文字、全角と半角を統一する。半角の濁点は結合文字に分解されるので、NFC で合成し直す

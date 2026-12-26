@@ -85,7 +85,8 @@ final class Database {
         case .integer(let value):
             return sqlite3_bind_int64(statement, index, value)
         case .text(let value):
-            return sqlite3_bind_text(statement, index, value, -1, transient)
+            // why: -1 では作業ログ中の NUL 以降が欠落する
+            return sqlite3_bind_text(statement, index, value, Int32(value.utf8.count), transient)
         case .blob(let value) where value.isEmpty:
             // 長さ 0 のバイト列はアドレスを持たず、sqlite3_bind_blob が NULL として保存する
             return sqlite3_bind_zeroblob(statement, index, 0)
@@ -99,7 +100,8 @@ final class Database {
         case SQLITE_INTEGER:
             return .integer(sqlite3_column_int64(statement, index))
         case SQLITE_TEXT:
-            return .text(String(cString: sqlite3_column_text(statement, index)))
+            let bytes = UnsafeBufferPointer(start: sqlite3_column_text(statement, index), count: Int(sqlite3_column_bytes(statement, index)))
+            return .text(String(decoding: bytes, as: UTF8.self))
         case SQLITE_BLOB:
             let count = Int(sqlite3_column_bytes(statement, index))
             return .blob(sqlite3_column_blob(statement, index).map { Data(bytes: $0, count: count) } ?? Data())

@@ -21,6 +21,9 @@ struct NotaApp: App {
                 LibraryView(library: library, settings: settings)
                     .environment(settings)
                     .tint(.notaAmber)
+                    .onOpenURL { url in
+                        if let id = NoteLink.noteID(from: url) { library.selection = id }
+                    }
             case .failure(let error):
                 Text("保存の層を開けません\n\(String(describing: error))").padding()
             }

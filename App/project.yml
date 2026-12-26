@@ -22,6 +22,11 @@ targets:
     type: application
     platform: macOS
     sources: [Shared, macOS, Assets.xcassets]
+    info:
+      path: macOS/Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [nota]
     configFiles:
       Debug: Base.xcconfig
       Release: Base.xcconfig
@@ -98,6 +103,7 @@ targets:
       - Shared/NoteRow.swift
       - Shared/ParentLink.swift
       - Shared/AgentStatus+Display.swift
+      - Shared/AgentActivityPanel.swift
       - macOS/LibraryView.swift
       - macOS/NoteText.swift
       - macOS/AppleNotesImporter.swift

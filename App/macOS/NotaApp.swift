@@ -16,6 +16,9 @@ struct NotaApp: App {
                 LibraryView(library: session.library, settings: settings)
                     .environment(settings)
                     .tint(.notaAmber)
+                    .onOpenURL { url in
+                        if let id = NoteLink.noteID(from: url) { session.library.selection = id }
+                    }
             case .failure(let error):
                 Text("保存の層を開けません\n\(String(describing: error))").padding()
             }
@@ -104,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let session = try? launch.get() else { return }
         let library = session.library
-        // 起動時に最新のエクスポート形式（v3 索引・権限）へ同期する。内容が変わらないファイルは更新されない
+        // 起動時に最新のエクスポート形式へ同期する。内容が変わらないファイルは更新されない
         session.exporter.schedule()
         let settings = settings
         do {

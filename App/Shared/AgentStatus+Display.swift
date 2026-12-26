@@ -33,7 +33,8 @@ extension AgentStatus {
 
 /// セッションのリンクは外部 URL だけ開く。想定外の文字列は表示のみにする
 func sessionURL(_ link: String?) -> URL? {
-    guard let link, let url = URL(string: link), let scheme = url.scheme?.lowercased(),
-          scheme == "https" || scheme == "http" else { return nil }
+    guard let link, let url = URL(string: link), let scheme = url.scheme?.lowercased(), !scheme.isEmpty,
+          !["file", "javascript", "data", "about", "blob", "nota"].contains(scheme),
+          url.host?.isEmpty == false else { return nil }
     return url
 }

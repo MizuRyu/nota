@@ -9,8 +9,9 @@ public enum AgentWrite: Equatable, Sendable {
     case append(id: NoteID, baseRevision: RevisionID, text: String)
     /// 外側の nil は変更なし、.some(nil) は値を消去する
     case setMetadata(id: NoteID, baseRevision: RevisionID, isPinned: Bool?, folder: String??, agentFlag: String??)
-    /// 対応状況とセッションリンクの更新。外側の nil は変更なし、.some(nil) は解除
-    case setStatus(id: NoteID, baseRevision: RevisionID, status: AgentStatus??, link: String??)
+    /// 基準版の省略時は現在の行に適用する。外側の nil は変更なし、.some(nil) は解除
+    case setStatus(id: NoteID, baseRevision: RevisionID? = nil, status: AgentStatus?? = nil, link: String?? = nil,
+                   log: String?? = nil, appendLog: String?? = nil)
 }
 
 public struct AgentWriteResult: Equatable, Sendable {
@@ -89,10 +90,18 @@ extension NoteStore {
             let note = try live(id, at: base)
             let updated = try applyMetadata(to: note, isPinned: isPinned, folder: folder, agentFlag: agentFlag, at: date)
             return try result(updated.revision == note.revision ? .unchanged : .saved, of: id)
-        case .setStatus(let id, let base, let status, let link):
+        case .setStatus(let id, let base, let status, let link, let log, let appendLog):
             let note = try live(id, at: base)
+            var nextLog = log
+            if let appendLog {
+                if let line = appendLog, !line.isEmpty, let previous = note.agentLog, !previous.isEmpty {
+                    nextLog = .some(previous + (previous.last?.isNewline == true ? "" : "\n") + line)
+                } else {
+                    nextLog = .some(appendLog)
+                }
+            }
             let updated = try applyMetadata(to: note, isPinned: nil, folder: nil, agentFlag: nil,
-                                            agentStatus: status, sessionLink: link, at: date)
+                                            agentStatus: status, sessionLink: link, agentLog: nextLog, at: date)
             return try result(updated.revision == note.revision ? .unchanged : .saved, of: id)
         }
     }
@@ -144,9 +153,12 @@ extension AgentWrite {
             }
             try Self.check(folder ?? nil, "folder")
             try Self.check(agentFlag ?? nil, "agent_flag")
-        case .setStatus(_, _, let status, let link):
-            guard status != nil || link != nil else { throw .invalidArgument("status、link のいずれかを指定してください") }
-            if let link = link ?? nil { try Self.checkLink(link) }
+        case .setStatus(_, _, let status, let link, let log, let appendLog):
+            guard status != nil || link != nil || log != nil || appendLog != nil else {
+                throw .invalidArgument("status、link、log、append_log のいずれかを指定してください")
+            }
+            guard log == nil || appendLog == nil else { throw .invalidArgument("log と append_log は同時に指定できません") }
+            if let link = link ?? nil, !link.isEmpty { try Self.checkLink(link) }
         }
     }
 
@@ -180,10 +192,13 @@ extension AgentWrite {
             if let isPinned { fields["is_pinned"] = isPinned }
             if let folder { fields["folder"] = folder ?? NSNull() }
             if let agentFlag { fields["agent_flag"] = agentFlag ?? NSNull() }
-        case .setStatus(let id, let base, let status, let link):
-            fields = ["tool": "nota_set_status", "id": id.description, "base_revision": base.description]
+        case .setStatus(let id, let base, let status, let link, let log, let appendLog):
+            fields = ["tool": "nota_set_status", "id": id.description]
+            if let base { fields["base_revision"] = base.description }
             if let status { fields["status"] = status?.rawValue ?? NSNull() }
             if let link { fields["link"] = link ?? NSNull() }
+            if let log { fields["log"] = log ?? NSNull() }
+            if let appendLog { fields["append_log"] = appendLog ?? NSNull() }
         }
         // 文字列、真偽値、null だけの辞書は、JSON に必ず直列化できる
         let canonical = try! JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])

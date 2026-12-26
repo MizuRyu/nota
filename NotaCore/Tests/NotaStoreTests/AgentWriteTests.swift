@@ -147,6 +147,42 @@ struct AgentWriteTests {
         }
     }
 
+    @Test func logAppendUsesLatestRevisionAndReplaysOnlyOnce() async throws {
+        let store = try workspace.open()
+        let id = try await create("本文", in: store).id
+        let start = try await store.perform(.setStatus(id: id, status: .working, link: "t3code://threads/1", log: "調査"),
+                                            requestID: UUID())
+        _ = try await store.save(text("編集"), for: id, basedOn: start.revision)
+        let request = UUID()
+        let append = AgentWrite.setStatus(id: id, appendLog: "OK")
+        let saved = try await store.perform(append, requestID: request)
+        #expect(try await store.perform(append, requestID: request) == saved)
+        await #expect(throws: AgentWriteError.requestIDReused) {
+            try await store.perform(.setStatus(id: id, log: "OK"), requestID: request)
+        }
+        let note = try await savedNote(id, in: store)
+        #expect(note.body == text("編集") && note.agentLog == "調査\nOK")
+        #expect(note.agentStatus == .working && note.sessionLink == "t3code://threads/1")
+        let same = try await store.perform(.setStatus(id: id, log: "調査\nOK"), requestID: UUID())
+        #expect(same.status == .unchanged && same.revision == saved.revision)
+        _ = try await store.perform(.setStatus(id: id, link: "", log: ""), requestID: UUID())
+        let cleared = try await savedNote(id, in: store)
+        #expect(cleared.agentLog == nil && cleared.sessionLink == nil && cleared.agentStatus == .working)
+    }
+
+    @Test func logLimitIncludesUTF8AndSeparatorAndRejectsWholeChange() async throws {
+        let store = try workspace.open()
+        let id = try await create("本文", in: store).id
+        let limit = String(repeating: "あ", count: 5461) + "a"
+        let saved = try await store.perform(.setStatus(id: id, log: limit), requestID: UUID())
+        for operation in [AgentWrite.setStatus(id: id, status: .done, appendLog: "a"),
+                          .setStatus(id: id, log: limit + "a"), .setStatus(id: id, log: .some(nil), appendLog: "a")] {
+            await #expect(throws: AgentWriteError.self) { try await store.perform(operation, requestID: UUID()) }
+        }
+        let note = try await savedNote(id, in: store)
+        #expect(note.revision == saved.revision && note.agentLog == limit && note.agentStatus == nil)
+    }
+
     @Test func setStatusRejectsAnEmptyOrMalformedRequest() async throws {
         let store = try workspace.open()
         let created = try await create("対応", in: store)

@@ -33,22 +33,27 @@ struct NoteEditor: View {
                             status: currentNote?.agentStatus, sessionLink: currentNote?.sessionLink,
                             settings: settings,
                             quickCommandRequest: quickCommandRequest)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if settings.showActionRing, session.revision != nil {
-                            ActionRingControl(
-                                library: library,
-                                noteID: session.note,
-                                currentFlag: currentNote?.agentFlag ?? session.agentFlag,
-                                isPinned: currentNote?.isPinned ?? false
-                            )
-                            #if os(iOS)
-                            .padding(.bottom, 36)
-                            .padding(.trailing, 28)
-                            #else
-                            .padding(.bottom, 26)
-                            .padding(.trailing, 26)
-                            #endif
+                        .overlay(alignment: .bottomTrailing) {
+                            if settings.showActionRing, session.revision != nil {
+                                ActionRingControl(
+                                    library: library,
+                                    noteID: session.note,
+                                    currentFlag: currentNote?.agentFlag ?? session.agentFlag,
+                                    isPinned: currentNote?.isPinned ?? false
+                                )
+                                #if os(iOS)
+                                .padding(.bottom, 36)
+                                .padding(.trailing, 28)
+                                #else
+                                .padding(.bottom, 26)
+                                .padding(.trailing, 26)
+                                #endif
+                            }
+                        }
+                        if let currentNote, currentNote.agentStatus != nil || currentNote.agentLog?.isEmpty == false {
+                            AgentActivityPanel(status: currentNote.agentStatus, sessionLink: currentNote.sessionLink,
+                                               agentLog: currentNote.agentLog)
+                                .id(session.note)
                         }
                     }
                 }

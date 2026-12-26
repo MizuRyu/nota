@@ -16,10 +16,10 @@ private struct MCPErrorPayload: Error {
 }
 
 /// 索引の形式。読み取りに必要な `note` の列
-private let schemaVersion = "5"
+private let schemaVersion = "6"
 private let requiredColumns: Set<String> = [
     "id", "path", "title", "body", "created", "modified", "conflict_of", "is_pinned", "folder", "agent_flag", "revision",
-    "agent_status", "session_link", "parent_id",
+    "agent_status", "session_link", "parent_id", "agent_log",
 ]
 private let requiredEdgeColumns: Set<String> = ["src_id", "dst_id", "kind"]
 private let summaryColumns = "id, title, created, modified, conflict_of, is_pinned, folder, agent_flag, revision, agent_status, session_link, parent_id"
@@ -142,7 +142,7 @@ private final class ExportReader {
         }
     }
 
-    /// v4 の索引であることを確認し、書き出しの時刻を返す
+    /// 対応する版の索引であることを確認し、書き出しの時刻を返す
     private func validate(_ db: OpaquePointer) throws -> String {
         var meta: [String: String] = [:]
         do {
@@ -365,8 +365,10 @@ private final class ExportReader {
     private func lookup(_ id: String) throws -> Lookup {
         try withIndex { db, exportedAt, rootDescriptor in
             var row: (summary: [String: Any], path: String?)?
-            try query(db, "SELECT \(summaryColumns), path FROM note WHERE id = ?", [.text(id)]) { stmt in
-                row = (summary(from: stmt), text(stmt, 12))
+            try query(db, "SELECT \(summaryColumns), path, agent_log FROM note WHERE id = ?", [.text(id)]) { stmt in
+                var note = summary(from: stmt)
+                note["agent_log"] = text(stmt, 13) ?? NSNull()
+                row = (note, text(stmt, 12))
             }
             guard let row else { return .missing }
             guard row.path == "notes/\(id).md" else { throw denied("不正なパス参照を拒否しました。") }
@@ -393,14 +395,20 @@ private final class ExportReader {
         if args.keys.contains("agent_flag"), specificFlag == nil {
             throw MCPErrorPayload(code: "INVALID_ARGUMENT", message: "agent_flag は文字列で指定してください。", retryable: false)
         }
-        let whereSQL = specificFlag != nil ? "WHERE agent_flag = ?" : "WHERE agent_flag IS NOT NULL"
-        return try page("SELECT \(summaryColumns) FROM note \(whereSQL) ORDER BY modified DESC, id ASC",
+        let flag = specificFlag != nil ? "agent_flag = ?" : "agent_flag IS NOT NULL"
+        return try page("""
+                        SELECT \(summaryColumns) FROM note
+                        WHERE \(flag) AND (agent_status IS NULL OR agent_status != 'done')
+                        ORDER BY modified DESC, id ASC
+                        """,
                         specificFlag.map { [.text($0)] } ?? [], args: args, item: summary)
     }
 }
 
 private func text(_ stmt: OpaquePointer, _ column: Int32) -> String? {
-    sqlite3_column_text(stmt, column).map { String(cString: $0) }
+    sqlite3_column_text(stmt, column).map {
+        String(decoding: UnsafeBufferPointer(start: $0, count: Int(sqlite3_column_bytes(stmt, column))), as: UTF8.self)
+    }
 }
 
 // MARK: - MCP JSON-RPC 2.0 サーバー（stdio）
@@ -465,11 +473,20 @@ private let folderSchema: [String: Any] = [
     "properties": ["folder": ["type": "string"], "count": ["type": "integer", "minimum": 1]] as [String: Any],
 ]
 
+private let noteDetailSchema: [String: Any] = {
+    var schema = noteSummarySchema
+    schema["required"] = (noteSummarySchema["required"] as! [String]) + ["agent_log"]
+    var properties = noteSummarySchema["properties"] as! [String: Any]
+    properties["agent_log"] = nullableStringSchema
+    schema["properties"] = properties
+    return schema
+}()
+
 private let readNoteOutputSchema: [String: Any] = [
     "type": "object",
     "additionalProperties": false,
     "required": ["note", "markdown", "exported_at"],
-    "properties": ["note": noteSummarySchema, "markdown": ["type": "string"], "exported_at": ["type": "string"]] as [String: Any],
+    "properties": ["note": noteDetailSchema, "markdown": ["type": "string"], "exported_at": ["type": "string"]] as [String: Any],
 ]
 
 private let toolDefinitions: [[String: Any]] = [
@@ -547,7 +564,7 @@ private let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "nota_list_agent_queue",
-        "description": "オートメーションラベル（agent_flag）が付いた未処理メモ一覧を取得する。",
+        "description": "オートメーションラベル（agent_flag）が付いたメモのうち、対応状況が done 以外のメモと未設定のメモを取得する。",
         "inputSchema": [
             "type": "object",
             "additionalProperties": false,
@@ -610,14 +627,18 @@ private let writeToolDefinitions: [[String: Any]] = [
                            "text": ["type": "string", "minLength": 1]]),
     [
         "name": "nota_set_status",
-        "description": "メモの対応状況（investigating / working / needs_answer / done）とセッションリンクを更新する。対応を始めるときと終えるときに呼ぶ。status は空文字列か null で解除。link は省略すると変更せず、null で解除。ラベル（agent_flag）には影響しない。",
+        "description": "対応状況・セッションリンク・作業ログを更新する。base_revision は省略／null で最新版に適用し、指定時は一致を検査する。更新項目は省略で維持、空文字列／null で解除。log は全文置換、append_log は改行区切りの追記。併用不可。作業ログの上限は UTF-8 で 16,384 バイト。",
         "inputSchema": [
             "type": "object",
             "additionalProperties": false,
-            "required": ["request_id", "id", "base_revision", "status"],
-            "properties": ["request_id": requestIDSchema, "id": uuidSchema, "base_revision": uuidSchema,
+            "required": ["request_id", "id"],
+            "anyOf": ["status", "link", "log", "append_log"].map { ["required": [$0]] },
+            "not": ["required": ["log", "append_log"]],
+            "properties": ["request_id": requestIDSchema, "id": uuidSchema,
+                           "base_revision": ["type": ["string", "null"], "format": "uuid"] as [String: Any],
                            "status": ["type": ["string", "null"], "enum": ["investigating", "working", "needs_answer", "done", "", NSNull()]],
-                           "link": ["type": ["string", "null"], "description": "セッションを指す URL。"]] as [String: Any],
+                           "link": ["type": ["string", "null"], "description": "セッションを指す URL。"],
+                           "log": nullableStringSchema, "append_log": nullableStringSchema] as [String: Any],
         ] as [String: Any],
         "outputSchema": writeOutputSchema,
     ],
@@ -909,6 +930,40 @@ private func handleRequest(_ request: [String: Any], reader: ExportReader, allow
 
     default:
         writeLine(["jsonrpc": "2.0", "id": reqID, "error": ["code": -32601, "message": "Method not found: \(method)"]])
+    }
+}
+
+private func setStatus(_ arguments: ArraySlice<String>) throws {
+    let usage = MCPErrorPayload(code: "INVALID_ARGUMENT", message:
+        "nota-mcp set-status <note-id> [--status <investigating|working|needs_answer|done|clear>] [--link <url|clear>] [--log <text|clear> | --append-log <text>]",
+        retryable: false)
+    var args = arguments.makeIterator()
+    guard let rawID = args.next(), let id = NoteID(rawID.lowercased()) else { throw usage }
+    let keys = ["--status": "status", "--link": "link", "--log": "log", "--append-log": "append_log"]
+    var fields: [String: Any] = [:]
+    while let option = args.next() {
+        guard let key = keys[option], fields[key] == nil, let value = args.next(), keys[value] == nil else { throw usage }
+        if value == "clear" || value.isEmpty {
+            fields[key] = NSNull()
+        } else {
+            guard key != "status" || AgentStatus(rawValue: value) != nil else { throw usage }
+            fields[key] = value
+        }
+    }
+    guard !fields.isEmpty, fields["log"] == nil || fields["append_log"] == nil else { throw usage }
+    fields["id"] = id.description
+    fields["request_id"] = UUID().uuidString.lowercased()
+    writeLine(try AppSocket.call(tool: "nota_set_status", arguments: fields))
+}
+
+if CommandLine.arguments.dropFirst().first == "set-status" {
+    do {
+        try setStatus(CommandLine.arguments.dropFirst(2))
+        exit(0)
+    } catch {
+        let failure = error as? MCPErrorPayload ?? MCPErrorPayload(code: "STORE_ERROR", message: error.localizedDescription, retryable: false)
+        FileHandle.standardError.write(Data((jsonString(failure.dict) + "\n").utf8))
+        exit(1)
     }
 }
 

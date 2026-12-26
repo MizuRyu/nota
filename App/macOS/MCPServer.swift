@@ -221,8 +221,9 @@ enum MCPRequest {
         case "nota_append_note":
             .append(id: try arguments.id(), baseRevision: try arguments.baseRevision(), text: try arguments.string("text"))
         case "nota_set_status":
-            .setStatus(id: try arguments.id(), baseRevision: try arguments.baseRevision(),
-                       status: try arguments.status(), link: try arguments.nullableString("link"))
+            .setStatus(id: try arguments.id(), baseRevision: try arguments.optionalBaseRevision(),
+                       status: try arguments.status(), link: try arguments.nullableString("link"),
+                       log: try arguments.nullableString("log"), appendLog: try arguments.nullableString("append_log"))
         default:
             .setMetadata(id: try arguments.id(), baseRevision: try arguments.baseRevision(),
                          isPinned: try arguments.bool("is_pinned"), folder: try arguments.nullableString("folder"),
@@ -236,8 +237,8 @@ enum MCPRequest {
             "nota_create_note": (["request_id", "text", "is_pinned", "folder", "agent_flag"], ["request_id", "text"]),
             "nota_update_note": (["request_id", "id", "base_revision", "text"], ["request_id", "id", "base_revision", "text"]),
             "nota_append_note": (["request_id", "id", "base_revision", "text"], ["request_id", "id", "base_revision", "text"]),
-            "nota_set_status": (["request_id", "id", "base_revision", "status", "link"],
-                                ["request_id", "id", "base_revision", "status"]),
+            "nota_set_status": (["request_id", "id", "base_revision", "status", "link", "log", "append_log"],
+                                ["request_id", "id"]),
             "nota_set_metadata": (["request_id", "id", "base_revision", "is_pinned", "folder", "agent_flag"],
                                   ["request_id", "id", "base_revision"]),
         ]
@@ -294,6 +295,11 @@ enum MCPRequest {
         func id() throws(Failure) -> NoteID {
             guard let id = NoteID(try string("id")) else { throw .invalidArgument("id は小文字の UUID にしてください") }
             return id
+        }
+
+        func optionalBaseRevision() throws(Failure) -> RevisionID? {
+            guard let value = values["base_revision"], !(value is NSNull) else { return nil }
+            return try baseRevision()
         }
 
         func baseRevision() throws(Failure) -> RevisionID {

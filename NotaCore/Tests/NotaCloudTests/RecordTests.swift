@@ -24,9 +24,10 @@ struct RecordTests {
         marked.agentFlag = "memo-night"
         marked.agentStatus = .working
         marked.sessionLink = "https://example.com/s/1"
+        marked.agentLog = "OK\n- 待ち：確認"
         let record = try NoteRecord.record(for: marked, systemFields: nil, zoneID: zoneID)
         #expect(try NoteRecord.note(from: record) == marked)
-        for key in ["isPinned", "folder", "agentFlag", "agentStatus", "sessionLink"] { record[key] = nil }
+        for key in ["isPinned", "folder", "agentFlag", "agentStatus", "sessionLink", "agentLog"] { record[key] = nil }
         #expect(try NoteRecord.note(from: record) == original)
     }
 
