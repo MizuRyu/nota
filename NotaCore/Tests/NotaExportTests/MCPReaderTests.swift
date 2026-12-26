@@ -10,11 +10,12 @@ struct MCPReaderTests {
     let workspace = Workspace()
 
     /// 要求を 1 行ずつ送り、応答を id の順に返す
-    private func exchange(_ requests: [[String: Any]]) throws -> [[String: Any]] {
+    private func exchange(_ requests: [[String: Any]], allowWrite: Bool = false) throws -> [[String: Any]] {
         // swift test は debug の構成でビルドする。Swift Testing はテストの bundle の場所を公開しないので、ソースの場所から求める
         let products = URL(filePath: #filePath).appending(path: "../../../.build/debug").standardizedFileURL
         let process = Process()
         process.executableURL = products.appending(path: "nota-mcp")
+        process.arguments = allowWrite ? ["--allow-write"] : []
         process.environment = ["NOTA_EXPORT_DIR": workspace.root.path, "HOME": workspace.directory.path]
         let input = Pipe(), output = Pipe()
         process.standardInput = input
@@ -64,11 +65,25 @@ struct MCPReaderTests {
         let result = try call("nota_read_note", ["id": note.id.description])
         let content = try #require(result["structuredContent"] as? [String: Any])
         #expect((content["note"] as? [String: Any])?["revision"] as? String == note.revision.description)
+        #expect((content["note"] as? [String: Any])?["agent_log"] is NSNull)
         #expect((content["markdown"] as? String)?.contains("本文") == true)
 
         let list = try #require(try exchange([["jsonrpc": "2.0", "id": 1, "method": "tools/list"]]).first)
         let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         #expect(tools.count == 6 && tools.allSatisfy { $0["outputSchema"] is [String: Any] })
+    }
+
+    @Test func stdioStatusRequiresOnlyIDsAndOneChange() throws {
+        let list = try #require(try exchange([["jsonrpc": "2.0", "id": 1, "method": "tools/list"]], allowWrite: true).first)
+        let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first { $0["name"] as? String == "nota_set_status" })
+        let schema = try #require(tool["inputSchema"] as? [String: Any])
+        #expect(schema["required"] as? [String] == ["request_id", "id"])
+        let changes = try #require(schema["anyOf"] as? [[String: [String]]])
+        #expect(changes.compactMap { $0["required"]?.first } == ["status", "link", "log", "append_log"])
+        #expect((schema["not"] as? [String: [String]])?["required"] == ["log", "append_log"])
+        let properties = try #require(schema["properties"] as? [String: [String: Any]])
+        #expect(properties["base_revision"]?["type"] as? [String] == ["string", "null"])
     }
 
     private func content(_ result: [String: Any]) throws -> [String: Any] {
@@ -134,6 +149,26 @@ struct MCPReaderTests {
         #expect(items.first?["agent_status"] as? String == "needs_answer")
     }
 
+    @Test func logIsInDetailsAndDoneIsExcludedFromBothQueues() async throws {
+        let (store, note) = try await exported()
+        let log = "- 済：調査\nOK\0完了"
+        try await store.updateMetadata(for: note.id, agentFlag: "label1", agentStatus: .done, agentLog: log)
+        let queued = NoteID()
+        _ = try await store.save(text("未処理"), for: queued, basedOn: nil)
+        try await store.updateMetadata(for: queued, agentFlag: "label1")
+        _ = try await workspace.export(from: store)
+
+        let read = try content(call("nota_read_note", ["id": note.id.description]))
+        #expect((read["note"] as? [String: Any])?["agent_log"] as? String == log)
+        #expect((read["markdown"] as? String)?.contains("agent_log: \"- 済：調査\\nOK\\u0000完了\"\n") == true)
+        for args in [[:], ["agent_flag": "label1"]] {
+            let page = try content(call("nota_list_agent_queue", args))
+            let items = try #require(page["items"] as? [[String: Any]])
+            #expect(items.compactMap { $0["id"] as? String } == [queued.description])
+            #expect(items.first?["agent_log"] == nil)
+        }
+    }
+
     @Test func largeOffsetReturnsAnEmptyPage() async throws {
         _ = try await exported()
         for tool in ["nota_list_notes", "nota_list_folders", "nota_list_agent_queue"] {
@@ -143,11 +178,11 @@ struct MCPReaderTests {
         }
     }
 
-    @Test func rejectsIndexesOtherThanVersion5() async throws {
+    @Test func rejectsIndexesOtherThanVersion6() async throws {
         let (_, note) = try await exported()
-        try execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")
+        try execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'")
         #expect(try errorCode(call("nota_list_notes", [:])) == "UNSUPPORTED_EXPORT")
-        try execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'; ALTER TABLE note DROP COLUMN revision")
+        try execute("UPDATE meta SET value = '6' WHERE key = 'schema_version'; ALTER TABLE note DROP COLUMN agent_log")
         #expect(try errorCode(call("nota_read_note", ["id": note.id.description])) == "UNSUPPORTED_EXPORT")
     }
 

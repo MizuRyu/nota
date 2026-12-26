@@ -316,22 +316,29 @@ final class Library {
     }
 
     /// MCP の書き込みを書き込みの列で確定する。permitted は実行の直前に照合し、偽なら何も書き込まない。
-    /// 未保存の下書きは置換せず、下書きの次の保存が版を比較して複製にする
+    /// 本文が更新された場合は未保存の下書きを残し、次の保存で版を比較して複製にする
     func agentWrite(_ operation: AgentWrite, requestID: UUID,
                     permitted: @escaping @MainActor () -> Bool) async throws -> AgentWriteResult {
         let result = try await enqueue { [self] store in
+            let target: (id: NoteID, base: RevisionID?)? = switch operation {
+            case .setMetadata(let id, let base, _, _, _): (id, base)
+            case .setStatus(let id, let base, _, _, _, _): (id, base)
+            default: nil
+            }
+            var priorRevision: RevisionID?
+            if let target, target.base == nil {
+                priorRevision = try? await store.note(target.id)?.revision
+            }
             guard permitted() else { throw AgentWritePermissionDenied() }
             let result = try await store.perform(operation, requestID: requestID)
             // why: 本文が同じなので、画面のメタデータの変更と同じく下書きを残して保存の基準だけを進め、複製にしない。
             // 再送は記録済みの古い版を返すので、現在の版と一致する場合だけ進める。別の更新の版に進めると、下書きがその本文を置換する。
             // 確定済みの操作を失敗として応答しないよう、読み取りの失敗では進めないだけにする
-            let target: (id: NoteID, base: RevisionID)? = switch operation {
-            case .setMetadata(let id, let base, _, _, _), .setStatus(let id, let base, _, _): (id, base)
-            default: nil
-            }
-            if let target, result.status == .saved,
-               let session = sessions[target.id], session.revision == target.base,
-               let note = try? await store.note(target.id), note.revision == result.revision {
+            if let target, result.status == .saved, let expectedBase = target.base ?? priorRevision,
+               let session = sessions[target.id], session.revision == expectedBase,
+               let note = try? await store.note(target.id), note.revision == result.revision,
+               // why: 基準版の取得と perform の間に同期が本文を置き換えた場合は下書きの基準を進めない
+               note.body == session.body {
                 didLoad(note, in: session)
             }
             return result

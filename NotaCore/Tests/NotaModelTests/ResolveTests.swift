@@ -37,6 +37,17 @@ struct ResolveTests {
         }
     }
 
+    @Test func conflictCopyKeepsLocalLogEvenWhenBodiesMatch() {
+        var pending = note("本文", localRevision)
+        pending.agentLog = "作業中"
+        let state = LocalState(note: pending, hasPendingChange: true, baseRevision: base, sentRevisions: [])
+        guard case .keepBoth(let copy) = resolve(local: state, server: note("本文", RevisionID())) else {
+            Issue.record("未送信の作業ログが失われる")
+            return
+        }
+        #expect(copy.agentLog == pending.agentLog)
+    }
+
     @Test("T07 keepBoth の複製が端末内の本文と、3 つの版を保持する ConflictOrigin を持つ")
     func copy() throws {
         let local = local()

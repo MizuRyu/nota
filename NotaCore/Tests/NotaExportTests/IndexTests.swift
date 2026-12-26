@@ -16,7 +16,7 @@ struct IndexTests {
         _ = try await workspace.export(from: store)
         let saved = try #require(try await store.note(id))
         #expect(try workspace.query(sql) == [["1", folder, "memo-night", saved.revision.description]])
-        #expect(try workspace.query("SELECT value FROM meta WHERE key = 'schema_version'") == [["5"]])
+        #expect(try workspace.query("SELECT value FROM meta WHERE key = 'schema_version'") == [["6"]])
         let path = "notes/\(id).md"
         #expect(try workspace.contents(of: path).contains("revision: \(saved.revision)\n"))
         #expect(try workspace.contents(of: path).contains("pinned: true\nfolder: \"仕事: #1\\n別部署\"\nagent_flag: \"memo-night\"\n"))

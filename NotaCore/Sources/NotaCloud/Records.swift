@@ -18,6 +18,7 @@ public enum NoteRecord {
         record["agentFlag"] = note.agentFlag
         record["agentStatus"] = note.agentStatus?.rawValue
         record["sessionLink"] = note.sessionLink
+        record["agentLog"] = note.agentLog
         // CKReference にしない。参照にすると親の削除が子の record に連鎖する
         record["parentID"] = note.parentID?.description
         record["conflictOriginalID"] = note.conflict?.originalID.description
@@ -52,6 +53,7 @@ public enum NoteRecord {
                     folder: record["folder"] as? String, agentFlag: record["agentFlag"] as? String,
                     agentStatus: (record["agentStatus"] as? String).flatMap(AgentStatus.init(rawValue:)),
                     sessionLink: record["sessionLink"] as? String,
+                    agentLog: record["agentLog"] as? String,
                     parentID: try identifier("parentID", in: record))
     }
 }

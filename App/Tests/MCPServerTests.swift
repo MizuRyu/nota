@@ -102,6 +102,47 @@ struct MCPServerTests {
         #expect(try await store.notes().isEmpty)
     }
 
+    @Test func statusWithoutBasePreservesDraftAndUpdatesOnlySpecifiedFields() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory.appending(path: "store"))
+        let library = Library(store: store)
+        try await library.newNote()
+        let id = try #require(library.selection)
+        let session = library.openSession(for: id)
+        _ = await library.content(of: session)
+        let loaded = try #require(session.revision)
+        let draft = Body([.text("編集中")])
+        library.edit(draft, in: session)
+        let server = try start(library)
+        defer { server.stop() }
+
+        func update(_ fields: [String: Any]) async throws -> [String: Any] {
+            var args = fields
+            args["request_id"] = UUID().uuidString.lowercased()
+            args["id"] = id.description
+            return try await call("nota_set_status", args)
+        }
+
+        let first = try await update(["status": "working", "link": "orca://session/1", "log": "調査"])
+        #expect((first["result"] as? [String: Any])?["status"] as? String == "saved")
+        #expect(session.draft == draft && session.revision != loaded)
+        let append = try await update(["base_revision": NSNull(), "append_log": "OK"])
+        #expect((append["result"] as? [String: Any])?["revision"] as? String == session.revision?.description)
+        library.close(session)
+        await library.written()
+        let notes = try await store.notes()
+        let saved = try #require(notes.first)
+        #expect(notes.count == 1 && saved.body == draft && saved.agentLog == "調査\nOK")
+        #expect(saved.agentStatus == .working && saved.sessionLink == "orca://session/1")
+        #expect(code(try await update(["base_revision": loaded.description, "status": "done"])) == "REVISION_CONFLICT")
+        #expect(code(try await update(["log": NSNull(), "append_log": "追記"])) == "INVALID_ARGUMENT")
+        #expect(code(try await update([:])) == "INVALID_ARGUMENT")
+        #expect(code(try await update(["base_revision": "", "link": ""])) == "INVALID_ARGUMENT")
+        #expect(code(try await update(["status": NSNull(), "link": "", "log": NSNull()])) == nil)
+        let cleared = try #require(try await store.note(id))
+        #expect(cleared.agentStatus == nil && cleared.sessionLink == nil && cleared.agentLog == nil)
+    }
+
     @Test func agentUpdateKeepsTheUnsavedDraft() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try NoteStore(directory: directory.appending(path: "store"))

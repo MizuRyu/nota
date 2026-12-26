@@ -26,6 +26,7 @@ private let schema = """
       agent_flag  TEXT,
       agent_status TEXT,
       session_link TEXT,
+      agent_log   TEXT,
       revision    TEXT NOT NULL,
       parent_id   TEXT                -- 切り出し元のメモの ID
     ) STRICT;
@@ -55,13 +56,13 @@ func writeIndex(of notes: [Note], to root: URL) throws {
     for note in notes {
         let id = note.id.description
         try database.run("""
-            INSERT INTO note (id, path, title, body, created, modified, conflict_of, is_pinned, folder, agent_flag, agent_status, session_link, revision, parent_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO note (id, path, title, body, created, modified, conflict_of, is_pinned, folder, agent_flag, agent_status, session_link, agent_log, revision, parent_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
             id, "notes/\(id).md", note.body.title, note.body.searchText,
             iso8601(note.createdAt), iso8601(note.modifiedAt), note.conflict?.originalID.description,
             note.isPinned ? "1" : "0", note.folder, note.agentFlag,
-            note.agentStatus?.rawValue, note.sessionLink, note.revision.description,
+            note.agentStatus?.rawValue, note.sessionLink, note.agentLog, note.revision.description,
             note.parentID?.description,
         ])
         try database.run("INSERT INTO note_fts (id, title, body) VALUES (?, ?, ?)",
@@ -75,7 +76,7 @@ func writeIndex(of notes: [Note], to root: URL) throws {
             try database.run("INSERT OR IGNORE INTO edge (src_id, dst_id, kind) VALUES (?, ?, ?)", [id, target.description, kind])
         }
     }
-    for (key, value) in [("schema_version", "5"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
+    for (key, value) in [("schema_version", "6"), ("exported_at", iso8601(.now)), ("search_hint", searchHint)] {
         try database.run("INSERT INTO meta (key, value) VALUES (?, ?)", [key, value])
     }
     try database.execute("COMMIT")
