@@ -17587,21 +17587,37 @@ function makeCompoundTag(key, valuePattern, parse, render, searchValue) {
   };
 }
 var STOP_TAG = stringTag("stop", "requested");
-var ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)`, (match) => {
+var AUTO_MERGE_TAG = stringTag("auto-merge", "[A-Za-z0-9_-]+");
+var ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)(?: to=(agent|person|subtree))?(?: when=checks@([0-9a-f]{7,64}))?`, (match) => {
   const verb = match[1];
   const answers = match[2];
   const run = match[3];
   if (verb === undefined || answers === undefined || run === undefined)
     return;
-  return { verb, answers: Number(answers), run: Number(run) };
-}, ({ verb, answers, run }) => `${verb} answers=${answers} run=${run}`, ({ verb }) => `atomaton:ended=${verb}`);
-var TOOK_TAG = makeCompoundTag("took", String.raw`(\d+) run=(\d+)`, (match) => {
+  const to = match[4];
+  const checksSha = match[5];
+  return {
+    verb,
+    answers: Number(answers),
+    run: Number(run),
+    ...to === undefined ? {} : { to },
+    ...checksSha === undefined ? {} : { checksSha }
+  };
+}, ({ verb, answers, run, to, checksSha }) => `${verb} answers=${answers} run=${run}${to === undefined ? "" : ` to=${to}`}${checksSha === undefined ? "" : ` when=checks@${checksSha}`}`, ({ verb }) => `atomaton:ended=${verb}`);
+var TOOK_TAG = makeCompoundTag("took", String.raw`(\d+) run=(\d+)(?: head=([0-9a-f]{7,64}))?`, (match) => {
   const ask = match[1];
   const run = match[2];
   if (ask === undefined || run === undefined)
     return;
-  return { ask: Number(ask), run: Number(run) };
-}, ({ ask, run }) => `${ask} run=${run}`, ({ ask }) => `atomaton:took=${ask}`);
+  const head = match[3];
+  return { ask: Number(ask), run: Number(run), ...head === undefined ? {} : { head } };
+}, ({ ask, run, head }) => `${ask} run=${run}${head === undefined ? "" : ` head=${head}`}`, ({ ask }) => `atomaton:took=${ask}`);
+var QUEUE_TAG = makeCompoundTag("queue", String.raw`left|entered at=(\d+) head=([0-9a-f]{40}) base=(\S+)`, (match) => {
+  const [, at, head, base] = match;
+  if (at === undefined || head === undefined || base === undefined)
+    return { kind: "left" };
+  return { kind: "entered", approvedAt: Number(at), head, base };
+}, (r) => r.kind === "left" ? "left" : `entered at=${r.approvedAt} head=${r.head} base=${r.base}`, () => "atomaton:queue=");
 var HANDOVER_TAG = makeCompoundTag("handover", String.raw`(wrapped-up) ask=(\d+) run=(\d+)`, (match) => {
   const state = match[1];
   const ask = match[2];
@@ -17620,9 +17636,13 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 }, ({ supersede, by, run }) => by === undefined || run === undefined ? `${supersede}` : `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
+var AWAITS_TAG = numericTag("awaits");
+var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
+var UNFIXED_TAG = numericTag("unfixed");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
+var UPDATE_REPAIR_TAG = stringTag("update-repair", "requested");
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
 var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
 var DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
@@ -17635,20 +17655,37 @@ var LLM_CONTEXT_TAG = stringTag("llm-context", "include|exclude");
 var AGGREGATED_TAG = numericTag("aggregated");
 var LINK_INVALIDATED_TAG = stringTag("link-invalidated", "[A-Za-z0-9_:@.+-]+");
 var SUB_RESULT_TAG = numericTag("sub-result");
-var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?`, (match) => {
+var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?(?: next=([\w.-]+)(?: from=([\w.-]+))?)?`, (match) => {
   const head = match[1];
   const ask = match[2];
   const run = match[3];
+  const next = match[4];
+  const from = match[5];
   return {
     ...head !== undefined ? { head } : {},
     ...ask !== undefined ? { ask: Number(ask) } : {},
-    ...run !== undefined ? { run: Number(run) } : {}
+    ...run !== undefined ? { run: Number(run) } : {},
+    ...next !== undefined ? { next } : {},
+    ...from !== undefined ? { from } : {}
   };
 }, (hold) => [
   "validation",
   hold.head !== undefined ? `head=${hold.head}` : "",
-  hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
+  hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : "",
+  hold.next !== undefined ? `next=${hold.next}` : "",
+  hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+  id: m[1],
+  sha: m[2],
+  by: m[3],
+  reds: Number(m[4]),
+  tasks: m[5].split(",").map((pair) => {
+    const [issue, agent] = pair.split(":");
+    return { issue: Number(issue), agent };
+  })
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
@@ -17658,6 +17695,44 @@ var QUOTES_TAG = numericTag("quotes");
 function proseOnly(text) {
   return fenceSegments(text).map((segment) => segment.code ? `
 ` : segment.text).join("");
+}
+
+// src/adapters/github/gh-call-file.ts
+import { AsyncLocalStorage } from "async_hooks";
+import { appendFileSync, existsSync, readFileSync } from "fs";
+
+// src/domain/record/gh-calls.ts
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+var GH_CALLS_FILE_ENV = "ATOMATON_GH_CALLS_FILE";
+function untrustedCallsFile(file) {
+  return `${file}.untrusted`;
+}
+function ghCallLine(line) {
+  return JSON.stringify(line);
+}
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
+
+// src/adapters/github/gh-call-file.ts
+function tryAppend(file, line) {
+  try {
+    appendFileSync(file, `${line}
+`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var toolCall = new AsyncLocalStorage;
+function runAsToolCall(tool, fn, env = process.env) {
+  const file = env[GH_CALLS_FILE_ENV];
+  const line = ghCallLine({ toolCall: tool });
+  if (file && !tryAppend(file, line))
+    tryAppend(untrustedCallsFile(file), line);
+  return toolCall.run(tool, fn);
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
@@ -17807,7 +17882,9 @@ async function serveMcpServer(options) {
       return { content: [{ type: "text", text: `Error: ${refusal}` }], isError: true };
     }
     try {
-      const { text, meta, images } = await options.dispatch(name, args);
+      const call = () => options.dispatch(name, args);
+      const known = options.tools.some((tool) => tool.name === name);
+      const { text, meta, images } = await (known ? runAsToolCall(`${options.name}/${name}`, call) : call());
       return {
         content: [{ type: "text", text }, ...images ?? []],
         isError: false,
@@ -17820,6 +17897,7 @@ async function serveMcpServer(options) {
     }
   });
   server.oninitialized = () => {
+    options.onInitialized?.();
     attachReportChannel((level, message) => {
       server.sendLoggingMessage({ level, data: message }).catch((error) => {
         options.log(`could not report (${error.message}): ${message}`);
@@ -17899,6 +17977,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
@@ -17929,11 +18008,14 @@ var AGENT_ENV_NAMES = [
   "TYPE",
   "ATOMATON_RELOAD_COUNT",
   "ATOMATON_OPS_LOG",
+  "ATOMATON_GH_CALLS_FILE",
   "ATOMATON_RUN_DIR",
   "ATOMATON_RUN_URL",
   "ATOMATON_DISPATCHED_BY",
   "ATOMATON_ASK_ID",
   "GITHUB_RUN_ID",
+  "MCP_TOOL_TIMEOUT",
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
@@ -17973,6 +18055,8 @@ var CHECK_JOB_RESERVED = new Set([...JOB_ENV, MACHINERY_ROOT_VAR, PR_TREE_VAR]);
 var DEPLOY_JOB_RESERVED = new Set([...JOB_ENV, "ATOMATON_DEPLOY_TARGET"]);
 
 // src/entrypoints/tools/mcp/shell.ts
+import { randomUUID } from "crypto";
+import { readdirSync, readFileSync as readFileSync2 } from "fs";
 import { resolve } from "path";
 function log(message) {
   console.error(`[atomaton-shell] ${message}`);
@@ -17993,12 +18077,58 @@ var SHELL_EXECUTE_SCHEMA = objectType({
 });
 var LOGGED_COMMAND_CHARS = 200;
 var KILL_GRACE_MS = 5000;
+var DRAIN_GRACE_MS = 3000;
+var CALL_MARKER = "ATOMATON_SHELL_CALL";
+function signalMarked(callId, signal) {
+  const needle = `${CALL_MARKER}=${callId}\x00`;
+  let pids;
+  try {
+    pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name));
+  } catch {
+    return;
+  }
+  for (const name of pids) {
+    const pid = Number(name);
+    if (pid === process.pid)
+      continue;
+    try {
+      if (!readFileSync2(`/proc/${pid}/environ`, "latin1").includes(needle))
+        continue;
+      process.kill(pid, signal);
+    } catch {}
+  }
+}
+function collect(stream) {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder;
+  let text = "";
+  const done = (async () => {
+    try {
+      for (;; ) {
+        const { value, done: eof } = await reader.read();
+        if (eof)
+          break;
+        text += decoder.decode(value, { stream: true });
+      }
+    } catch {}
+    text += decoder.decode();
+  })();
+  return { done, text: () => text, cancel: () => void reader.cancel().catch(() => {}) };
+}
 var KILLED_EXIT = { SIGTERM: 143, SIGKILL: 137 };
 var TIMED_OUT_EXIT = 124;
 function signalCommand(child, signal) {
   try {
     process.kill(-child.pid, signal);
   } catch {}
+}
+var runningCalls = new Map;
+function endWithCaller() {
+  for (const [callId, child] of runningCalls) {
+    signalCommand(child, "SIGKILL");
+    signalMarked(callId, "SIGKILL");
+  }
+  process.exit(0);
 }
 function timeoutOutcome(exitCode, stoppedBy) {
   if (stoppedBy === "SIGKILL")
@@ -18016,14 +18146,16 @@ async function executeShell(args) {
   const startedAt = Date.now();
   logCommand(args.command);
   const cwd = resolve(args.working_directory ?? process.cwd());
+  const callId = randomUUID();
   const child = Bun.spawn(["bash", "-lc", args.command], {
     cwd,
-    env: { ...process.env, ...args.environment_variables },
+    env: { ...process.env, ...args.environment_variables, [CALL_MARKER]: callId },
     stdin: args.input_data === undefined ? "ignore" : "pipe",
     stdout: "pipe",
     stderr: "pipe",
     detached: true
   });
+  runningCalls.set(callId, child);
   if (args.input_data !== undefined) {
     if (!child.stdin)
       throw new Error("Shell process stdin is unavailable");
@@ -18037,20 +18169,44 @@ async function executeShell(args) {
     timedOut = true;
     stoppedBy = "SIGTERM";
     signalCommand(child, "SIGTERM");
+    signalMarked(callId, "SIGTERM");
     killTimer = setTimeout(() => {
       stoppedBy = "SIGKILL";
       signalCommand(child, "SIGKILL");
+      signalMarked(callId, "SIGKILL");
     }, KILL_GRACE_MS);
   }, args.timeout_seconds * 1000);
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text()
-  ]).finally(() => {
+  const outPipe = collect(child.stdout);
+  const errPipe = collect(child.stderr);
+  const pipesClosed = Promise.all([outPipe.done, errPipe.done]).then(() => true);
+  let note;
+  let exitCode;
+  try {
+    exitCode = await child.exited;
+    let drainTimer;
+    const closed = await Promise.race([
+      pipesClosed,
+      new Promise((done) => {
+        drainTimer = setTimeout(() => done(false), DRAIN_GRACE_MS);
+      })
+    ]).finally(() => clearTimeout(drainTimer));
+    if (!closed) {
+      signalMarked(callId, "SIGKILL");
+      if (timedOut)
+        stoppedBy = "SIGKILL";
+      outPipe.cancel();
+      errPipe.cancel();
+      await pipesClosed;
+      note = `the output pipes stayed open ${DRAIN_GRACE_MS / 1000}s after the shell exited, so a process that left its process group was killed and the output may be incomplete`;
+    }
+  } finally {
     clearTimeout(timer);
     if (killTimer)
       clearTimeout(killTimer);
-  });
+    runningCalls.delete(callId);
+  }
+  const stdout = outPipe.text();
+  const stderr = errPipe.text();
   const truncate = (raw, budget) => {
     const capped = capText(redact(raw, SECRET_LITERALS), budget, "both");
     return { text: capped.text, truncated: capped.dropped > 0 };
@@ -18068,6 +18224,7 @@ async function executeShell(args) {
     stdout: out.text,
     stderr: err.text,
     output_truncated: out.truncated || err.truncated,
+    ...note === undefined ? {} : { note },
     duration_bucket: durationBucket(elapsedMs)
   });
 }
@@ -18089,6 +18246,9 @@ var { tools, dispatch } = buildMcpTools([
   })
 ]);
 async function main() {
+  process.stdin.once("end", endWithCaller);
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"])
+    process.once(signal, endWithCaller);
   await serveMcpServer({
     name: "atomaton-shell-mcp",
     version: "1.0.0",

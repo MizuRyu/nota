@@ -107,20 +107,6 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
-// src/domain/delivery/merge-readiness.ts
-var HEAD_WILL_CHANGE = new Set([
-  "not-open",
-  "draft",
-  "conflicting",
-  "behind",
-  "mergeability-unknown"
-]);
-var CI_WOULD_BE_WASTED = new Set([
-  ...HEAD_WILL_CHANGE,
-  "checks-pending",
-  "checks-failing"
-]);
-
 // src/domain/machinery/machinery-layout.ts
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
@@ -138,6 +124,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
@@ -171,11 +158,14 @@ var AGENT_ENV_NAMES = [
   "TYPE",
   "ATOMATON_RELOAD_COUNT",
   "ATOMATON_OPS_LOG",
+  "ATOMATON_GH_CALLS_FILE",
   "ATOMATON_RUN_DIR",
   "ATOMATON_RUN_URL",
   "ATOMATON_DISPATCHED_BY",
   "ATOMATON_ASK_ID",
   "GITHUB_RUN_ID",
+  "MCP_TOOL_TIMEOUT",
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
@@ -290,7 +280,6 @@ function planMinutes(waves) {
   return waveMinutes(waves) + WAVE_QUEUE_MINUTES * Math.max(waves.length, 1);
 }
 var DEFAULT_CHECK_WAIT_MINUTES = DEFAULT_CHECK_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
-var DEFAULT_DEPLOY_WAIT_MINUTES = DEFAULT_DEPLOY_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
 function waitProblem(entries) {
   const waves = wavePlan(entries);
   const work = waveMinutes(waves);
@@ -381,7 +370,7 @@ function resolveDeclaredJobs(raw, rules) {
     const gap = waveGapProblem(jobs.map((job) => job.wave));
     if (gap !== "")
       problems.push(`${rules.where} ${gap}`);
-    const wait = waitProblem(jobs);
+    const wait = rules.waitedFor ? waitProblem(jobs) : "";
     if (wait !== "")
       problems.push(`${rules.where}: ${wait}`);
   }
@@ -471,6 +460,7 @@ var CHECKS = {
   where: "checks.jobs",
   secrets: CHECK_JOB_RESERVED,
   defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES,
+  waitedFor: true,
   extra: {
     keys: ["extras"],
     read: (entry, where, problems) => {
@@ -726,7 +716,7 @@ var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
-var CHAIN_LABELS = ["in_progress", "waiting_for_person", "sub_issue", "launched"];
+var CHAIN_LABELS = ["in_progress", "waiting_for_person", "waiting_for_retry", "sub_issue", "launched"];
 
 // src/domain/delivery/shipped-workflows.ts
 function dispatchableWorkflow(name) {
@@ -740,6 +730,8 @@ var DEFAULT_CI_WORKFLOW = dispatchableWorkflow("atomaton-check.yml");
 var DEFAULT_CD_WORKFLOW = dispatchableWorkflow("atomaton-deploy.yml");
 var RUNNER_WORKFLOW = dispatchableWorkflow("atomaton-runner.yml");
 var PR_VALIDATION_WORKFLOW = dispatchableWorkflow("atomaton-validate-pr.yml");
+var ISSUE_CLOSED_WORKFLOW = dispatchableWorkflow("atomaton-sub-issue-closed.yml");
+var MERGE_QUEUE_WORKFLOW = dispatchableWorkflow("atomaton-merge-queue.yml");
 var UPDATE_WORKFLOW = dispatchableWorkflow("atomaton-update.yml");
 
 // src/domain/delivery/deliverable-integrity.ts
@@ -769,7 +761,6 @@ var CONFIG_SCHEMA = {
     update: { children: { on_new_release: null, detection_scope: null } },
     chain: {
       children: {
-        after_runs_without_change: null,
         labels: { children: Object.fromEntries(CHAIN_LABELS.map((name) => [name, null])), anyName: null }
       }
     },
@@ -786,6 +777,22 @@ var CONFIG_SCHEMA = {
     }
   }
 };
+var RETIRED_CONFIG_KEYS = ["chain.after_runs_without_change"];
+function publishedSchema() {
+  const schema = structuredClone(CONFIG_SCHEMA);
+  for (const path of RETIRED_CONFIG_KEYS) {
+    const names = path.split(".");
+    const leaf = names.pop();
+    let section = schema;
+    for (const name of names)
+      section = section.children[name];
+    section.children[leaf] = null;
+  }
+  return schema;
+}
+function configWarnings(config) {
+  return RETIRED_CONFIG_KEYS.filter((path) => isRecord5(config) && valueAt(config, path) !== undefined).map((path) => `\`${path}\` in config.yaml is a setting Atomaton no longer reads. The line can be deleted.`);
+}
 function isRecord5(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -845,7 +852,7 @@ function configDeclaration(version) {
   ];
   return {
     ...version === undefined ? {} : { version },
-    schema: CONFIG_SCHEMA,
+    schema: publishedSchema(),
     values,
     requiredAgents: REQUIRED_AGENT_KEYS,
     alternatives: alternativeSections(CONFIG_SCHEMA),
@@ -1018,8 +1025,8 @@ function loadConfig() {
     agentNames: agentNamesIn(machineryPath(AGENT_DEFINITIONS_DIR)),
     workflowFiles: workflowFilesIn(machineryPath(WORKFLOWS_DIR))
   });
-  for (const problem of problems)
-    console.error(`::warning::${read.path}: ${problem}`);
+  for (const line of [...problems, ...configWarnings(read.config)])
+    console.error(`::warning::${read.path}: ${line}`);
   found = problems;
   loaded = { config };
   return config;

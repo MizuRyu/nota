@@ -22,6 +22,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
@@ -4028,6 +4029,13 @@ import { join } from "path";
 function readModelsConfig(path) {
   return parseModelsConfig(readFileSync(path, "utf8"), path);
 }
+var MODELS_MISSING_MESSAGE = ".github/atomaton/models.yaml is missing. Atomaton reads it to choose the provider and model of every agent and delegate, and runs nothing without it. Copy .github/atomaton/models.yaml from the release archive (atomaton-delivery.zip) of the version you are installing, or write one; see .github/atomaton/README.md.";
+function readProjectModels(atomatonDir) {
+  const file = join(atomatonDir, "models.yaml");
+  if (!existsSync(file))
+    throw new ModelsConfigError(file, [MODELS_MISSING_MESSAGE]);
+  return { config: readModelsConfig(file), file };
+}
 function readDefinitions(atomatonDir) {
   const found = [];
   const agentsDir = join(atomatonDir, "agent-definitions");
@@ -4048,10 +4056,6 @@ function readDefinitions(atomatonDir) {
     }
   }
   return found;
-}
-function modelsProblemsOf(atomatonDir) {
-  const definitions = readDefinitions(atomatonDir);
-  return definitionProblems(readModelsConfig(join(atomatonDir, "models.yaml")), definitions);
 }
 function writeComposedDefinitions(definitions, config, outDir, pick) {
   mkdirSync(outDir, { recursive: true });
@@ -4105,15 +4109,16 @@ function main() {
   const credentials = values.present.split(",").filter((entry) => entry !== "");
   const atomatonDir = machineryPath(USER_ROOT);
   try {
-    const problems = modelsProblemsOf(atomatonDir);
+    const { config, file } = readProjectModels(atomatonDir);
+    const definitions = readDefinitions(atomatonDir);
+    const problems = definitionProblems(config, definitions);
     if (problems.length > 0)
-      throw new ModelsConfigError(`${USER_ROOT}/models.yaml`, problems);
-    const config = readModelsConfig(`${atomatonDir}/models.yaml`);
+      throw new ModelsConfigError(file, problems);
     const entry = config.agents[agent];
     if (entry === undefined)
-      throw new SelectionError(`agent '${agent}' has no entry in ${USER_ROOT}/models.yaml`);
+      throw new SelectionError(`agent '${agent}' has no entry in ${file}`);
     const row = selectRow(agent, entry, credentials);
-    const agents = readDefinitions(atomatonDir).filter((d) => d.kind === "agent");
+    const agents = definitions.filter((d) => d.kind === "agent");
     writeComposedDefinitions(agents, config, dirname(values.out), (name) => name === agent ? row : firstRow(config, name));
     console.error(`compose-agent-def: ${agent} runs provider ${row.provider}, model ${row.model}`);
   } catch (error) {

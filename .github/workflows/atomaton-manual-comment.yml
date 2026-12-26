@@ -11,7 +11,7 @@
 # Upstream: https://github.com/yuma-seno/atomaton
 
 name: Atomaton Manual Comment
-run-name: ${{ github.event.issue.pull_request == null && format('#{0}', github.event.issue.number) || 'Atomaton Manual Comment' }}
+run-name: '#${{ github.event.issue.number }} [manual-comment]'
 'on':
   issue_comment:
     types:
@@ -25,7 +25,7 @@ permissions:
 jobs:
   parse:
     runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       agent: ${{ steps.dispatch.outputs.agent }}
       session_mode: ${{ steps.command.outputs.session_mode }}
@@ -34,6 +34,11 @@ jobs:
       notify: ${{ steps.target.outputs.notify }}
     if: (github.event.comment.user.type != 'Bot') || ((github.event.comment.user.type == 'Bot') && (contains(github.event.comment.body, 'atomaton:dispatch')))
     steps:
+      - name: Name the file this job's gh calls are counted in
+        shell: bash
+        run: |
+          echo "ATOMATON_GH_CALLS_FILE=${RUNNER_TEMP}/gh-calls.jsonl" >> "$GITHUB_ENV"
+          if mkdir -m 700 "${RUNNER_TEMP}/gh-etag"; then echo "ATOMATON_GH_ETAG_DIR=${RUNNER_TEMP}/gh-etag" >> "$GITHUB_ENV"; fi
       - name: Checkout the default branch, whose machinery this is
         uses: actions/checkout@v4
         with:
@@ -48,21 +53,30 @@ jobs:
           echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
       - name: Restore Bun
         id: bun-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
         with:
           path: ~/.bun/bin/bun
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/restore@v4
+      - name: Discard a partly restored Bun
+        shell: bash
+        run: |
+          rm -f ~/.bun/bin/bun
+        if: steps.bun-cache-restore.outcome != 'success'
       - name: Setup Bun
         with:
           bun-version: 1.4.2
           no-cache: true
         uses: oven-sh/setup-bun@v2
       - name: Save Bun
+        timeout-minutes: 1
+        continue-on-error: true
         with:
           path: ~/.bun/bin/bun
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
-        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+        if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
       - name: Parse slash command
         id: command
         shell: bash
@@ -71,7 +85,7 @@ jobs:
           ATOMATON_COMMENT_ID: ${{ github.event.comment.id }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/parse-comment-command.ts"
-        if: ((github.event.comment.user.type == 'Bot') && (contains(github.event.comment.body, 'atomaton:dispatch'))) || ((github.event.comment.user.type != 'Bot') && (contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)))
+        if: ((github.event.comment.user.type == 'Bot') && (contains(github.event.comment.body, 'atomaton:dispatch'))) || (github.event.comment.user.type != 'Bot')
       - name: 'Guard: reject comment while atomaton/in-progress'
         id: guard
         shell: bash
@@ -81,10 +95,11 @@ jobs:
           COMMENT_ID: ${{ github.event.comment.id }}
           COMMENTER: ${{ github.event.comment.user.login }}
           PARSED: ${{ steps.command.outputs.parsed }}
+          COMMANDS: ${{ steps.command.outputs.commands }}
           STATE: ${{ github.event.issue.state }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/guard-comment-during-run.ts" --number "${NUMBER}" --comment-id "${COMMENT_ID}" --commenter "${COMMENTER}" --parsed "${PARSED}" --state "${STATE}"
-        if: (github.event.comment.user.type != 'Bot') && steps.command.outputs.control != 'stop'
+          bun run "./.github/atomaton-runtime/scripts/guard-comment-during-run.ts" --number "${NUMBER}" --comment-id "${COMMENT_ID}" --commenter "${COMMENTER}" --parsed "${PARSED}" --state "${STATE}" --commands "${COMMANDS}"
+        if: (github.event.comment.user.type != 'Bot') && steps.command.outputs.control == ''
       - name: 'Guard: refuse a command on a closed issue or pull request'
         id: closed-guard
         shell: bash
@@ -134,6 +149,17 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/dispatch-update.ts" --repo "${REPO}" --source "${NUMBER}"
         if: steps.command.outputs.control == 'upgrade' && steps.guard.outputs.blocked != 'true' && steps.closed-guard.outputs.blocked != 'true'
+      - name: Delete the branches and close the issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          TYPE: ${{ steps.target.outputs.type }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/close-with-remove-branch.ts" --number "${NUMBER}" --commenter "${COMMENTER}" --type "${TYPE}"
+        if: steps.command.outputs.control == 'close_with_remove_branch' && steps.guard.outputs.blocked != 'true' && steps.closed-guard.outputs.blocked != 'true'
       - name: Resolve the agent to resume
         id: resume
         shell: bash
@@ -144,14 +170,17 @@ jobs:
           bun run "./.github/atomaton-runtime/scripts/resolve-resume-agent.ts" --number "${NUMBER}"
         if: steps.command.outputs.control == 'resume'
       - name: Resume the work this issue was stopped with
+        id: resume-subtree
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           NUMBER: ${{ github.event.issue.number }}
           NOTIFY: ${{ github.event.comment.user.login }}
+          ASK: ${{ github.event.comment.id }}
+          ASKED_AT: ${{ github.event.comment.created_at }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/resume-subtree.ts" --number "${NUMBER}" --notify "${NOTIFY}"
+          bun run "./.github/atomaton-runtime/scripts/resume-subtree.ts" --number "${NUMBER}" --ask "${ASK}" --asked-at "${ASKED_AT}" --notify "${NOTIFY}"
         if: steps.command.outputs.control == 'resume' && steps.guard.outputs.blocked != 'true' && steps.closed-guard.outputs.blocked != 'true'
       - name: Decide what to dispatch
         id: dispatch
@@ -159,10 +188,13 @@ jobs:
         env:
           FROM_COMMAND: ${{ steps.command.outputs.agent }}
           FROM_RESUME: ${{ steps.resume.outputs.agent }}
+          HOLD_RESUME: ${{ steps.resume-subtree.outputs.hold }}
           BLOCKED: ${{ steps.guard.outputs.blocked }}
           CLOSED: ${{ steps.closed-guard.outputs.blocked }}
         run: |
           if [ "$BLOCKED" = "true" ] || [ "$CLOSED" = "true" ]; then
+            AGENT=""
+          elif [ "$HOLD_RESUME" = "true" ]; then
             AGENT=""
           else
             AGENT="${FROM_COMMAND:-${FROM_RESUME}}"
@@ -176,6 +208,7 @@ jobs:
           NUMBER: ${{ steps.target.outputs.number }}
           ERROR: ${{ steps.command.outputs.error }}
         run: |
+          echo '{"counts":{"issue comment":1}}' >> "${ATOMATON_GH_CALLS_FILE:-/dev/null}" || true
           gh issue comment "${NUMBER}" --body "<!-- atomaton:llm-context=exclude -->
           Atomaton command error: ${ERROR}"
         if: steps.command.outputs.error != ''
@@ -190,6 +223,33 @@ jobs:
         run: |
           bun run "./.github/atomaton-runtime/scripts/dispatch-pr-validation.ts" --repo "${REPO}" --number "${NUMBER}" --commenter "${COMMENTER}" --asked-by-person "true" --ask "${ASK}"
         if: steps.dispatch.outputs.agent != '' && steps.target.outputs.type == 'pr' && steps.guard.outputs.blocked != 'true' && steps.closed-guard.outputs.blocked != 'true'
+      - name: Write the person's comment time on the issue tree dashboard
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BY: ${{ github.event.comment.user.login }}
+          COMMENT_AT: ${{ github.event.comment.created_at }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/write-issue-tree-dashboard.ts" --node "${NUMBER}" --comment-by "${COMMENT_BY}" --comment-at "${COMMENT_AT}"
+        if: github.event.comment.user.type == 'User' && steps.guard.outputs.blocked != 'true'
+      - name: Total this job's gh calls
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+        if: always()
+      - name: Keep this job's gh call record
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh-calls-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ runner.temp }}/gh-calls-${{ github.job }}.json
+          if-no-files-found: ignore
+          overwrite: true
+        if: always()
   run:
     if: (needs.parse.outputs.agent != '') && (needs.parse.outputs.type != 'pr')
     uses: ./.github/workflows/atomaton-runner.yml
