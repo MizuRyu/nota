@@ -1,5 +1,5 @@
 {
-  "version": "v0.45.8",
+  "version": "v0.45.50",
   "schema": {
     "children": {
       "base_branch": null,
@@ -39,16 +39,17 @@
       },
       "chain": {
         "children": {
-          "after_runs_without_change": null,
           "labels": {
             "children": {
               "in_progress": null,
               "waiting_for_person": null,
+              "waiting_for_retry": null,
               "sub_issue": null,
               "launched": null
             },
             "anyName": null
-          }
+          },
+          "after_runs_without_change": null
         }
       },
       "patrol": {

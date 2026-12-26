@@ -19,9 +19,6 @@ name: Atomaton Run Watch
       - Atomaton Manual Comment
     types:
       - completed
-concurrency:
-  group: atomaton-run-watch-${{ github.event_name }}-${{ github.event.workflow_run.display_title }}
-  cancel-in-progress: false
 permissions:
   actions: write
   issues: write
@@ -30,9 +27,18 @@ permissions:
   checks: read
 jobs:
   watch:
+    concurrency:
+      group: atomaton-run-watch-${{ github.event_name }}-${{ github.event.workflow_run.display_title }}
+      cancel-in-progress: false
     runs-on: ${{ fromJSON(github.event.repository.private && (vars.ATOMATON_RUNS_ON_WATCH || vars.ATOMATON_RUNS_ON) || '["ubuntu-latest"]') }}
-    timeout-minutes: 5
+    timeout-minutes: 10
+    if: (github.event.workflow_run.conclusion != 'success') || (github.event.workflow_run.run_attempt > 1)
     steps:
+      - name: Name the file this job's gh calls are counted in
+        shell: bash
+        run: |
+          echo "ATOMATON_GH_CALLS_FILE=${RUNNER_TEMP}/gh-calls.jsonl" >> "$GITHUB_ENV"
+          if mkdir -m 700 "${RUNNER_TEMP}/gh-etag"; then echo "ATOMATON_GH_ETAG_DIR=${RUNNER_TEMP}/gh-etag" >> "$GITHUB_ENV"; fi
       - name: Checkout the default branch, whose machinery this is
         uses: actions/checkout@v4
         with:
@@ -47,21 +53,30 @@ jobs:
           echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
       - name: Restore Bun
         id: bun-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
         with:
           path: ~/.bun/bin/bun
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/restore@v4
+      - name: Discard a partly restored Bun
+        shell: bash
+        run: |
+          rm -f ~/.bun/bin/bun
+        if: steps.bun-cache-restore.outcome != 'success'
       - name: Setup Bun
         with:
           bun-version: 1.4.2
           no-cache: true
         uses: oven-sh/setup-bun@v2
       - name: Save Bun
+        timeout-minutes: 1
+        continue-on-error: true
         with:
           path: ~/.bun/bin/bun
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
-        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+        if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
       - name: Log the API quota (start of job)
         shell: bash
         env:
@@ -75,15 +90,30 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           DISPLAY_TITLE: ${{ github.event.workflow_run.display_title }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           STARTED_AT: ${{ github.event.workflow_run.run_started_at }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/reconcile-run-ending.ts" --display-title "${DISPLAY_TITLE}" --run-id "${RUN_ID}" --run-url "${RUN_URL}" --conclusion "${CONCLUSION}" --started-at "${STARTED_AT}"
+          bun run "./.github/atomaton-runtime/scripts/reconcile-run-ending.ts" --display-title "${DISPLAY_TITLE}" --run-id "${RUN_ID}" --conclusion "${CONCLUSION}" --started-at "${STARTED_AT}"
       - name: Log the API quota (end of job)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/log-rate-limit.ts" --phase "end"
+        if: always()
+      - name: Total this job's gh calls
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+        if: always()
+      - name: Keep this job's gh call record
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh-calls-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ runner.temp }}/gh-calls-${{ github.job }}.json
+          if-no-files-found: ignore
+          overwrite: true
         if: always()

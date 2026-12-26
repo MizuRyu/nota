@@ -25,6 +25,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 
@@ -59,7 +60,7 @@ var ref = defineScript(import.meta.url);
 function main() {
   const { values } = parseArgs({
     args: Bun.argv.slice(2),
-    options: { session: { type: "string" }, "dispatched-by": { type: "string" } }
+    options: { session: { type: "string" }, agent: { type: "string" }, "dispatched-by": { type: "string" } }
   });
   const path = values.session;
   if (!path) {
@@ -69,6 +70,10 @@ function main() {
   const dispatchedBy = (values["dispatched-by"] ?? "").trim();
   if (!dispatchedBy) {
     console.error("inject-dispatcher-notice: no dispatcher; nothing to do");
+    return;
+  }
+  if (dispatchedBy === (values.agent ?? "").trim()) {
+    console.error("inject-dispatcher-notice: dispatcher is this agent itself; nothing to do");
     return;
   }
   appendSessionMessage("inject-dispatcher-notice", path, () => ({

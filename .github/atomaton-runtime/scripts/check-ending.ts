@@ -33,7 +33,7 @@ var AGENT_NAME_PATTERN = "[a-z][a-z0-9-]*";
 var AGENT_NAME_RE = new RegExp(`^${AGENT_NAME_PATTERN}$`);
 
 // src/domain/work/control-commands.ts
-var CONTROL_COMMAND_NAMES = ["stop", "resume", "upgrade"];
+var CONTROL_COMMAND_NAMES = ["stop", "resume", "upgrade", "close_with_remove_branch"];
 function isControlCommand(name) {
   return CONTROL_COMMAND_NAMES.includes(name);
 }
@@ -43,7 +43,7 @@ function controlLabel(name) {
 
 // src/domain/work/comment-command.ts
 var COMMAND_RE = new RegExp(`^\\/(${AGENT_NAME_PATTERN})(?:\\s+(.*))?$`);
-var CONTROL_RE = /^!([a-z][a-z0-9-]*)(?:\s+(.*))?$/;
+var CONTROL_RE = /^!([a-z][a-z0-9_-]*)(?:\s+(.*))?$/;
 var DISPATCH_RE = new RegExp(`^<!--\\s*atomaton:dispatch\\s*=\\s*(${AGENT_NAME_PATTERN})\\s*-->`);
 var NOTHING = { agent: "", control: "", sessionMode: "continue", error: "" };
 function parseCommandLine(rawLine) {
@@ -292,6 +292,8 @@ function mentionsIn(text) {
 }
 
 // src/domain/work/ending-calls.ts
+var GLUED_CALL = new RegExp(`(?:(?:[^\\s./\\\\(\\[{"'\`=:]|[^\\s(\\[{=:]["'\`])\\.|[\u3002!?\uFF01\uFF1F])/(${AGENT_NAME_PATTERN})$`);
+var URL_IN_PROSE = /https?:\/\/(?:(?![)>"`])[!-~])+/g;
 function endingCalls(output, callable) {
   const agents = [];
   const unreadable = [];
@@ -300,11 +302,16 @@ function endingCalls(output, callable) {
     if (written !== "" && !unreadable.includes(written))
       unreadable.push(written);
   };
+  const glued = [];
   for (const rawLine of output.split(`
 `)) {
     const line = callOnLine(rawLine);
-    if (line === undefined)
+    if (line === undefined) {
+      const name = GLUED_CALL.exec(rawLine.trim().replace(URL_IN_PROSE, "URL"))?.[1];
+      if (name && addresseeOf(callable.resolveAgent(name)))
+        glued.push(rawLine);
       continue;
+    }
     if (line.kind === "unreadable") {
       unreadableOnce(rawLine);
       continue;
@@ -314,9 +321,11 @@ function endingCalls(output, callable) {
       unreadableOnce(rawLine);
       continue;
     }
+    glued.length = 0;
     if (!agents.some((seen) => addresseeName(seen) === addresseeName(agent)))
       agents.push(agent);
   }
+  glued.forEach(unreadableOnce);
   return { agents, humans: calledHumans(output, callable.humans), unreadable };
 }
 function calledHumans(text, humans) {
@@ -413,6 +422,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
