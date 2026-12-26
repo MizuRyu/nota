@@ -478,16 +478,29 @@ enum BodyText {
         let string = text.string as NSString
         for match in linkDetector.matches(in: text.string, range: full) {
             // 「example.com」のような scheme の無い文字列は、入力した URL として扱わない
-            guard let url = match.url, let scheme = url.scheme,
+            guard var url = match.url, let scheme = url.scheme,
                   string.substring(with: match.range).lowercased().hasPrefix(scheme + ":") else { continue }
+            // `~~URL~~` の閉じる記号は URL に使える文字なので、検出した範囲から除く
+            var range = match.range
+            let before = NSRange(location: string.lineRange(for: range).location, length: range.location - string.lineRange(for: range).location)
+            for marker in [InlineStyle.strikethrough.marker, InlineStyle.bold.marker] {
+                let closing = string.range(of: marker, range: range)
+                if closing.location != NSNotFound, string.range(of: marker, range: before).location != NSNotFound {
+                    range.length = closing.location - range.location
+                }
+            }
+            if range != match.range {
+                guard let shortened = URL(string: string.substring(with: range)) else { continue }
+                url = shortened
+            }
             var occupied = false
-            text.enumerateAttributes(in: match.range) { attributes, _, stop in
+            text.enumerateAttributes(in: range) { attributes, _, stop in
                 if attributes[.attachment] != nil || (attributes[.link] != nil && attributes[detectedLink] == nil) {
                     occupied = true
                     stop.pointee = true
                 }
             }
-            if !occupied { detected[match.range] = url }
+            if !occupied { detected[range] = url }
         }
         // 変化が無いときに属性を書き換えると、入力のたびに再レイアウトが発生する
         guard current != detected else { return }
@@ -655,14 +668,29 @@ enum BodyText {
                 mark(NSRange(location: range.location, length: prefix.utf16.count), visible: visible,
                      font: heading.map { BodyFont.boldSystemFont(ofSize: $0) } ?? normal)
             }
-            for match in inlineCode.matches(in: source, range: range) {
+            let codes = inlineCode.matches(in: source, range: range).map(\.range)
+            for style in [InlineStyle.bold, .strikethrough] where line.contains(style.marker) {
+                for span in style.spans(in: source, range: range, outside: codes) {
+                    let inner = style.inner(of: span)
+                    if style == .bold {
+                        text.addAttribute(.font, value: BodyFont.boldSystemFont(ofSize: heading ?? normal.pointSize), range: inner)
+                    } else {
+                        text.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: inner)
+                    }
+                    for marker in [NSRange(location: span.location, length: style.length),
+                                   NSRange(location: NSMaxRange(inner), length: style.length)] {
+                        mark(marker, visible: visible, font: heading.map { BodyFont.boldSystemFont(ofSize: $0) } ?? normal)
+                    }
+                }
+            }
+            for code in codes {
                 // 日本語本文とベースラインが揃うよう等幅フォントを 0.88 倍＋わずかに持ち上げ、角丸ピル背景をカスタム描画する
                 text.addAttributes([
                     .font: inlineCodeFont,
                     .baselineOffset: 0.5,
                     inlineCodeRange: true,
-                ], range: match.range)
-                for index in [match.range.location, NSMaxRange(match.range) - 1] {
+                ], range: code)
+                for index in [code.location, NSMaxRange(code) - 1] {
                     mark(NSRange(location: index, length: 1), visible: visible, font: inlineCodeFont)
                 }
             }
@@ -857,6 +885,160 @@ enum BodyText {
         )
     }
 
+    // MARK: - 選択範囲の書式
+
+    enum InlineStyle: Sendable {
+        case bold, strikethrough, code
+
+        var marker: String {
+            switch self {
+            case .bold: "**"
+            case .strikethrough: "~~"
+            case .code: "`"
+            }
+        }
+
+        var length: Int { marker.utf16.count }
+
+        fileprivate func spans(in string: String, range: NSRange, outside codes: [NSRange]) -> [NSRange] {
+            let pattern = switch self {
+            case .bold: BodyText.bold
+            case .strikethrough: BodyText.strikethrough
+            case .code: BodyText.inlineCode
+            }
+            return pattern.matches(in: string, range: range).map(\.range).filter { span in
+                // 記号がコードの中にあるものは、書式ではなくコードの文字
+                !codes.contains { NSLocationInRange(span.location, $0) || NSLocationInRange(NSMaxRange(span) - 1, $0) }
+            }
+        }
+
+        fileprivate func inner(of span: NSRange) -> NSRange {
+            NSRange(location: span.location + length, length: span.length - 2 * length)
+        }
+    }
+
+    /// 選択範囲に太字・取り消し線・コードを付ける。全体に付いているときは外す。
+    /// 書式は行をまたげないので、行頭の記号を除いた行ごとに付ける。選択が無いときは、カーソルの前後に記号を入れる
+    static func toggleInlineStyle(_ style: InlineStyle, in string: NSString, selection: NSRange) -> TextEditResult {
+        let marker = style.marker, length = style.length
+        var styled: [NSRange] = []
+        var plain: [(segment: NSRange, spans: [NSRange])] = []
+        for line in lines(in: string, selection: selection) {
+            let content = string.substring(with: line)
+            let prefix = knownPrefixUTF16Length(in: content)
+            let target = NSRange(location: line.location + prefix, length: line.length - prefix)
+            let segment = trimmed(selection.length == 0 ? selection : NSIntersectionRange(selection, target), in: string)
+            guard segment.length > 0 || selection.length == 0 else { continue }
+            let codes = style == .code ? [] : inlineCode.matches(in: string as String, range: line).map(\.range)
+            let spans = style.spans(in: string as String, range: line, outside: codes)
+            if let span = spans.first(where: { $0.location <= segment.location && NSMaxRange(segment) <= NSMaxRange($0) }) {
+                styled.append(span)
+            } else {
+                plain.append((segment, spans.filter { NSIntersectionRange($0, segment).length > 0 }))
+            }
+        }
+        if selection.length == 0, let caret = plain.first?.segment {
+            // 続けて 2 回押したときは、入れた記号の組を取り除く
+            let pair = NSRange(location: caret.location - length, length: 2 * length)
+            if pair.location >= 0, NSMaxRange(pair) <= string.length, string.substring(with: pair) == marker + marker {
+                return TextEditResult(replacementRange: pair, replacementText: "", newSelection: NSRange(location: pair.location, length: 0))
+            }
+            return TextEditResult(replacementRange: caret, replacementText: marker + marker,
+                                  newSelection: NSRange(location: caret.location + length, length: 0))
+        }
+        var patches: [TextPatch] = []
+        if plain.isEmpty {
+            for span in styled {
+                patches.append(TextPatch(range: NSRange(location: span.location, length: length), text: ""))
+                patches.append(TextPatch(range: NSRange(location: NSMaxRange(span) - length, length: length), text: ""))
+            }
+        }
+        for (segment, spans) in plain {
+            // 一部に付いているときは、その記号を外側へ広げる。端がそろう記号はそのまま使う
+            let whole = spans.reduce(segment, NSUnionRange)
+            if !spans.contains(where: { $0.location == whole.location }) {
+                patches.append(TextPatch(range: NSRange(location: whole.location, length: 0), text: marker))
+            }
+            if !spans.contains(where: { NSMaxRange($0) == NSMaxRange(whole) }) {
+                patches.append(TextPatch(range: NSRange(location: NSMaxRange(whole), length: 0), text: marker))
+            }
+            for span in spans {
+                if span.location != whole.location {
+                    patches.append(TextPatch(range: NSRange(location: span.location, length: length), text: ""))
+                }
+                if NSMaxRange(span) != NSMaxRange(whole) {
+                    patches.append(TextPatch(range: NSRange(location: NSMaxRange(span) - length, length: length), text: ""))
+                }
+            }
+        }
+        return TextEditResult(patches: patches, newSelection: shifted(selection, by: patches))
+    }
+
+    /// 選択した各行の行頭に `prefix` を付ける。すべての行に付いているときは `removal` にする。
+    /// 番号付きリストは上から 1 ずつ増やす
+    static func toggleLinePrefix(_ prefix: String, removal: String = "", in string: NSString, selection: NSRange) -> TextEditResult {
+        let target = parseListLine(prefix)?.kind
+        func matches(_ line: String) -> Bool {
+            switch (target, parseListLine(line)?.kind) {
+            case (nil, _): line.hasPrefix(prefix)
+            case (.bullet, .bullet), (.ordered, .ordered): true
+            // 完了の切替だけは、未完了の行を対象にする
+            case (.checkbox(let checked), .checkbox(let current)): !checked || current
+            default: false
+            }
+        }
+        let all = lines(in: string, selection: selection)
+        let filled = all.filter { !string.substring(with: $0).trimmingCharacters(in: .whitespaces).isEmpty }
+        let lines = filled.isEmpty ? Array(all.prefix(1)) : filled
+        let removes = lines.allSatisfy { matches(string.substring(with: $0)) }
+        var patches: [TextPatch] = []
+        for (index, line) in lines.enumerated() {
+            let content = string.substring(with: line)
+            let isOrdered = if case .ordered = target { true } else { false }
+            guard removes || isOrdered || !matches(content) else { continue }
+            // リストのインデントは、リストの種類を変えても残す
+            let indent = target == nil ? 0 : parseListLine(content)?.indentUTF16 ?? 0
+            let existing = NSRange(location: line.location + indent, length: knownPrefixUTF16Length(in: content) - indent)
+            let text = removes ? removal : (isOrdered ? "\(index + 1). " : prefix)
+            if string.substring(with: existing) != text { patches.append(TextPatch(range: existing, text: text)) }
+        }
+        return TextEditResult(patches: patches, newSelection: shifted(selection, by: patches))
+    }
+
+    /// 選択範囲にかかる行。行末の改行は含まない
+    private static func lines(in string: NSString, selection: NSRange) -> [NSRange] {
+        var lines: [NSRange] = []
+        var location = selection.location
+        repeat {
+            var start = 0, end = 0, contentsEnd = 0
+            string.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: location, length: 0))
+            lines.append(NSRange(location: start, length: contentsEnd - start))
+            guard end > location else { break }
+            location = end
+        } while location < NSMaxRange(selection)
+        return lines
+    }
+
+    private static func trimmed(_ range: NSRange, in string: NSString) -> NSRange {
+        let blank = CharacterSet.whitespaces
+        var start = range.location, end = NSMaxRange(range)
+        func isBlank(_ index: Int) -> Bool { Unicode.Scalar(string.character(at: index)).map(blank.contains) ?? false }
+        while start < end, isBlank(start) { start += 1 }
+        while end > start, isBlank(end - 1) { end -= 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// 置換の後も同じ文字を選択する。範囲の端に付けた記号は選択に含めない
+    private static func shifted(_ selection: NSRange, by patches: [TextPatch]) -> NSRange {
+        func shift(_ position: Int, _ patches: [TextPatch]) -> Int {
+            patches.reduce(position) { $0 + $1.text.utf16.count - min($1.range.length, position - $1.range.location) }
+        }
+        let start = shift(selection.location, patches.filter { $0.range.location <= selection.location })
+        guard selection.length > 0 else { return NSRange(location: start, length: 0) }
+        let end = shift(NSMaxRange(selection), patches.filter { $0.range.location < NSMaxRange(selection) })
+        return NSRange(location: start, length: max(0, end - start))
+    }
+
     // MARK: - クイックコマンド（; トリガー）
 
     /// カーソル直前のトリガー（例: ";h1"）を検出する。行頭または空白直後のトリガーのみ反応する。
@@ -987,6 +1169,8 @@ enum BodyText {
     }
 
     private static let inlineCode = try! NSRegularExpression(pattern: "`[^`]+`")
+    private static let bold = try! NSRegularExpression(pattern: #"\*\*(?=[^\s*])(.+?)(?<=\S)\*\*"#)
+    private static let strikethrough = try! NSRegularExpression(pattern: #"~~(?=[^\s~])(.+?)(?<=\S)~~"#)
 
     // why: 貼り付けとドラッグの経路は OS と元のアプリで異なるので、OS の text view が挿入した添付から内容を取り出して取り込む
     static func importable(_ attachment: NSTextAttachment) -> (data: Data, typeIdentifier: String)? {

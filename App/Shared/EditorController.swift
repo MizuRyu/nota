@@ -272,6 +272,45 @@ final class EditorController: NSObject {
         return true
     }
 
+    // MARK: - 選択範囲の書式
+
+    /// 本文を編集するショートカットと、選択時のツールバーの操作。編集できないときは false
+    @discardableResult
+    func perform(_ action: AppShortcutAction) -> Bool {
+        guard let textView, textView.isEditable, !isComposing(textView) else { return false }
+        let string = storage(of: textView).string as NSString
+        let selection = currentSelection(in: textView)
+        func inline(_ style: BodyText.InlineStyle) -> BodyText.TextEditResult {
+            // リンクの途中に記号を入れると、リンクが 2 つに分かれる
+            BodyText.toggleInlineStyle(style, in: string, selection: expandedToLinks(selection, in: textView))
+        }
+        func line(_ prefix: String, removal: String = "") -> BodyText.TextEditResult {
+            BodyText.toggleLinePrefix(prefix, removal: removal, in: string, selection: selection)
+        }
+        let edit: BodyText.TextEditResult
+        switch action {
+        case .bold: edit = inline(.bold)
+        case .strikethrough: edit = inline(.strikethrough)
+        case .inlineCode: edit = inline(.code)
+        case .heading1: edit = line("# ")
+        case .heading2: edit = line("## ")
+        case .heading3: edit = line("### ")
+        case .checklist: edit = line("- [ ] ")
+        case .toggleDone: edit = line("- [x] ", removal: "- [ ] ")
+        case .bulletList: edit = line("- ")
+        case .orderedList: edit = line("1. ")
+        case .quote: edit = line("> ")
+        case .extractSelection:
+            guard canExtractSelection(in: textView) else { return false }
+            Task { await extractSelection() }
+            return true
+        case .newNote, .searchNotes, .toggleSidebar, .togglePin, .quickCommand, .label1, .label2, .label3, .clearLabel:
+            return false
+        }
+        if !edit.patches.isEmpty { applyEdit(edit, to: textView) }
+        return true
+    }
+
     // MARK: - リンク
 
     /// 貼り付けた文字列が X のポスト URL なら、名前付きリンクとして挿入して true を返す。
@@ -479,6 +518,13 @@ final class EditorController: NSObject {
     /// 端がリンクの内側なら、リンク全体まで広げる。リンクは原子的で、`Body.extract` も全体を切り出すので、範囲もそろえる
     private func extraction(of range: NSRange, in textView: PlatformTextView) -> (range: NSRange, body: Body, display: Range<Int>) {
         let storage = storage(of: textView)
+        let expanded = expandedToLinks(range, in: textView)
+        return (expanded, BodyText.body(from: storage), BodyText.displayRange(of: expanded, in: storage))
+    }
+
+    private func expandedToLinks(_ range: NSRange, in textView: PlatformTextView) -> NSRange {
+        guard range.length > 0 else { return range }
+        let storage = storage(of: textView)
         var expanded = range
         let whole = NSRange(location: 0, length: storage.length)
         for index in [range.location, NSMaxRange(range) - 1] where index >= 0 && index < storage.length {
@@ -487,7 +533,7 @@ final class EditorController: NSObject {
                 expanded = NSUnionRange(expanded, found)
             }
         }
-        return (expanded, BodyText.body(from: storage), BodyText.displayRange(of: expanded, in: storage))
+        return expanded
     }
 
     /// 選択範囲を新規メモへ移し、元の場所にそのメモへのリンクを残す。
@@ -568,11 +614,12 @@ final class EditorController: NSObject {
               let storage = textView.textStorage else { return }
         storage.beginEditing()
         for patch in ordered where NSMaxRange(patch.range) <= storage.length {
-            storage.replaceCharacters(in: patch.range, with: patch.text)
+            // why: 文字列だけで置換すると直前の文字の属性を引き継ぎ、リンクの直後の記号がリンクの一部になる
+            storage.replaceCharacters(in: patch.range, with: NSAttributedString(string: patch.text, attributes: BodyText.baseAttributes))
         }
         storage.endEditing()
-        let clampedLoc = min(edit.newSelection.location, storage.length)
-        textView.setSelectedRange(NSRange(location: clampedLoc, length: 0))
+        let start = min(edit.newSelection.location, storage.length)
+        textView.setSelectedRange(NSRange(location: start, length: min(edit.newSelection.length, storage.length - start)))
         textView.didChangeText()
         #else
         for patch in ordered where NSMaxRange(patch.range) <= textView.textStorage.length {
@@ -584,8 +631,8 @@ final class EditorController: NSObject {
                 textView.textStorage.replaceCharacters(in: patch.range, with: patch.text)
             }
         }
-        let clampedLoc = min(edit.newSelection.location, textView.textStorage.length)
-        textView.selectedRange = NSRange(location: clampedLoc, length: 0)
+        let start = min(edit.newSelection.location, textView.textStorage.length)
+        textView.selectedRange = NSRange(location: start, length: min(edit.newSelection.length, textView.textStorage.length - start))
         didEdit(textView)
         #endif
     }
