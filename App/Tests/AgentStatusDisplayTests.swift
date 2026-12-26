@@ -14,10 +14,15 @@ struct AgentStatusDisplayTests {
         #expect(Set(AgentStatus.allCases.map(\.color)).count == AgentStatus.allCases.count)
     }
 
-    @Test func sessionLinkOpensOnlyWebURLs() {
-        #expect(sessionURL("https://example.com/s/1") != nil)
-        #expect(sessionURL("file:///etc/passwd") == nil)
-        #expect(sessionURL("not a url") == nil)
+    @Test func sessionLinkOpensExternalURLsWithAHost() {
+        for link in ["https://example.com/s/1", "http://localhost", "t3code://threads/1", "orca://session/abc"] {
+            #expect(sessionURL(link)?.absoluteString == link)
+        }
+        for link in ["file:///etc/passwd", "FILE://host/path", "JavaScript://host/1", "data://host/1",
+                     "about://host/1", "blob://host/1", "NoTa://notes/1", "https:///path", "orca:123",
+                     "t3code:///threads/1", "//example.com", "not a url", ""] {
+            #expect(sessionURL(link) == nil)
+        }
         #expect(sessionURL(nil) == nil)
     }
 }

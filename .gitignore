@@ -3,5 +3,6 @@ decisions.tsv
 .swiftpm/
 .DS_Store
 App/*.xcodeproj/
+App/macOS/Info.plist
 App/build/
 App/Signing.xcconfig

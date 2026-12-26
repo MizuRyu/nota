@@ -49,7 +49,7 @@ final class UIVerificationTests: XCTestCase {
         static let wide = Self(name: "wide", sidebar: 480, size: CGSize(width: 1200, height: 720))
     }
 
-    private func withScreen(_ layout: Layout, dark: Bool = false,
+    private func withScreen(_ layout: Layout, dark: Bool = false, agentLog: String? = nil,
                             verify: (NSView, NSTextView) throws -> Void) async throws {
         let token = UUID().uuidString
         let directory = FileManager.default.temporaryDirectory.appending(path: token)
@@ -69,7 +69,8 @@ final class UIVerificationTests: XCTestCase {
             let identifier = "00000000-0000-4000-8000-00000000000\(index)"
             let note = Note(id: try XCTUnwrap(NoteID(identifier)), body: body,
                             revision: try XCTUnwrap(RevisionID(identifier)), createdAt: date, modifiedAt: date,
-                            isPinned: index == 0, agentFlag: index == 0 ? "label1" : nil)
+                            isPinned: index == 0, agentFlag: index == 0 ? "label1" : nil,
+                            agentLog: index == 1 ? agentLog : nil)
             _ = try await store.applyServer(note, systemFields: Data())
         }
         let library = Library(store: store)
@@ -155,6 +156,17 @@ final class UIVerificationTests: XCTestCase {
                     XCTAssertTrue(sidebar.contains(label.windowRect))
                     XCTAssertLessThanOrEqual(noteTitle.maxX, label.windowRect.minX)
                 }
+            }
+        }
+    }
+
+    func testActivityPanelStartsCollapsedBelowTheEditor() async throws {
+        for layout in [Layout.narrow, .wide] {
+            try await withScreen(layout, agentLog: String(repeating: "- 済：確認\n", count: 20)) { host, editor in
+                let document = try XCTUnwrap(editor.enclosingScrollView).windowRect
+                let height = document.minY - host.windowRect.minY
+                XCTAssertGreaterThan(height, 32)
+                XCTAssertLessThan(height, 80)
             }
         }
     }
