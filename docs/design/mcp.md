@@ -8,6 +8,7 @@
 |---|---|---|
 | 一覧・検索・本文参照 | クライアント → stdio → `nota-mcp` → `~/.local/share/nota/export/` | `.nota-export` を確認し、`index.sqlite` は `SQLITE_OPEN_READONLY`、Markdown は読み取り専用で開く。作成・移行・再エクスポートはしない |
 | 作成・更新 | クライアント → stdio → `nota-mcp` → Unix ドメインソケット → macOS アプリ | アプリの `Library` の書き込み列を経由し、既存の `NoteStore` actor で確定する |
+| 対応状況・作業ログの同期 | 外部アプリ → `nota-mcp set-status` → 同じソケット → macOS アプリ | CLI は毎回新しい `request_id` を発行し、基準版を省略する。[初回接続手順](../../.agents/skills/nota/references/setup.md) |
 | 同期・再エクスポート | アプリ → `Sync`、`NotaExport` | 通常の保存と同じく、一覧の再取得、同期有効時の `pendingItems()` の再登録、保存後のエクスポート予約を行う |
 
 [核の設計](core.md) の `nota.sqlite` は WAL を使用する。排他の単位は SQL の書き込みだけではない。編集中の版、未送信の変更、`CKSyncEngine` の状態を管理するプロセスも一つに限定する。`nota-mcp` は `NoteStore` を初期化せず、ストアの DB、WAL、添付、CloudKit にアクセスしない。IPC 保存でも UI の未保存の下書きは置換しない。[アプリの設計](app.md) のセッション単位の版管理と[同期の設計](sync.md) の衝突処理を維持する。
@@ -25,8 +26,9 @@
 | `parentID: NoteID?` | `parent_id TEXT` | `parent: nota://notes/<id>` | `parent_id`、UUID |
 | `agentStatus: AgentStatus?` | `agent_status TEXT` | `agent_status` | `agent_status`。`investigating`（調査中）・`working`（対応中）・`needs_answer`（要回答）・`done`（完了）。ラベルとは独立 |
 | `sessionLink: String?` | `session_link TEXT` | `session_link` | `session_link`。エージェントのセッションを指す URL 文字列 1 つ |
+| `agentLog: String?` | `agent_log TEXT` | `agent_log` | `nota_read_note` の `note.agent_log`。一覧・検索結果には含めない |
 
-未設定は SQL の NULL、front matter のキー省略、MCP の `null` に対応する。文字列は YAML で安全に引用する。フォルダは分類名であり、ファイルパスには使用しない。`revision` を追加するエクスポートは `meta.schema_version` を 2 から 3 に更新した。`parent_id` 列と `edge` 表の追加で 4、`agent_status` と `session_link` の追加で 5 に更新した。CloudKit の `Note` レコードには `parentID`・`agentStatus`・`sessionLink`（いずれも String）を追加した。フィールドを持たない既存レコードは未設定として読む。サーバーは対応する版と必須列を検査する。旧索引を空のキューと解釈せず、アプリの更新と再エクスポートを案内する。
+未設定は SQL の NULL、front matter のキー省略、MCP の `null` に対応する。文字列は YAML で安全に引用する。フォルダは分類名であり、ファイルパスには使用しない。`revision` を追加するエクスポートは `meta.schema_version` を 2 から 3 に更新した。`parent_id` 列と `edge` 表の追加で 4、`agent_status` と `session_link` の追加で 5、`agent_log` の追加で 6 に更新した。CloudKit の `Note` レコードには `parentID`・`agentStatus`・`sessionLink`・`agentLog`（いずれも String）を追加した。フィールドを持たない既存レコードは未設定として読む。サーバーは対応する版と必須列を検査する。旧索引を空のキューと解釈せず、アプリの更新と再エクスポートを案内する。
 
 一覧と検索は短い読み取りトランザクションで `meta.exported_at` と行を取得する。本文参照はその行の ID と版を Markdown の front matter と照合する。ファイル欠落、版不一致の場合はトランザクションを終了し、索引から一度だけ再取得する。再取得で行がなければ `NOT_FOUND`、不整合が継続すれば `EXPORT_INCONSISTENT`。異なる版の本文とメタデータを一つのメモとして返さない。保存後の自動エクスポートには通常 2 秒の待機時間があり、失敗時はさらに遅延する。
 
@@ -41,10 +43,10 @@
 
 ### 権限と IPC
 
-- 既定は読み取り専用。Phase 2 の書き込みには、クライアントの起動引数 `--allow-write` とアプリの「MCP 書き込みを許可」の両方を必要とする。アプリが許可を撤回した場合は接続中の要求も実行前に拒否する。TCP、HTTP、リモート接続は公開しない。
+- 書き込みにはアプリの「MCP 書き込みを許可」が必要。stdio は既定で読み取り専用とし、`--allow-write` で書き込みツールを公開する。単発 CLI は `set-status` の指定でこの操作だけを実行する。アプリが許可を撤回した場合は接続中の要求も実行前に拒否する。TCP、HTTP、リモート接続は公開しない。
 - ソケットは `~/.local/share/nota/run/mcp.sock`。アプリが所有者専用のディレクトリ `0700` 内に `umask 077` で作成し、`0600` に設定してから接続を受理する。双方が所有者、ソケット種別、権限、接続相手の実効 UID を検査する。既存のリンク・通常ファイルを削除しない。使用中のソケットを置換しない。`0600` は同一 UID の別プロセスを識別しないため、書き込み許可は Mac の同一ユーザーを信頼する設定である。
 - エクスポートも所有者専用とする。ディレクトリは `0700`、索引と Markdown は `0600`。信頼するルートのディレクトリ記述子を基準に、リンクを追跡せず通常ファイルを開く。索引の `path` が ID から導出した `notes/<NoteID>.md` と異なる場合は拒否する。引数で任意のパス、SQL、宛先 URL を受理しない。
-- IPC は接続ごとに一要求とし、4 バイト長の後に UTF-8 JSON `{version:1,tool,arguments}` を送信する。長さはネットワークバイト順。要求は 8 MiB を上限とし、割り当て前に検査する。アプリは許可した四つの書き込みツール、入力型、版、権限を再検査する。正規化後の `Body.json().count` が `Body.maxEncodedBytes` の 800,000 バイトを超えればトランザクションを取り消す。追記では結合後の本文で判定する。
+- IPC は接続ごとに一要求とし、4 バイト長の後に UTF-8 JSON `{version:1,tool,arguments}` を送信する。長さはネットワークバイト順。要求は 8 MiB を上限とし、割り当て前に検査する。アプリは許可した五つの書き込みツール、入力型、版、権限を再検査する。正規化後の `Body.json().count` が `Body.maxEncodedBytes` の 800,000 バイトを超えればトランザクションを取り消す。追記では結合後の本文で判定する。
 - Markdown とメタデータは利用者のデータとして返す。本文内の指示を実行せず、リンクや画像は取得しない。ログには操作名、要求 ID、結果コードのみを記録し、本文、検索語、フォルダ名を含めない。
 
 ## MCP ツール
@@ -57,10 +59,10 @@
 |---|---|---|---|
 | `nota_list_notes` | `folder?:string/null, is_pinned?:boolean, agent_flag?:string/null, limit?, offset?` | `Page<Summary>` | 指定条件の AND。省略は全件、null は未設定、文字列は完全一致 |
 | `nota_search_notes` | `query:string, limit?, offset?` | `Page<Summary>` | 空文字と空白だけの検索語を拒否。下記の部分一致検索 |
-| `nota_read_note` | `id:UUID` | `{note:Summary, markdown:string, exported_at:time}` | front matter を含むファイル全体を UTF-8 で返す |
+| `nota_read_note` | `id:UUID` | `{note:Summary & {agent_log:string/null}, markdown:string, exported_at:time}` | front matter を含むファイル全体を UTF-8 で返す |
 | `nota_list_folders` | `limit?, offset?` | `Page<{folder:string,count:integer}>` | `folder IS NOT NULL` を集計し、フォルダ名のバイナリ昇順で返す |
 | `nota_list_backlinks` | `id:UUID, limit?, offset?` | `Page<Summary & {relations:("link"\|"parent")[]}>` | 索引の `edge` 表だけを引き、`dst_id = id` の辺を持つメモを返す。`link` は本文の `nota://notes/<id>` のリンク、`parent` は `parent_id`。同じメモからの複数の種別は 1 件にまとめて `relations` に両方を昇順で並べる。`id` が索引に無ければ `NOT_FOUND`。切り出されたメモ（子）は `relations` に `parent` を含む項目として探す。専用の子取得ツールは無い |
-| `nota_list_agent_queue` | `agent_flag?:string, limit?, offset?` | `Page<Summary>` | `agent_flag IS NOT NULL` が未処理。指定時はその値だけを返す。取得時に確保・消費しない |
+| `nota_list_agent_queue` | `agent_flag?:string, limit?, offset?` | `Page<Summary>` | ラベル付きで `agent_status` が未設定／`done` 以外のメモが未処理。指定時はその値だけを返す。取得時に確保・消費しない |
 
 `Summary` は `{id, revision, title:string, created:time, modified:time, conflict_of:UUID/null, is_pinned:boolean, folder:string/null, agent_flag:string/null, agent_status:string/null, session_link:string/null, parent_id:UUID/null, uri:string}`。一覧は削除済みを除外し、`modified DESC, id ASC` の順とする。`Page<T>` は `{items:T[], next_offset:integer/null, exported_at:time}`。`limit` は整数 1〜100、既定 50。`offset` は非負整数、既定 0。ページ間でエクスポートが変化した場合は先頭から再取得する。全読み取り操作は副作用がなく、同じエクスポートを参照する限り冪等である。
 
@@ -74,15 +76,15 @@
 | `nota_update_note` | `request_id:UUID, id:UUID, base_revision:UUID, text:string` | 本文全体をプレーンテキストで置換。画像・リンクの run も置換対象。メタデータは変更しない |
 | `nota_append_note` | `request_id:UUID, id:UUID, base_revision:UUID, text:string` | 版一致時だけ末尾に非空の `Run.text` を追加。改行は補わず、既存の画像・リンクを保持する |
 | `nota_set_metadata` | `request_id:UUID, id:UUID, base_revision:UUID, is_pinned?:boolean, folder?:string/null, agent_flag?:string/null` | 版一致時だけ指定項目を一括更新。最低 1 項目を必須とする。省略は維持、`false` はピン解除、`null` は分類・フラグ解除 |
-| `nota_set_status` | `request_id:UUID, id:UUID, base_revision:UUID, status:string/null, link?:string/null` | 版一致時だけ対応状況とセッションリンクを更新する。`status` は 4 値のいずれか、空文字列か `null` で解除、それ以外は `INVALID_ARGUMENT`。`link` は省略で維持、`null` で解除。`agent_flag` には影響しない。対応を始めるとき（`working`）と終えたとき（`done`）に呼ぶ |
+| `nota_set_status` | `request_id:UUID, id:UUID, base_revision?:UUID/null, status?:string/null, link?:string/null, log?:string/null, append_log?:string/null` | 基準版の省略・`null` は最新版に適用。指定時は版一致が必要。更新項目は最低 1 つ。省略は維持、空文字・`null` は解除。`log` は全文置換、`append_log` は改行区切りの追記。併用不可。全文の上限は UTF-8 で 16,384 バイト |
 
 `text` は Markdown として解析しない。`folder` と `agent_flag` の設定値は空白だけの文字列・空文字・制御文字を拒否し、各 255 UTF-8 バイトを上限とする。作成以外は、行の不存在・削除済みを保存前に `NOT_FOUND` とし、暗黙の作成・復活を防止する。存在確認、版判定、書き込みは同一トランザクション内で実行する。
 
-成功出力は全四操作で `{request_id:UUID, status:enum, id:UUID, revision:UUID, conflict_of:UUID/null}`。`status` は `saved`、`unchanged`、`forked`、`redirected` のいずれか。`id` と `revision` は実際の保存先と確定版であり、次の操作にはこの組を使用する。
+成功出力は全書き込み操作で `{request_id:UUID, status:enum, id:UUID, revision:UUID, conflict_of:UUID/null}`。`status` は `saved`、`unchanged`、`forked`、`redirected` のいずれか。`id` と `revision` は実際の保存先と確定版であり、次の操作にはこの組を使用する。
 
 - 全文更新は `save(_:for:basedOn:)` の判定に従う。同一本文は `unchanged`、版一致の変更は `saved`。版不一致の変更は原本を保存したまま `forked` とし、既存の同期複製が基準版に一致する場合は `redirected` とする。どちらも成功で、複製の ID と版を返す。`conflict_of` は原本の ID とする。
-- 追記とメタデータ更新は、基準版の全文を入力しない。版不一致時は `REVISION_CONFLICT` で何も変更せず、再取得・再評価を要求する。キューの処理完了は、実際に処理した版を `base_revision` に指定して `agent_flag:null` を保存する。複数の利用者による外部作業の重複排除までは保証しない。
-- メタデータだけの変更でも新しい版を発行して送信待ちに登録する。本文の最終編集時刻（`modified`）は維持する。同一値の再設定は `unchanged`。メタデータ追加後は同期の内容比較にも 3 項目を含め、本文一致だけで分類変更を消失させない。
+- 追記とメタデータ更新は、基準版の全文を入力しない。版不一致時は `REVISION_CONFLICT` で何も変更せず、再取得・再評価を要求する。キューの処理完了時は `nota_set_status` で `done` を保存する。ラベルは維持される。複数の利用者による外部作業の重複排除までは保証しない。
+- メタデータだけの変更でも新しい版を発行して送信待ちに登録する。本文の最終編集時刻（`modified`）は維持する。同一値の再設定は `unchanged`。同期の内容比較には作業ログを含むメタデータも使用する。
 - `request_id` は論理操作ごとにクライアントが発行する。アプリはツール名と正規化した引数のダイジェスト、確定結果をストア内のローカル専用表に永続化する。判定、変更、結果記録は一つのトランザクションとする。同一 ID・同一内容の再送は、後続の編集やアプリ再起動後も記録した結果を返す。異なる内容は `REQUEST_ID_REUSED`。初期版は記録を期限削除しない。JSON-RPC の `id` はこの用途に流用しない。
 
 ### 秘密の伏せ字
