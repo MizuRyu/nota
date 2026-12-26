@@ -263,6 +263,23 @@ enum AppShortcutAction: String, CaseIterable, Identifiable, Codable, Sendable {
     case label2
     case label3
     case clearLabel
+    case bold
+    case strikethrough
+    case inlineCode
+    case heading1
+    case heading2
+    case heading3
+    case checklist
+    case toggleDone
+    case bulletList
+    case orderedList
+    case quote
+    case extractSelection
+
+    /// 本文の書式を変える操作。編集画面にフォーカスがある間だけ働き、メニューの同じキー（`⌘X` など）より優先する
+    static let editing: [Self] = [.bold, .strikethrough, .inlineCode, .heading1, .heading2, .heading3, .checklist, .toggleDone,
+                                  .bulletList, .orderedList, .quote, .extractSelection]
+    static let general = allCases.filter { !editing.contains($0) }
 
     var id: String { rawValue }
 
@@ -277,10 +294,23 @@ enum AppShortcutAction: String, CaseIterable, Identifiable, Codable, Sendable {
         case .label2: "ラベル 2 を切替"
         case .label3: "ラベル 3 を切替"
         case .clearLabel: "ラベルを解除"
+        case .bold: "太字"
+        case .strikethrough: "取り消し線"
+        case .inlineCode: "コード"
+        case .heading1: "見出し 1"
+        case .heading2: "見出し 2"
+        case .heading3: "見出し 3"
+        case .checklist: "チェックリスト"
+        case .toggleDone: "完了タスク切替"
+        case .bulletList: "箇条書き"
+        case .orderedList: "番号付きリスト"
+        case .quote: "引用"
+        case .extractSelection: "選択範囲を新規メモへ切り出す"
         }
     }
 
-    var defaultBinding: ShortcutBinding {
+    /// nil は、初期設定ではキーを割り当てない操作
+    var defaultBinding: ShortcutBinding? {
         switch self {
         case .newNote: ShortcutBinding(key: "n", command: true)
         case .searchNotes: ShortcutBinding(key: "f", command: true)
@@ -291,6 +321,16 @@ enum AppShortcutAction: String, CaseIterable, Identifiable, Codable, Sendable {
         case .label2: ShortcutBinding(key: "2", command: true, option: true)
         case .label3: ShortcutBinding(key: "3", command: true, option: true)
         case .clearLabel: ShortcutBinding(key: "0", command: true, option: true)
+        case .bold: ShortcutBinding(key: "b", command: true, shift: true)
+        case .strikethrough: ShortcutBinding(key: "x", command: true, shift: true)
+        case .inlineCode: ShortcutBinding(key: "e", command: true)
+        case .heading1: ShortcutBinding(key: "1", command: true, control: true)
+        case .heading2: ShortcutBinding(key: "2", command: true, control: true)
+        case .heading3: ShortcutBinding(key: "3", command: true, control: true)
+        case .checklist: ShortcutBinding(key: "l", command: true, shift: true)
+        case .toggleDone: ShortcutBinding(key: "u", command: true, shift: true)
+        case .extractSelection: ShortcutBinding(key: "e", command: true, shift: true)
+        case .bulletList, .orderedList, .quote: nil
         }
     }
 }
@@ -332,6 +372,16 @@ struct ShortcutBinding: Codable, Hashable, Sendable {
         result += key.uppercased()
         return result
     }
+
+    #if os(macOS)
+    /// `⇧⌘8` のように Shift で文字が変わるキーは、変わる前と後のどちらの文字で登録していても一致させる
+    func matches(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        return flags.contains(.command) == command && flags.contains(.shift) == shift
+            && flags.contains(.option) == option && flags.contains(.control) == control
+            && [event.charactersIgnoringModifiers, event.characters(byApplyingModifiers: [])].contains { $0?.lowercased() == key }
+    }
+    #endif
 
     var swiftUIKey: KeyEquivalent? {
         guard let ch = key.first else { return nil }
@@ -391,6 +441,7 @@ final class AppSettings {
     static let commandTriggerKey = "nota.commandTrigger"
     static let quickCommandsKey = "nota.quickCommands"
     static let shortcutsKey = "nota.shortcuts"
+    static let editingShortcutsKey = "nota.editingShortcuts"
     static let mcpAllowWriteKey = "nota.mcpAllowWrite"
     static let mcpBinaryPathKey = "nota.mcpBinaryPath"
 
@@ -511,8 +562,13 @@ final class AppSettings {
 
     private(set) var shortcuts: [AppShortcutAction: ShortcutBinding] {
         didSet {
-            guard oldValue != shortcuts, let data = try? JSONEncoder().encode(shortcuts) else { return }
-            persist(data, forKey: Self.shortcutsKey, sync: true)
+            guard oldValue != shortcuts else { return }
+            // why: 書式の操作を知らない版は、知らない操作を含む辞書を読めず全体を初期設定に戻す。キーを分けて、その版の設定を守る
+            for (key, actions) in [(Self.shortcutsKey, AppShortcutAction.general), (Self.editingShortcutsKey, AppShortcutAction.editing)] {
+                let part = shortcuts.filter { actions.contains($0.key) }
+                guard part != oldValue.filter({ actions.contains($0.key) }), let data = try? JSONEncoder().encode(part) else { continue }
+                persist(data, forKey: key, sync: true)
+            }
         }
     }
 
@@ -542,7 +598,15 @@ final class AppSettings {
     }
 
     static var defaultShortcuts: [AppShortcutAction: ShortcutBinding] {
-        Dictionary(uniqueKeysWithValues: AppShortcutAction.allCases.map { ($0, $0.defaultBinding) })
+        Dictionary(uniqueKeysWithValues: AppShortcutAction.allCases.compactMap { action in action.defaultBinding.map { (action, $0) } })
+    }
+
+    /// 保存していない側は初期設定にする。初期設定のキーが、変更済みのキーと重なるときは割り当てない
+    private static func mergedShortcuts(general: [AppShortcutAction: ShortcutBinding]?,
+                                        editing: [AppShortcutAction: ShortcutBinding]?) -> [AppShortcutAction: ShortcutBinding] {
+        let general = general ?? defaultShortcuts.filter { AppShortcutAction.general.contains($0.key) && editing?.values.contains($0.value) != true }
+        let editing = editing ?? defaultShortcuts.filter { AppShortcutAction.editing.contains($0.key) }
+        return general.merging(editing.filter { !general.values.contains($0.value) }) { current, _ in current }
     }
 
     var mcpAllowWrite: Bool {
@@ -629,7 +693,8 @@ final class AppSettings {
         self.defaults = defaults
         let localLabels = AutomationLabel.decode(defaults.data(forKey: Self.labelsKey)) ?? AutomationLabel.presets
         let localCommands = Self.decodeCommands(defaults.data(forKey: Self.quickCommandsKey)) ?? QuickCommand.defaults
-        let localShortcuts = Self.decodeShortcuts(defaults.data(forKey: Self.shortcutsKey)) ?? Self.defaultShortcuts
+        let localShortcuts = Self.decodeShortcuts(defaults.data(forKey: Self.shortcutsKey))
+        let localEditingShortcuts = Self.decodeShortcuts(defaults.data(forKey: Self.editingShortcutsKey))
         self.mcpAllowWrite = defaults.bool(forKey: Self.mcpAllowWriteKey)
         self.mcpBinaryPath = defaults.string(forKey: Self.mcpBinaryPathKey) ?? Self.defaultMCPBinaryPath
         #if NOTA_CLOUDKIT
@@ -671,12 +736,12 @@ final class AppSettings {
         } else {
             self.quickCommands = localCommands
         }
-        if let data = cloud.data(forKey: Self.shortcutsKey), let decoded = Self.decodeShortcuts(data) {
-            self.shortcuts = decoded
-            defaults.set(data, forKey: Self.shortcutsKey)
-        } else {
-            self.shortcuts = localShortcuts
+        for key in [Self.shortcutsKey, Self.editingShortcutsKey] {
+            if let data = cloud.data(forKey: key), Self.decodeShortcuts(data) != nil { defaults.set(data, forKey: key) }
         }
+        self.shortcuts = Self.mergedShortcuts(
+            general: Self.decodeShortcuts(cloud.data(forKey: Self.shortcutsKey)) ?? localShortcuts,
+            editing: Self.decodeShortcuts(cloud.data(forKey: Self.editingShortcutsKey)) ?? localEditingShortcuts)
         self.observer = NotificationCenter.default.addObserver(
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
             object: cloud,
@@ -689,7 +754,7 @@ final class AppSettings {
         #else
         self.automationLabels = localLabels
         self.quickCommands = localCommands
-        self.shortcuts = localShortcuts
+        self.shortcuts = Self.mergedShortcuts(general: localShortcuts, editing: localEditingShortcuts)
         let raw = defaults.string(forKey: Self.dateFormatKey)
         self.dateFormat = raw.flatMap(DateDisplayFormat.init(rawValue:)) ?? .relative
         let startRaw = defaults.string(forKey: Self.startStyleKey)
@@ -768,7 +833,9 @@ final class AppSettings {
         }
         if let labels = AutomationLabel.decode(cloudStore?.data(forKey: Self.labelsKey)) { automationLabels = labels }
         if let commands = Self.decodeCommands(cloudStore?.data(forKey: Self.quickCommandsKey)) { quickCommands = commands }
-        if let decoded = Self.decodeShortcuts(cloudStore?.data(forKey: Self.shortcutsKey)) { shortcuts = decoded }
+        shortcuts = Self.mergedShortcuts(
+            general: Self.decodeShortcuts(cloudStore?.data(forKey: Self.shortcutsKey)) ?? shortcuts.filter { AppShortcutAction.general.contains($0.key) },
+            editing: Self.decodeShortcuts(cloudStore?.data(forKey: Self.editingShortcutsKey)) ?? shortcuts.filter { AppShortcutAction.editing.contains($0.key) })
     }
     #endif
 }
@@ -1191,30 +1258,18 @@ private struct ShortcutsSettingsTab: View {
 
     var body: some View {
         Form {
+            Section("アプリの操作") {
+                ForEach(AppShortcutAction.general, content: row)
+            }
             Section {
-                ForEach(AppShortcutAction.allCases) { action in
-                    HStack {
-                        Text(actionTitle(for: action))
-                        Spacer()
-                        ShortcutRecorderRow(
-                            binding: settings.binding(for: action),
-                            isRecording: recordingAction == action,
-                            onToggleRecording: {
-                                if recordingAction == action {
-                                    stopRecording()
-                                } else {
-                                    startRecording(for: action)
-                                }
-                            },
-                            onClear: {
-                                if recordingAction == action { stopRecording() }
-                                settings.setShortcut(nil, for: action)
-                            }
-                        )
-                    }
-                }
+                ForEach(AppShortcutAction.editing, content: row)
             } header: {
-                Text("キーボードショートカット")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("本文の書式")
+                    Text("本文の編集中に使えます。`⌘X` などの標準のキーを登録すると、本文では登録した操作を優先します。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } footer: {
                 HStack {
                     Text("ボタンをクリックして修飾キー（⌘ / ⌥ / ⌃）とキーを押すと登録できます。Esc でキャンセルします。")
@@ -1231,6 +1286,28 @@ private struct ShortcutsSettingsTab: View {
         }
         .formStyle(.grouped)
         .onDisappear { stopRecording() }
+    }
+
+    private func row(for action: AppShortcutAction) -> some View {
+        HStack {
+            Text(actionTitle(for: action))
+            Spacer()
+            ShortcutRecorderRow(
+                binding: settings.binding(for: action),
+                isRecording: recordingAction == action,
+                onToggleRecording: {
+                    if recordingAction == action {
+                        stopRecording()
+                    } else {
+                        startRecording(for: action)
+                    }
+                },
+                onClear: {
+                    if recordingAction == action { stopRecording() }
+                    settings.setShortcut(nil, for: action)
+                }
+            )
+        }
     }
 
     private func startRecording(for action: AppShortcutAction) {
@@ -1295,6 +1372,8 @@ private struct ShortcutRecorderRow: View {
     let isRecording: Bool
     let onToggleRecording: () -> Void
     let onClear: () -> Void
+    @State private var isHovered = false
+    @State private var isClearHovered = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -1306,18 +1385,20 @@ private struct ShortcutRecorderRow: View {
                     .padding(.vertical, 4)
                     .frame(minWidth: 88)
                     .background(
-                        isRecording ? Color.notaAmber : Color.primary.opacity(0.08),
+                        isRecording ? Color.notaAmber : Color.primary.opacity(isHovered ? 0.18 : 0.08),
                         in: RoundedRectangle(cornerRadius: 6)
                     )
             }
             .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
 
             if binding != nil && !isRecording {
                 Button(action: onClear) {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isClearHovered ? .primary : .secondary)
                 }
                 .buttonStyle(.plain)
+                .onHover { isClearHovered = $0 }
                 .help("ショートカットを解除")
             }
         }
@@ -1380,13 +1461,12 @@ private struct MCPSettingsTab: View {
             }
 
             Section {
-                snippetRow(name: "AI エージェント接続用プロンプト", text: settings.mcpAgentPrompt)
-            } header: {
-                Text("そのまま貼り付けられる接続指示書")
-            } footer: {
-                Text("お使いの AI エージェントにそのまま貼り付けると、現在のパスと権限設定で Nota MCP を接続できます。")
+                Text("以下をそのまま AI エージェントに入力すると、セットアップが完了します。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                snippetRow(name: "AI エージェント接続用プロンプト", text: settings.mcpAgentPrompt)
+            } header: {
+                Text("そのまま貼り付け")
             }
         }
         .formStyle(.grouped)

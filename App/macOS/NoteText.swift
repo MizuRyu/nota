@@ -208,7 +208,7 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
     override func resignFirstResponder() -> Bool {
         let accepted = super.resignFirstResponder()
         if accepted {
-            hideExtractButton()
+            hideSelectionToolbar()
             Task { @MainActor in
                 // ポップオーバー表示直後にフォーカスを戻した場合は閉じない
                 guard self.window?.firstResponder !== self else { return }
@@ -267,7 +267,7 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
             case #selector(moveDown(_:)):
                 if controller.moveQuickCommandSelection(delta: 1) { return }
             case #selector(cancelOperation(_:)):
-                if hideExtractButton() { return }
+                if hideSelectionToolbar() { return }
                 if controller.dismissQuickCommand() { return }
             default:
                 break
@@ -305,58 +305,96 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
                 return
             }
         }
-        hideExtractButton()
+        hideSelectionToolbar()
         // why: super.mouseDown はマウスを離すまで戻らない。選択が確定してから出す（キーボード選択では mouseDown を通らないので出ない）
         super.mouseDown(with: event)
-        if event.modifierFlags.intersection(.control).isEmpty { showExtractButton() }
+        if event.modifierFlags.intersection(.control).isEmpty { showSelectionToolbar() }
     }
 
-    // MARK: - 選択直後の「切り出す」ボタン
+    // MARK: - 選択直後のツールバー
 
-    /// 選択範囲の末尾の行の下に出す小さなボタン。選択を変える操作・スクロール・Esc・フォーカス喪失で消える
-    private(set) var extractButton: NSButton?
+    /// 選択範囲の右下に出すツールバー。選択を変える操作・スクロール・Esc・フォーカス喪失で消える
+    private(set) var selectionToolbar: SelectionToolbar?
 
-    func showExtractButton() {
-        hideExtractButton()
+    func showSelectionToolbar() {
+        hideSelectionToolbar()
         guard let controller = delegate as? EditorController, controller.canExtractSelection(in: self),
               let layoutManager, let textContainer else { return }
         let range = selectedRange()
-        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: NSMaxRange(range) - 1, length: 1),
-                                              actualCharacterRange: nil)
-        let line = layoutManager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
-        let end = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
-        let button = NSButton(title: "切り出す", target: self, action: #selector(extractFromButton(_:)))
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = .preferredFont(forTextStyle: .caption1)
-        button.refusesFirstResponder = true
-        button.setAccessibilityIdentifier("extract-selection-button")
-        button.sizeToFit()
-        let origin = textContainerOrigin
-        // 選択に重ならないよう、末尾の行の下に置く。横は画面内に収める
-        let x = min(max(origin.x + end.maxX - button.frame.width, 8), max(bounds.width - button.frame.width - 8, 8))
-        button.setFrameOrigin(NSPoint(x: x, y: origin.y + line.maxY + 4))
-        addSubview(button)
-        extractButton = button
+        let string = string as NSString
+        // 行末の改行は幅が本文の右端まであるので、その手前の文字に合わせる
+        var last = NSMaxRange(range) - 1
+        while last > range.location, Unicode.Scalar(string.character(at: last)).map(CharacterSet.newlines.contains) == true { last -= 1 }
+        func rects(at index: Int) -> (line: NSRect, character: NSRect) {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
+            let origin = textContainerOrigin
+            return (layoutManager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).offsetBy(dx: origin.x, dy: origin.y),
+                    layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer).offsetBy(dx: origin.x, dy: origin.y))
+        }
+        let toolbar = SelectionToolbar(settings: controller.settings) { [weak self] action in
+            guard let self else { return }
+            hideSelectionToolbar()
+            (delegate as? EditorController)?.perform(action)
+            if action != .extractSelection { showSelectionToolbar() }
+        }
+        toolbar.setFrameSize(toolbar.fittingSize)
+        let size = toolbar.frame.size, visible = visibleRect
+        let end = rects(at: last)
+        let x = max(visible.minX + 8, min(end.character.maxX, visible.maxX - size.width - 8))
+        var y = end.line.maxY + 6
+        // 下に入らないときは、選択範囲の上に出す。上にも入らないときは、画面の下端に合わせる
+        if y + size.height > visible.maxY {
+            let above = rects(at: range.location).line.minY - size.height - 6
+            y = above >= visible.minY ? above : max(visible.minY, visible.maxY - size.height - 8)
+        }
+        toolbar.setFrameOrigin(NSPoint(x: x, y: y))
+        addSubview(toolbar)
+        selectionToolbar = toolbar
     }
 
     @discardableResult
-    func hideExtractButton() -> Bool {
-        guard let button = extractButton else { return false }
-        button.removeFromSuperview()
-        extractButton = nil
+    func hideSelectionToolbar() -> Bool {
+        guard let toolbar = selectionToolbar else { return false }
+        toolbar.removeFromSuperview()
+        selectionToolbar = nil
         return true
     }
 
-    @objc private func extractFromButton(_ sender: Any?) {
-        hideExtractButton()
-        guard let controller = delegate as? EditorController else { return }
-        Task { await controller.extractSelection() }
+    // why: NSTextView は子の view の上でも文字用のカーソルにする
+    override func mouseMoved(with event: NSEvent) {
+        if isOverToolbar(event) { NSCursor.arrow.set() } else { super.mouseMoved(with: event) }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if isOverToolbar(event) { NSCursor.arrow.set() } else { super.cursorUpdate(with: event) }
+    }
+
+    private func isOverToolbar(_ event: NSEvent) -> Bool {
+        selectionToolbar?.frame.contains(convert(event.locationInWindow, from: nil)) == true
+    }
+
+    // MARK: - 書式のショートカット
+
+    // why: メニューより先に呼ばれるので、「カット」などの標準のキーに登録した操作も本文では優先できる
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        performEditingShortcut(event) || super.performKeyEquivalent(with: event)
+    }
+
+    // why: ⌥ だけを付けたキーは performKeyEquivalent に届かない
+    override func keyDown(with event: NSEvent) {
+        if !performEditingShortcut(event) { super.keyDown(with: event) }
+    }
+
+    private func performEditingShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, window?.firstResponder === self, let controller = delegate as? EditorController,
+              let action = AppShortcutAction.editing.first(where: { controller.settings?.binding(for: $0)?.matches(event) == true })
+        else { return false }
+        return controller.perform(action)
     }
 
     // why: 文字入力・選択解除・キーボードでの選択変更は、どれも選択範囲の更新を通る
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        hideExtractButton()
+        hideSelectionToolbar()
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
     }
 
@@ -369,7 +407,7 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
     }
 
     @objc private func scrolled(_ notification: Notification) {
-        hideExtractButton()
+        hideSelectionToolbar()
     }
 
     func imageCharacterIndex(at point: NSPoint) -> Int? {
@@ -599,6 +637,105 @@ final class BodyTextView: NSTextView, NSPopoverDelegate {
             return super.readSelection(from: board, type: .string)
         }
         return super.readSelection(from: board, type: type)
+    }
+}
+
+/// 選択範囲の書式と切り出しのツールバー
+final class SelectionToolbar: NSView {
+    private let perform: (AppShortcutAction) -> Void
+
+    init(settings: AppSettings?, perform: @escaping (AppShortcutAction) -> Void) {
+        self.perform = perform
+        super.init(frame: .zero)
+        func button(_ action: AppShortcutAction, symbol: String, title: String? = nil) -> NSButton {
+            let button = SelectionToolbarButton(title: title ?? "", target: self, action: #selector(press(_:)))
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: action.title)?
+                .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+            button.imagePosition = title == nil ? .imageOnly : .imageLeading
+            button.imageHugsTitle = true
+            button.font = .systemFont(ofSize: 13)
+            button.isBordered = false
+            button.contentTintColor = .labelColor
+            // why: フォーカスが移ると本文の選択が終わり、ツールバーも消える
+            button.refusesFirstResponder = true
+            button.toolTip = [action.title, settings?.binding(for: action)?.displayString].compactMap { $0 }.joined(separator: "  ")
+            button.identifier = NSUserInterfaceItemIdentifier(action.rawValue)
+            button.setAccessibilityIdentifier("selection-\(action.rawValue)")
+            button.setAccessibilityLabel(action.title)
+            button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            button.widthAnchor.constraint(equalToConstant: title == nil ? 32 : button.intrinsicContentSize.width + 16).isActive = true
+            return button
+        }
+        let formats = NSStackView(views: [
+            button(.bold, symbol: "bold"),
+            button(.strikethrough, symbol: "strikethrough"),
+            button(.inlineCode, symbol: "chevron.left.forwardslash.chevron.right"),
+            button(.checklist, symbol: "checklist"),
+            button(.bulletList, symbol: "list.bullet"),
+            button(.quote, symbol: "text.quote"),
+        ])
+        formats.spacing = 2
+        let separator = NSBox()
+        separator.boxType = .separator
+        let stack = NSStackView(views: [formats, separator, button(.extractSelection, symbol: "arrow.up.right.square", title: "新規メモへ切り出す")])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 6), stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6), stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+        ])
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 10
+        shadow.shadowOffset = NSSize(width: 0, height: -3)
+        shadow.shadowColor = .shadowColor.withAlphaComponent(0.3)
+        wantsLayer = true
+        self.shadow = shadow
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func press(_ sender: NSButton) {
+        guard let action = sender.identifier.flatMap({ AppShortcutAction(rawValue: $0.rawValue) }) else { return }
+        perform(action)
+    }
+
+    // why: 後ろの本文が透けると読めないので、不透明に塗る
+    override func draw(_ dirtyRect: NSRect) {
+        let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        NSColor.windowBackgroundColor.setFill()
+        card.fill()
+        NSColor.labelColor.withAlphaComponent(0.06).setFill()
+        card.fill()
+        NSColor.separatorColor.setStroke()
+        card.stroke()
+    }
+
+    // why: ボタンの隙間のクリックが本文に届くと、選択が消える
+    override func mouseDown(with event: NSEvent) {}
+}
+
+/// ホバー中に背景を付けるボタン。why: 枠をホバー時だけ出す標準の様式は、文字とアイコンを薄い色で描く
+private final class SelectionToolbarButton: NSButton {
+    private var isHovered = false { didSet { needsDisplay = true } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isHovered {
+            NSColor.labelColor.withAlphaComponent(0.12).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        }
+        super.draw(dirtyRect)
     }
 }
 

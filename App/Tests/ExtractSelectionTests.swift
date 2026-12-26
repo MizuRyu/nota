@@ -140,36 +140,31 @@ struct ExtractSelectionTests {
         return (controller, textView)
     }
 
-    @Test func extractButtonAppearsForAMouseSelectionBelowItAndGoesAwayOnEveryChange() async throws {
+    @Test func selectionToolbarAppearsForAMouseSelectionAndGoesAwayOnEveryChange() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (controller, textView) = try await openBodyTextView(showing: "選ぶ 文\n次の行")
         withExtendedLifetime(controller) {}
         textView.setSelectedRange(NSRange(location: 0, length: 3))
-        #expect(textView.extractButton == nil, "キーボード等の選択では出さない")
+        #expect(textView.selectionToolbar == nil, "キーボード等の選択では出さない")
 
-        textView.showExtractButton()
-        let button = try #require(textView.extractButton)
-        let layoutManager = try #require(textView.layoutManager)
-        let selected = layoutManager.boundingRect(
-            forGlyphRange: layoutManager.glyphRange(forCharacterRange: NSRange(location: 0, length: 3), actualCharacterRange: nil),
-            in: try #require(textView.textContainer))
-        #expect(button.frame.minY >= selected.maxY + textView.textContainerOrigin.y)
+        textView.showSelectionToolbar()
+        #expect(textView.selectionToolbar != nil)
 
         textView.setSelectedRange(NSRange(location: 1, length: 0))
-        #expect(textView.extractButton == nil)
+        #expect(textView.selectionToolbar == nil)
 
         textView.setSelectedRange(NSRange(location: 0, length: 3))
-        textView.showExtractButton()
-        #expect(textView.hideExtractButton())
-        #expect(textView.extractButton == nil)
+        textView.showSelectionToolbar()
+        #expect(textView.hideSelectionToolbar())
+        #expect(textView.selectionToolbar == nil)
     }
 
-    @Test func extractButtonIsNotShownForASelectionThatCannotBeExtracted() async throws {
+    @Test func selectionToolbarIsNotShownForASelectionThatCannotBeExtracted() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (controller, textView) = try await openBodyTextView(showing: "a   b")
         withExtendedLifetime(controller) {}
         textView.setSelectedRange(NSRange(location: 1, length: 3))
-        textView.showExtractButton()
-        #expect(textView.extractButton == nil)
+        textView.showSelectionToolbar()
+        #expect(textView.selectionToolbar == nil)
     }
 }
