@@ -231,7 +231,11 @@ final class Library {
 
     /// 開始した書き込みがすべて完了するまで待つ
     func written() async {
-        await writing?.value
+        // why: 画像の取り込み中に本文の保存が列に追加される。取り込みだけを待つと保存前の版を読み得る
+        while let pending = writing {
+            await pending.value
+            if writing == pending { return }
+        }
     }
 
     func note(_ id: NoteID) async -> Note? {
