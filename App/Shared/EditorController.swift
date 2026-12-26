@@ -180,9 +180,10 @@ final class EditorController: NSObject {
         defer { styling = false }
         let storage = storage(of: textView)
         // why: 取り消しや削除で再び `[別名](URL)` の形になった文字列を、ユーザーの意図に反して変換し直さない
-        let grew = storage.length > lastLength
+        let undoing = textView.undoManager.map { $0.isUndoing || $0.isRedoing } ?? false
+        if storage.length > lastLength, !undoing { convertMarkdownLink(in: storage, textView: textView) }
+        // why: 変換で縮んだ後の長さを基準にする。変換前の長さが残ると、続けて貼った短いリンクを増加と見なさない
         lastLength = storage.length
-        if grew { convertMarkdownLink(in: storage, textView: textView) }
         let selection = selection(in: textView)
         activeLines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
         BodyText.update(storage) {
@@ -376,8 +377,13 @@ final class EditorController: NSObject {
               let link = LinkText.markdownLink(String(line[open.lowerBound...])) else { return }
         let start = lineStart + (String(line[..<open.lowerBound]) as NSString).length
         let linked = BodyText.linkString(text: link.text, url: link.url)
-        storage.replaceCharacters(in: NSRange(location: start, length: caret.location - start), with: linked)
-        setSelection(NSRange(location: start + linked.length, length: 0), in: textView)
+        #if os(macOS)
+        // why: 取り消しの記録を通さずに置換すると、記録の範囲が本文とずれ、取り消しとやり直しが例外で失敗する。
+        // 閉じ括弧の打鍵がまとめ中の入力の記録に入る前に変換を記録してもずれるので、入力の記録を確定してから置換する
+        textView.breakUndoCoalescing()
+        #endif
+        replace(NSRange(location: start, length: caret.location - start), with: linked,
+                selection: NSRange(location: start + linked.length, length: 0), in: textView)
     }
 
     private func shifted(_ selection: NSRange, replacing range: NSRange, withLength length: Int) -> NSRange {
