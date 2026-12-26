@@ -287,4 +287,57 @@ struct ExtractSelectionTests {
         #expect(textView.selectedRange() == (textView.string as NSString).range(of: "前 短 後"))
         withExtendedLifetime(window) {}
     }
+
+    @Test func undoOfAnExtractionRestoresTheParentAndKeepsTheChild() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory)
+        let before = Body([.text("前 選ぶ 後")])
+        let (controller, textView, window, undo) = try await openUndoableEditor(showing: before, in: store)
+        let storage = try #require(textView.textStorage)
+        textView.setSelectedRange(NSRange(location: 2, length: 2))
+
+        undo.beginUndoGrouping()
+        await controller.extractSelection()
+        undo.endUndoGrouping()
+        let linked = BodyText.body(from: storage)
+        let child = try #require(linked.runs.lazy.compactMap { run -> NoteID? in
+            if case .link(_, let url) = run { NoteLink.noteID(from: url) } else { nil }
+        }.first)
+
+        undo.undo()
+        #expect(BodyText.body(from: storage) == before, "リンクを残さず、切り出す前の本文に戻る")
+        #expect(controller.session.shown == before, "取り消した後の本文を下書きにする")
+        #expect(await controller.library.note(child)?.body == Body([.text("選ぶ")]), "子メモは残る")
+        undo.redo()
+        #expect(BodyText.body(from: storage) == linked)
+        #expect(controller.session.shown == linked)
+        withExtendedLifetime(window) {}
+    }
+
+    @Test(arguments: [("選ぶ 文", 2, 1), ("   ", 3, 0)])
+    func contextMenuOffersExtractionOnlyForAnExtractableSelection(text: String, length: Int, count: Int) async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (controller, textView) = try await openBodyTextView(showing: text)
+        textView.setSelectedRange(NSRange(location: 0, length: length))
+        for _ in 0..<2 {
+            // 投稿しない合成の右クリック。クリック位置が選択の外なら、NSTextView はその位置の単語を選択してからメニューを作る
+            let click = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            let titles = textView.menu(for: click)?.items.map(\.title) ?? []
+            #expect(titles.filter { $0 == "新規メモへ切り出す" }.count == count, "右クリックのたびに項目が増えない")
+        }
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func escapeHidesTheSelectionToolbarAndKeepsTheSelection() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (controller, textView) = try await openBodyTextView(showing: "選ぶ 文")
+        textView.setSelectedRange(NSRange(location: 0, length: 2))
+        textView.showSelectionToolbar()
+        #expect(textView.selectionToolbar != nil)
+        textView.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(textView.selectionToolbar == nil)
+        #expect(textView.selectedRange() == NSRange(location: 0, length: 2))
+        withExtendedLifetime(controller) {}
+    }
 }
