@@ -133,6 +133,23 @@ struct MCPReaderTests {
         #expect((list["items"] as? [[String: Any]])?.allSatisfy { $0["parent_id"] != nil } == true)
     }
 
+    @Test("nota_read_note の Markdown の本文は、字下げの行の先頭の空白が文字参照のままで、索引の本文と一致しない")
+    func indentedMarkdownKeepsCharacterReference() async throws {
+        let original = "段落\n\n    字下げ"
+        let (_, note) = try await exported(original)
+
+        let read = try content(call("nota_read_note", ["id": note.id.description]))
+        let markdown = body(of: try #require(read["markdown"] as? String))
+        let indexed = try workspace.query("SELECT body FROM note WHERE id = ?", note.id.description).first?.first
+
+        #expect(markdown == "段落\n\n&#32;   字下げ")
+        #expect(indexed == original)
+        // 読み手が文字参照を復号せずに nota_update_note の text へ渡すと、`&#32;` が文字のまま保存される。復号を誰が担うかは判断待ち
+        withKnownIssue("Markdown の文字参照を、MCP の応答と読み手のどちらで復号するかが未決定") {
+            #expect(markdown == indexed)
+        }
+    }
+
     @Test func readAndListIncludeStatusAndLink() async throws {
         let (store, note) = try await exported()
         try await store.updateMetadata(for: note.id, agentStatus: .some(.needsAnswer), sessionLink: .some("https://example.com/s/1"))
@@ -167,6 +184,73 @@ struct MCPReaderTests {
             #expect(items.compactMap { $0["id"] as? String } == [queued.description])
             #expect(items.first?["agent_log"] == nil)
         }
+    }
+
+    /// 1 ページ目と 2 ページ目の間に書き出しを変える操作
+    enum ChangeBetweenPages: CaseIterable, Sendable {
+        case none, updateUnread, insert, deleteRead, processQueue
+    }
+
+    /// offset でたどると、ページの間の書き出しで並びがずれて重複・欠落が起きる。
+    /// 設計の契約どおり exported_at が変わるので、利用者は変化を検知して先頭から取り直せば各メモを 1 回ずつ得る
+    @Test(arguments: ChangeBetweenPages.allCases)
+    func offsetPagesAcrossAnExportShiftButExportedAtChanges(change: ChangeBetweenPages) async throws {
+        let store = try workspace.open()
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        var oldestFirst: [NoteID] = []
+        for i in 0..<6 {
+            let id = NoteID()
+            _ = try await store.save(text("合成 \(i)"), for: id, basedOn: nil, at: base + Double(i))
+            try await store.updateMetadata(for: id, agentFlag: .some("label1"))
+            oldestFirst.append(id)
+        }
+        _ = try await workspace.export(from: store)
+        let newestFirst = Array(oldestFirst.reversed())
+        let tool = change == .processQueue ? "nota_list_agent_queue" : "nota_list_notes"
+
+        func walk(afterFirstPage: () async throws -> Void) async throws -> (ids: [String], exportedAt: [String]) {
+            var ids: [String] = [], exportedAt: [String] = []
+            var offset: Int? = 0
+            while let current = offset {
+                let page = try content(call(tool, ["limit": 2, "offset": current]))
+                ids += try #require(page["items"] as? [[String: Any]]).compactMap { $0["id"] as? String }
+                exportedAt.append(try #require(page["exported_at"] as? String))
+                offset = page["next_offset"] as? Int
+                if exportedAt.count == 1 { try await afterFirstPage() }
+            }
+            return (ids, exportedAt)
+        }
+
+        let start = Set(newestFirst.map(\.description))
+        let walked = try await walk {
+            switch change {
+            case .none: return
+            case .updateUnread:
+                let oldest = try #require(try await store.note(oldestFirst[0]))
+                _ = try await store.save(text("更新"), for: oldest.id, basedOn: oldest.revision, at: base + 100)
+            case .insert: _ = try await store.save(text("追加"), for: NoteID(), basedOn: nil, at: base + 100)
+            case .deleteRead: try await store.delete(newestFirst[0])
+            case .processQueue:
+                for id in newestFirst.prefix(2) { try await store.updateMetadata(for: id, agentFlag: .some(nil)) }
+            }
+            _ = try await workspace.export(from: store)
+        }
+        let restarted = try await walk {}
+        let end = Set(restarted.ids)
+
+        let duplicates = walked.ids.count - Set(walked.ids).count
+        let omissions = start.intersection(end).subtracting(walked.ids).count
+        let expected: (duplicates: Int, omissions: Int) = switch change {
+        case .none: (0, 0)
+        case .updateUnread: (1, 1)
+        case .insert: (1, 0)
+        case .deleteRead: (0, 1)
+        case .processQueue: (0, 2)
+        }
+        #expect(duplicates == expected.duplicates && omissions == expected.omissions)
+        #expect(Set(walked.exportedAt).count == (change == .none ? 1 : 2))
+        #expect(restarted.ids.count == end.count && Set(restarted.exportedAt).count == 1)
+        if change == .none { #expect(walked.ids == newestFirst.map(\.description)) }
     }
 
     @Test func largeOffsetReturnsAnEmptyPage() async throws {

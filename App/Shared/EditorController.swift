@@ -109,18 +109,46 @@ final class EditorController: NSObject {
             if title != shown { changes.append((range, title)) }
         }
         guard !changes.isEmpty else { return }
+        replaceLinkTitles(changes, in: textView)
+    }
+
+    /// changes は位置の昇順で、重ならない。差し替えは入力ではないので、取り消しとやり直しも含めて保存しない
+    private func replaceLinkTitles(_ changes: [(range: NSRange, title: String)], in textView: PlatformTextView) {
+        let storage = storage(of: textView)
         styling = true
         defer { styling = false }
         var selected = currentSelection(in: textView)
+        var restore: [(range: NSRange, title: String)] = []
+        var delta = 0
         storage.beginEditing()
-        for change in changes.reversed() {
-            let attributes = storage.attributes(at: change.range.location, effectiveRange: nil)
-            storage.replaceCharacters(in: change.range, with: NSAttributedString(string: change.title, attributes: attributes))
-            let delta = change.title.utf16.count - change.range.length
-            if selected.location >= NSMaxRange(change.range) { selected.location += delta }
+        for change in changes {
+            let range = NSRange(location: change.range.location + delta, length: change.range.length)
+            let shown = (storage.string as NSString).substring(with: range)
+            let attributes = storage.attributes(at: range.location, effectiveRange: nil)
+            storage.replaceCharacters(in: range, with: NSAttributedString(string: change.title, attributes: attributes))
+            let length = change.title.utf16.count
+            let start = moved(selected.location, replacing: range, withLength: length)
+            selected = NSRange(location: start, length: moved(NSMaxRange(selected), replacing: range, withLength: length) - start)
+            restore.append((NSRange(location: range.location, length: length), shown))
+            delta += length - range.length
         }
         storage.endEditing()
+        // why: 差し替えで縮んだ長さを基準にしないと、続けて貼った Markdown リンクを入力の増加と見なさない
+        lastLength = storage.length
         textView.selectedRange = selected
+        #if os(macOS)
+        // why: NSTextView の記録を通すと、取り消しとやり直しが通常の編集として保存する。
+        // 記録を通さずに置換するだけでは、記録の範囲が本文とずれ、取り消しが入力と別の文字を消す
+        textView.undoManager?.registerUndo(withTarget: self) { [weak textView] controller in
+            guard let textView else { return }
+            controller.replaceLinkTitles(restore, in: textView)
+        }
+        #endif
+    }
+
+    /// 置換より後の位置は同じ文字へ、置換の中の位置は置換後の文字列の中へ動かす
+    private func moved(_ position: Int, replacing range: NSRange, withLength length: Int) -> Int {
+        position >= NSMaxRange(range) ? position + length - range.length : min(position, range.location + length)
     }
 
     private func observeLinkTargets() {
@@ -180,9 +208,10 @@ final class EditorController: NSObject {
         defer { styling = false }
         let storage = storage(of: textView)
         // why: 取り消しや削除で再び `[別名](URL)` の形になった文字列を、ユーザーの意図に反して変換し直さない
-        let grew = storage.length > lastLength
+        let undoing = textView.undoManager.map { $0.isUndoing || $0.isRedoing } ?? false
+        if storage.length > lastLength, !undoing { convertMarkdownLink(in: storage, textView: textView) }
+        // why: 変換で縮んだ後の長さを基準にする。変換前の長さが残ると、続けて貼った短いリンクを増加と見なさない
         lastLength = storage.length
-        if grew { convertMarkdownLink(in: storage, textView: textView) }
         let selection = selection(in: textView)
         activeLines = BodyText.selectedLines(in: storage.string as NSString, selection: selection)
         BodyText.update(storage) {
@@ -376,8 +405,13 @@ final class EditorController: NSObject {
               let link = LinkText.markdownLink(String(line[open.lowerBound...])) else { return }
         let start = lineStart + (String(line[..<open.lowerBound]) as NSString).length
         let linked = BodyText.linkString(text: link.text, url: link.url)
-        storage.replaceCharacters(in: NSRange(location: start, length: caret.location - start), with: linked)
-        setSelection(NSRange(location: start + linked.length, length: 0), in: textView)
+        #if os(macOS)
+        // why: 取り消しの記録を通さずに置換すると、記録の範囲が本文とずれ、取り消しとやり直しが例外で失敗する。
+        // 閉じ括弧の打鍵がまとめ中の入力の記録に入る前に変換を記録してもずれるので、入力の記録を確定してから置換する
+        textView.breakUndoCoalescing()
+        #endif
+        replace(NSRange(location: start, length: caret.location - start), with: linked,
+                selection: NSRange(location: start + linked.length, length: 0), in: textView)
     }
 
     private func shifted(_ selection: NSRange, replacing range: NSRange, withLength length: Int) -> NSRange {
