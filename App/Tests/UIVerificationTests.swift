@@ -224,12 +224,14 @@ final class UIVerificationTests: XCTestCase {
     func testWindowSnapshots() async throws {
         for layout in [Layout.narrow, .standard] {
             for dark in [false, true] {
-                try await withScreen(layout, dark: dark) { host, _ in
+                try await withScreen(layout, dark: dark) { host, editor in
                     let url = snapshotURL(layout, dark: dark)
                     for scroll in host.descendants(NSScrollView.self) {
                         scroll.scrollerStyle = .overlay
                     }
                     host.layoutSubtreeIfNeeded()
+                    // why: 初回レイアウトで挿入位置に追従したスクロール量は一定しない。比較する範囲を本文の先頭に揃える
+                    editor.scroll(.zero)
                     host.window?.displayIfNeeded()
                     let chevron = try host.marker(.chevron).windowRect
                     // PNG rows run from the top. AppKit window coordinates run from the bottom.
