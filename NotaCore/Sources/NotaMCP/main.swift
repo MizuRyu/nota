@@ -804,7 +804,7 @@ private func handleRequest(_ request: [String: Any], reader: ExportReader, allow
                 ],
                 "serverInfo": [
                     "name": "nota-mcp",
-                    "version": "0.1.0",
+                    "version": "0.2.0",
                 ],
             ],
         ])
