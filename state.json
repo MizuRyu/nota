@@ -1,0 +1,1901 @@
+{
+  "schemaVersion": 1,
+  "repo": "MizuRyu/nota",
+  "fullReadAt": "2026-12-27T09:45:48.700Z",
+  "truncated": [],
+  "issues": [
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-13T08:21:15Z"
+      },
+      "number": 2,
+      "title": "Atomaton 初回疎通確認（claude-code provider）",
+      "labels": [],
+      "updatedAt": "2026-12-13T08:21:33Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "atomaton",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-15T10:42:24Z"
+      },
+      "number": 3,
+      "title": "画像ペースト時のパフォーマンス改善",
+      "labels": [],
+      "updatedAt": "2026-12-15T10:42:40Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-15T10:42:26Z"
+      },
+      "number": 4,
+      "title": "画像選択時、別のウィンドウで画像を開くのではなく、アプリケーションの中でダイアログ表示できるようにしたい",
+      "labels": [],
+      "updatedAt": "2026-12-15T10:42:46Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 6,
+      "title": "スレッドのD&Dペースト",
+      "labels": [],
+      "updatedAt": "2026-12-14T06:42:40Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 11,
+      "title": "選択範囲を新しいメモに切り出し、元の場所に参照リンクを残す",
+      "labels": [
+        "atomaton/in-progress"
+      ],
+      "updatedAt": "2026-12-27T09:45:18Z",
+      "state": "OPEN",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "atomaton",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 12,
+      "title": "エージェントが対応状況とセッションのリンクをメモに書き戻す",
+      "labels": [
+        "atomaton/waiting-for-person"
+      ],
+      "updatedAt": "2026-12-15T18:02:05Z",
+      "state": "OPEN",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "atomaton",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 13,
+      "title": "メモに対応状況とセッションリンクを持たせる(モデル・ストア・CloudKit・エクスポート・MCP)",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-14T13:49:20Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 12,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-15T17:41:19Z"
+      },
+      "number": 14,
+      "title": "対応状況をメモ一覧の行とメモ上部に表示する(編集 UI なし)",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-15T17:41:42Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 12,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 16,
+      "title": "設計書 docs/design/extract.md を追加する（選択範囲の切り出し）",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-14T13:49:25Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 11,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 17,
+      "title": "コア: Note.parentID・parent_id 列と移行・Body.extract・リンクタイトル解決",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-14T10:42:39Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 11,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 18,
+      "title": "同期: CKRecord に parentID を追加する",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-15T10:44:11Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 11,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 19,
+      "title": "書き出し・MCP: edge テーブル・parent_id・nota_list_backlinks",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-14T14:03:44Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 11,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 20,
+      "title": "アプリ UI: 切り出しコマンド・リンク描画/クリック・親へ戻る・一覧表示",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-15T12:08:23Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "atomaton",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 11,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 21,
+      "title": "mac での動作確認（切り出し一式）",
+      "labels": [
+        "atomaton/sub-issue"
+      ],
+      "updatedAt": "2026-12-14T06:29:34Z",
+      "state": "OPEN",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 11,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-15T17:41:22Z"
+      },
+      "number": 27,
+      "title": "X の URL 貼り付け時に本文冒頭のリンク付きテキストへ自動変換する",
+      "labels": [],
+      "updatedAt": "2026-12-15T17:41:34Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "atomaton",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 28,
+      "title": "X URL・Markdown リンクの解析と oEmbed 取得の純粋ロジックを追加する",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-14T13:49:30Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 27,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 29,
+      "title": "貼り付けの自動リンク化と別名編集を編集画面へ配線する",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-15T10:44:19Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 27,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-15T11:57:20Z"
+      },
+      "number": 31,
+      "title": "UI (A): 切り出しコマンドと実行（QuickCommand・EditorController・; トリガー・右クリック）",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-15T11:57:31Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "agent": "atomaton",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 20,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-15T11:57:22Z"
+      },
+      "number": 32,
+      "title": "UI (B): リンク描画/クリック・親へ戻るボタン・一覧の親表示",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-15T11:57:33Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 20,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-15T17:41:25Z"
+      },
+      "number": 40,
+      "title": "atomaton-check fails with ENOENT on .github/atomaton-runtime/defaults.yaml for PR #39",
+      "labels": [],
+      "updatedAt": "2026-12-15T17:41:41Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "agent": "atomaton",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 46,
+      "title": "選択直後に「新規メモへ切り出す」ボタンを出す",
+      "labels": [
+        "atomaton/waiting-for-person"
+      ],
+      "updatedAt": "2026-12-15T18:43:22Z",
+      "state": "OPEN",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:08Z"
+      },
+      "number": 49,
+      "title": "Restore the local changes v0.44.1 overwrote",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:08Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-16T12:30:12Z"
+      },
+      "number": 51,
+      "title": "対応状況を人が UI から設定・変更できるようにする",
+      "labels": [],
+      "updatedAt": "2026-12-16T12:30:35Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-16T14:21:26Z"
+      },
+      "number": 54,
+      "title": "設計：トークンらしい文字列を、エージェントが読む経路で自動的に伏せる",
+      "labels": [],
+      "updatedAt": "2026-12-16T14:21:27Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 55,
+      "title": "エージェントが読む書き出しで、秘密らしい文字列を自動で伏せる",
+      "labels": [],
+      "updatedAt": "2026-12-19T13:03:43Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "atomaton",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 56,
+      "title": "秘密検出・伏せ字化の共通実装を NotaModel に追加する",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-19T12:29:06Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 55,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:10Z"
+      },
+      "number": 59,
+      "title": "Restore the local changes v0.45.1 overwrote",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:11Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:12Z"
+      },
+      "number": 61,
+      "title": "Restore the local changes v0.45.2 overwrote",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:13Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:15Z"
+      },
+      "number": 63,
+      "title": "Restore the local changes v0.45.3 overwrote",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:15Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:17Z"
+      },
+      "number": 65,
+      "title": "Restore the local changes v0.45.5 overwrote",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:18Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:19Z"
+      },
+      "number": 67,
+      "title": "Restore the local changes v0.45.6 overwrote",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:20Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:26Z"
+      },
+      "number": 69,
+      "title": "Restore the local changes v0.45.8 overwrote",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:26Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 70,
+      "title": "書き出しの Markdown 本文と索引（title・body・note_fts）を伏せ字入りにする",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-19T12:42:13Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 55,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 71,
+      "title": "エージェントの書き戻し（update・append・create）で伏せ字を元の値に戻す",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-19T13:03:42Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 55,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 72,
+      "title": "MCP のツール説明に伏せ字の意味を書き、mcp.md と feature.md に反映する",
+      "labels": [
+        "atomaton/sub-issue",
+        "atomaton/launched"
+      ],
+      "updatedAt": "2026-12-19T12:40:41Z",
+      "state": "CLOSED",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "readAt": "2026-12-27T09:45:48.700Z",
+      "parentNumber": 55,
+      "parentReadAt": "2026-12-27T09:45:48.700Z"
+    }
+  ],
+  "prs": [
+    {
+      "lastHumanComment": null,
+      "number": 1,
+      "title": "Take Atomaton v0.41.0 onto this tree",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-13T04:11:21Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 5,
+      "title": "画像ペースト時の保存待ちを省き、取り込み区間を計測する (#3)",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-13T15:14:26Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        3
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 7,
+      "title": "macOS: 画像プレビューをウィンドウ内オーバーレイで表示",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-13T15:15:53Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        4
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-14T06:37:17Z"
+      },
+      "number": 8,
+      "title": "メモ一覧の行ドラッグで参照リンクを plain text として渡す",
+      "state": "CLOSED",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [],
+      "updatedAt": "2026-12-14T06:37:29Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "agent": "reviewer",
+      "issues": [
+        6
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 9,
+      "title": "Take Atomaton v0.42.0 onto this tree",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-13T19:52:43Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 10,
+      "title": "画像の JPEG 化と縮小、同期の計測、添付の先行送信 (#3)",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-14T04:29:40Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        3
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-14T10:36:03Z"
+      },
+      "number": 15,
+      "title": "メモに対応状況とセッションリンクを持たせる(モデル・ストア・CloudKit・エクスポート・MCP)",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-14T13:47:39Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "engineer",
+      "issues": [
+        13
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 22,
+      "title": "docs: 選択範囲の切り出しの設計書 extract.md を追加",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-14T13:47:39Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "issues": [
+        16
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-14T10:36:05Z"
+      },
+      "number": 23,
+      "title": "コア: Note.parentID・parent_id 列と移行・Body.extract・リンクタイトル解決",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-14T10:43:13Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        17
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 24,
+      "title": "macOSのメモ行のドラッグが始まらない問題を直す",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-14T06:42:40Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [
+        6
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-15T10:42:50Z"
+      },
+      "number": 25,
+      "title": "Take Atomaton v0.42.1 onto this tree",
+      "state": "CLOSED",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [],
+      "updatedAt": "2026-12-15T10:42:51Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 26,
+      "title": "docs(readme): READMEを簡潔化し開発動機と同期要件を整理する",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-14T10:55:27Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 30,
+      "title": "X URL・Markdown リンク解析と oEmbed 取得ロジックを追加",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-14T13:47:54Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "issues": [
+        28
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-15T10:42:17Z"
+      },
+      "number": 33,
+      "title": "対応状況をメモ一覧の行とメモ上部に表示する(編集 UI なし)",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-15T12:07:11Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "issues": [
+        14
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 34,
+      "title": "貼り付けの自動リンク化と別名編集を編集画面へ配線する",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-15T10:42:19Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "issues": [
+        29
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 35,
+      "title": "書き出し・MCP: edge テーブル・parent_id・nota_list_backlinks",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-14T14:12:41Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        19
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 36,
+      "title": "同期: CKRecord に parentID を追加する",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-15T10:42:11Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "issues": [
+        18
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 37,
+      "title": "Take Atomaton v0.44.0 onto this tree",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [],
+      "updatedAt": "2026-12-15T10:42:45Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 38,
+      "title": "ci: atomaton-check と重複する旧 ci.yml を削除する",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-15T10:53:37Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 39,
+      "title": "X の URL 貼り付け時にリンク付きテキストへ自動変換する",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-15T11:51:26Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        27
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 41,
+      "title": "UI (B): リンク描画/クリック・親へ戻るボタン・一覧の親表示",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [],
+      "updatedAt": "2026-12-15T11:00:41Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        32
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 42,
+      "title": "UI (A): 選択範囲の切り出しコマンドと実行",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [],
+      "updatedAt": "2026-12-15T11:01:30Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        31
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 43,
+      "title": "アプリ UI: 切り出しコマンド・リンク描画/クリック・親へ戻る・一覧表示",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-15T12:07:07Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        20
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 44,
+      "title": "選択範囲を新しいメモに切り出し、参照リンクを残す (#11)",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-15T17:46:34Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "issues": [
+        11
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 45,
+      "title": "エージェントが対応状況とセッションリンクをメモに書き戻す (#12)",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-15T18:00:48Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        12
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 47,
+      "title": "選択直後に「新規メモへ切り出す」入口を出す（macOS ボタン / iOS 編集メニュー）",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-15T18:42:09Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        46
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:27:06Z"
+      },
+      "number": 48,
+      "title": "Take Atomaton v0.44.1 onto this tree",
+      "state": "CLOSED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:27:30Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "reviewer",
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 50,
+      "title": "feat(app): 対応状況を状態ごとの文字色で表示する",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-16T05:17:12Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 52,
+      "title": "対応状況を人が UI から設定・変更・解除できるようにする",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-16T12:27:39Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        51
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 53,
+      "title": "fix(app): ラベルと対応状況のメニュー項目を項目ごとの色で表示する",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-16T12:42:52Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:35Z"
+      },
+      "number": 57,
+      "title": "秘密検出・伏せ字化の共通実装 SecretRedactor を NotaModel に追加",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:27:21Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [
+        {
+          "login": "MizuRyu",
+          "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+        }
+      ],
+      "agent": "reviewer",
+      "issues": [
+        56
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:22:54Z"
+      },
+      "number": 58,
+      "title": "Take Atomaton v0.45.1 onto this tree",
+      "state": "CLOSED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:10Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "reviewer",
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:22:57Z"
+      },
+      "number": 60,
+      "title": "Take Atomaton v0.45.2 onto this tree",
+      "state": "CLOSED",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:11Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "reviewer",
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:00Z"
+      },
+      "number": 62,
+      "title": "Take Atomaton v0.45.3 onto this tree",
+      "state": "CLOSED",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:15Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "reviewer",
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:02Z"
+      },
+      "number": 64,
+      "title": "Take Atomaton v0.45.5 onto this tree",
+      "state": "CLOSED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:19Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "reviewer",
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": {
+        "login": "MizuRyu",
+        "at": "2026-12-19T12:23:05Z"
+      },
+      "number": 66,
+      "title": "Take Atomaton v0.45.6 onto this tree",
+      "state": "CLOSED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:28Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "reviewer",
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 68,
+      "title": "Take Atomaton v0.45.8 onto this tree",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:23:10Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "agent": "reviewer",
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 73,
+      "title": "MCP のツール説明と文書に伏せ字の意味を書く",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:39:05Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        72
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 74,
+      "title": "エージェントの書き戻しで伏せ字を元の値に戻す",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:40:24Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        71
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 75,
+      "title": "書き出しの Markdown 本文と索引を伏せ字入りにする",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:40:40Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        70
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 76,
+      "title": "エージェントが読む書き出しで、秘密らしい文字列を自動で伏せる",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T13:02:51Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "agent": "reviewer",
+      "issues": [
+        55
+      ],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 77,
+      "title": "fix(export): 伏せ字の番号をメモ自身の本文で振り、リンクの表示名と索引の残存から秘密を除く",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-19T12:51:20Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 78,
+      "title": "fix(app): 上下キーでのスクロールの飛びを止め、広い画面で本文を中央に置く",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-23T08:39:23Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 79,
+      "title": "feat(app): 選択時のツールバーと本文の書式のショートカットを加える",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-26T06:19:11Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 80,
+      "title": "Take Atomaton v0.45.48 onto this tree",
+      "state": "CLOSED",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [],
+      "updatedAt": "2026-12-27T03:42:00Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 81,
+      "title": "fix: リンク変換後の取り消しでの異常終了と、書き出しの字下げの誤りを直す",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-26T20:57:54Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 82,
+      "title": "feat: 対応状況と作業ログを編集中も同期し、編集画面から外部セッションを開けるようにする",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-26T20:57:45Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 83,
+      "title": "Take Atomaton v0.45.50 onto this tree",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-27T03:42:12Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 84,
+      "title": "Take Atomaton v0.45.51 onto this tree",
+      "state": "OPEN",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [],
+      "updatedAt": "2026-12-27T00:47:03Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 85,
+      "title": "docs(readme): 紹介動画を追加し README を製品ページの型に刷新する",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-27T03:54:33Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    },
+    {
+      "lastHumanComment": null,
+      "number": 86,
+      "title": "chore: v0.2.0 リリースに向けてアプリと nota-mcp のバージョンを上げる",
+      "state": "MERGED",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-27T04:12:57Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "issues": [],
+      "readAt": "2026-12-27T09:45:48.700Z"
+    }
+  ]
+}
