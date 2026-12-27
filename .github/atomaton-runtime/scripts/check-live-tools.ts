@@ -8,7 +8,6 @@ import { tmpdir } from "os";
 import { join as join2 } from "path";
 
 // src/domain/machinery/effective-tools.ts
-var CORE_TOOL_PREFIX = "atoma_builtin__";
 var CORE_TOOLS = ["load_skill"];
 var EXACT_TOOL_SETS = [
   {
@@ -18,12 +17,12 @@ var EXACT_TOOL_SETS = [
   },
   {
     server: "atomaton_env",
-    tools: ["reload_environment", "request_close_issue"],
-    promise: "atomaton_env is the atomaton server with `launch_sub_agent` withheld, so an engineer can rebuild " + "its environment, conclude its own issue, and cannot dispatch another agent."
+    tools: ["reload_environment"],
+    promise: "atomaton_env is the atomaton server with `launch_sub_agent` withheld, so an engineer can rebuild " + "its environment and cannot dispatch another agent."
   }
 ];
 function serverContributed(advertised) {
-  return advertised.filter((name) => !name.startsWith(CORE_TOOL_PREFIX) && !CORE_TOOLS.includes(name));
+  return advertised.filter((name) => !CORE_TOOLS.includes(name));
 }
 function compareToolSet(expected, advertised) {
   const seen = new Set(serverContributed(advertised));
@@ -177,6 +176,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
@@ -4170,6 +4170,13 @@ ${Bun.YAML.stringify(composed, null, 2)}
 function readModelsConfig(path) {
   return parseModelsConfig(readFileSync(path, "utf8"), path);
 }
+var MODELS_MISSING_MESSAGE = ".github/atomaton/models.yaml is missing. Atomaton reads it to choose the provider and model of every agent and delegate, and runs nothing without it. Copy .github/atomaton/models.yaml from the release archive (atomaton-delivery.zip) of the version you are installing, or write one; see .github/atomaton/README.md.";
+function readProjectModels(atomatonDir) {
+  const file = join(atomatonDir, "models.yaml");
+  if (!existsSync(file))
+    throw new ModelsConfigError(file, [MODELS_MISSING_MESSAGE]);
+  return { config: readModelsConfig(file), file };
+}
 function readDefinitions(atomatonDir) {
   const found = [];
   const agentsDir = join(atomatonDir, "agent-definitions");
@@ -4191,10 +4198,6 @@ function readDefinitions(atomatonDir) {
   }
   return found;
 }
-function modelsProblemsOf(atomatonDir) {
-  const definitions = readDefinitions(atomatonDir);
-  return definitionProblems(readModelsConfig(join(atomatonDir, "models.yaml")), definitions);
-}
 function writeComposedDefinitions(definitions, config, outDir, pick) {
   mkdirSync(outDir, { recursive: true });
   for (const definition of definitions) {
@@ -4208,12 +4211,12 @@ function firstRow(config, name) {
   return config.agents[name].models[0];
 }
 function writeDefinitionsForChecking(atomatonDir, outDir) {
-  const modelsFile = join(atomatonDir, "models.yaml");
-  const problems = modelsProblemsOf(atomatonDir);
+  const { config, file } = readProjectModels(atomatonDir);
+  const definitions = readDefinitions(atomatonDir);
+  const problems = definitionProblems(config, definitions);
   if (problems.length > 0)
-    throw new ModelsConfigError(modelsFile, problems);
-  const config = readModelsConfig(modelsFile);
-  const agents = readDefinitions(atomatonDir).filter((d) => d.kind === "agent");
+    throw new ModelsConfigError(file, problems);
+  const agents = definitions.filter((d) => d.kind === "agent");
   writeComposedDefinitions(agents, config, outDir, (name) => firstRow(config, name));
   return agents.map((d) => d.name);
 }

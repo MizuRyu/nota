@@ -35,6 +35,13 @@
 # `_` and bash's exported functions are left behind: neither is something a
 # server reads, and travelling either one only confuses the next exec.
 #
+# USER, LOGNAME and XDG_RUNTIME_DIR are the exception to "what atoma gave the
+# server": they name the user the process runs as, so they take the destination's
+# values, not the caller's. Rootless podman looks up the subuid range from $USER,
+# and `newuidmap` refuses a range that belongs to another uid; it also needs a
+# runtime directory its own uid owns. The setup step creates
+# /run/user/<uid> for the untrusted user. HOME stays the runner's.
+#
 # ## Where there is no second user
 #
 # `check-live-tools.sh` starts every server of a release candidate, and
@@ -67,9 +74,14 @@ fi
 declare -a pass_env=()
 while IFS= read -r -d '' entry; do
   case "$entry" in
-    "_"=* | "BASH_FUNC_"*) continue ;;
+    "_"=* | "BASH_FUNC_"* | "USER="* | "LOGNAME="* | "XDG_RUNTIME_DIR="*) continue ;;
   esac
   pass_env+=("$entry")
 done < <(env -0)
+pass_env+=(
+  "USER=$ATOMATON_UNTRUSTED_USER"
+  "LOGNAME=$ATOMATON_UNTRUSTED_USER"
+  "XDG_RUNTIME_DIR=/run/user/$(id -u "$ATOMATON_UNTRUSTED_USER")"
+)
 
 exec sudo -n -u "$ATOMATON_UNTRUSTED_USER" -- env "${pass_env[@]}" "$resolved" "$@"

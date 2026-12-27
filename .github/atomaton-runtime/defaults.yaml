@@ -110,7 +110,9 @@ tools:
         - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/shell.ts"
       env:
         {}
-      request_timeout_secs: 3600
+      # Above the shell's longest `timeout_seconds` plus its kill and drain graces, so the
+      # shell's own timeout always answers first. `tools-yaml.test.ts` holds the sum.
+      request_timeout_secs: 3660
       hooks:
         before_tool: ./hooks/shell-guard.ts
     github:
@@ -124,6 +126,10 @@ tools:
         GH_TOKEN: "${GH_TOKEN}"
       hooks:
         {}
+      # A merge or a push with its dispatches can outlast the 60-second default, and
+      # a call cut off there still runs to the end: the caller reads a failure for
+      # work that was done.
+      request_timeout_secs: 600
     # Somebody ELSE's repository, read and never written. A second entry rather than two
     # more tools on `github` because that server's subject is this repository: `REPO` is
     # resolved once for every tool on it, most of them mutate, and a slug argument would
@@ -181,6 +187,10 @@ tools:
         - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/atomaton.ts"
       env:
         GH_TOKEN: "${GH_TOKEN}"
+      # A launch of several children has outlasted the 60-second default, and a call
+      # cut off there still runs to the end: the caller reads a failure for children
+      # that did start.
+      request_timeout_secs: 600
       hooks:
         {}
     # Where a file a person attached to an issue comes in, and where one a run
@@ -230,7 +240,7 @@ tools:
       hooks:
         {}
     atomaton_env:
-      description: "Rebuilding the run's environment, and concluding the run's own issue."
+      description: "Rebuilding the run's environment."
       unprefixed: true
       command: bun
       args:
@@ -240,12 +250,11 @@ tools:
         GH_TOKEN: "${GH_TOKEN}"
       hooks:
         # The same program as `atomaton`, with one tool withheld -- so an engineer can
-        # rebuild its environment and conclude its own issue, and cannot dispatch an
-        # agent. `launch_sub_agent` is what the core's own `duplicate_tool` check would
-        # otherwise see this server claim a second time.
+        # rebuild its environment and cannot dispatch an agent. `launch_sub_agent` is
+        # what the core's own `duplicate_tool` check would otherwise see this server
+        # claim a second time.
         tool_allowlist:
           - reload_environment
-          - request_close_issue
     # The one server that starts another `atoma`. It holds the provider keys because
     # a tool server receives a credential only through its `env:` block, and it hands
     # them to the sub-run through `--credentials-file` rather than the environment --

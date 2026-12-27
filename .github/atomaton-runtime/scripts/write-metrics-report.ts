@@ -5,6 +5,10 @@
 import { parseArgs } from "util";
 import { readdirSync as readdirSync2 } from "fs";
 
+// src/domain/work/mention.ts
+var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
+var MENTION = new RegExp(`(^|[^\\w@/-])@(${LOGIN_PATTERN})\\b(?!\\/)`, "g");
+
 // src/domain/delivery/api-usage.ts
 var VALUE_FLAGS = new Set([
   "-X",
@@ -44,9 +48,16 @@ function endpointKey(args) {
 
 class CallCounter {
   counts = new Map;
-  record(args) {
+  notModified = 0;
+  record(args, requests = 1) {
     const key = endpointKey(args);
-    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + requests);
+  }
+  recordNotModified() {
+    this.notModified++;
+  }
+  snapshot() {
+    return Object.fromEntries(this.counts);
   }
   get total() {
     let sum = 0;
@@ -58,109 +69,249 @@ class CallCounter {
     if (this.total === 0)
       return "";
     const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+    const free = this.notModified > 0 ? ` not-modified=${this.notModified}` : "";
+    return `[gh-calls] total=${this.total}${free} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
   }
 }
 
+// src/domain/record/gh-calls.ts
+var LIMIT_TOKENS = ["github.token", "ATOMATON_UPDATE_TOKEN"];
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+var UNTRUSTED_SUFFIX = "@untrusted";
+var TOOL_NAME = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
+var HOUR_MS = 3600000;
+var GH_CALLS_HOURS_SHOWN = 6;
+var total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
+function add(into, from) {
+  for (const [key, n] of Object.entries(from))
+    into[key] = (into[key] ?? 0) + n;
+}
+function stageOf(r) {
+  return [r.workflow, r.job].filter((s) => s !== "").join(" / ");
+}
+function usageByRun(records) {
+  const runs = new Map;
+  for (const r of records) {
+    const key = `${r.runId}#${r.attempt}`;
+    let run = runs.get(key);
+    if (!run) {
+      run = { runId: r.runId, attempt: r.attempt, total: 0, byStage: {}, notModified: 0 };
+      runs.set(key, run);
+    }
+    run.total += total(r.counts);
+    add(run.byStage[stageOf(r)] ??= {}, r.counts);
+    const { start, end } = r.coreUsed ?? {};
+    if (start !== undefined && end !== undefined)
+      run.coreUsedDelta = (run.coreUsedDelta ?? 0) + (end - start);
+    const graphql = r.graphqlUsed ?? {};
+    if (graphql.start !== undefined && graphql.end !== undefined)
+      run.graphqlUsedDelta = (run.graphqlUsedDelta ?? 0) + (graphql.end - graphql.start);
+    run.notModified += r.notModified ?? 0;
+  }
+  return [...runs.values()];
+}
+function usageByHour(records) {
+  const hours = new Map;
+  for (const r of records) {
+    const at = Date.parse(r.at);
+    if (Number.isNaN(at))
+      continue;
+    const start = Math.floor(at / HOUR_MS) * HOUR_MS;
+    let h = hours.get(start);
+    if (!h) {
+      h = { usage: { hour: start, total: 0, byWorkflow: {}, runs: 0, notModified: 0 }, runs: new Set };
+      hours.set(start, h);
+    }
+    h.usage.total += total(r.counts);
+    h.usage.notModified += r.notModified ?? 0;
+    h.runs.add(`${r.runId}#${r.attempt}`);
+    add(h.usage.byWorkflow[r.workflow] ??= {}, r.counts);
+  }
+  return [...hours.entries()].sort((a, b) => a[0] - b[0]).map(([, h]) => ({ ...h.usage, runs: h.runs.size }));
+}
+function lastHour(records, now) {
+  return records.filter((r) => {
+    const at = Date.parse(r.at);
+    return !Number.isNaN(at) && at <= now.getTime() && now.getTime() - at <= HOUR_MS;
+  });
+}
+function hourLabel(ms) {
+  const days = Math.floor(ms / 86400000);
+  const hh = Math.floor(ms % 86400000 / HOUR_MS);
+  const z = days + 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const day = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const month = mp < 10 ? mp + 3 : mp - 9;
+  const year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${year}-${p(month)}-${p(day)} ${p(hh)}:00`;
+}
+function sortedRows(counts) {
+  return Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+function table(header, rows) {
+  return [
+    `| ${header.join(" | ")} |`,
+    `| ${header.map(() => "---").join(" | ")} |`,
+    ...rows.map((r) => `| ${r.join(" | ")} |`)
+  ];
+}
+function toolTable(records) {
+  const tools = {};
+  for (const r of records) {
+    for (const [name, used] of Object.entries(r.tools ?? {})) {
+      const sum = tools[name] ??= { calls: 0, counts: {} };
+      sum.calls += used.calls;
+      add(sum.counts, used.counts);
+    }
+  }
+  const out = ["### By MCP tool, all records", ""];
+  const sorted = Object.entries(tools).sort(([a, x], [b, y]) => total(y.counts) - total(x.counts) || y.calls - x.calls || a.localeCompare(b));
+  if (sorted.length === 0)
+    return [...out, "No tool call was recorded.", ""];
+  out.push(`A \`${UNTRUSTED_SUFFIX}\` row is counted from a file the run's shell commands can write.`, "");
+  const rows = sorted.map(([name, { calls, counts }]) => [
+    `\`${name}\``,
+    calls,
+    total(counts),
+    calls > 0 ? (total(counts) / calls).toFixed(1) : "",
+    sortedRows(counts).map(([key, n]) => `\`${key}\` ${n}`).join(", ")
+  ]);
+  return [...out, ...table(["tool", "times called", "API calls", "per call", "by endpoint"], rows), ""];
+}
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
+function quotaTable(records, now) {
+  const lowest = new Map;
+  for (const r of records) {
+    for (const reading of r.limits ?? []) {
+      const hour = Math.floor(Date.parse(reading.at) / HOUR_MS) * HOUR_MS;
+      let row = lowest.get(hour);
+      if (!row)
+        lowest.set(hour, row = new Map);
+      const column = `${reading.token} ${reading.bucket}`;
+      const kept = row.get(column);
+      if (!kept || reading.remaining < kept.remaining)
+        row.set(column, reading);
+    }
+  }
+  const hours = [...new Set([...usageByHour(records).map((h) => h.hour), ...lowest.keys()])].filter((hour) => hour >= now.getTime() - GH_CALLS_HOURS_SHOWN * HOUR_MS).sort((a, b) => a - b);
+  return [
+    "### Quotas by hour",
+    "",
+    "Lowest `remaining` / `limit` GitHub returned in the hour. Jobs read it now and then, not after every call, " + "so the real low can be lower. `unknown`: not read in that hour. A quota is shared by everything that uses " + "its token, so figures of two repositories are not to be added.",
+    "",
+    ...table(["hour (UTC)", ...QUOTA_COLUMNS.map(([token, bucket]) => `${token} ${bucket}`)], hours.map((hour) => [
+      hourLabel(hour),
+      ...QUOTA_COLUMNS.map(([token, bucket]) => {
+        const reading = lowest.get(hour)?.get(`${token} ${bucket}`);
+        return reading ? `${reading.remaining} / ${reading.limit}` : "unknown";
+      })
+    ])),
+    ""
+  ];
+}
+var RUNS_SHOWN = 20;
+function renderGhCalls(records, now) {
+  const out = ["## GitHub API calls", ""];
+  if (records.length === 0) {
+    out.push("No `gh` call records yet; jobs write them from the release that added `GhCallRecord`.", "");
+    return out;
+  }
+  out.push(...toolTable(records));
+  out.push("### Last hour, all runs", "");
+  const recent = lastHour(records, now);
+  const byWorkflow = {};
+  for (const r of recent)
+    add(byWorkflow[r.workflow] ??= {}, r.counts);
+  if (recent.length === 0)
+    out.push("No call was recorded in the last hour.", "");
+  else {
+    const rows = [];
+    for (const [wf, counts] of Object.entries(byWorkflow).sort((a, b) => total(b[1]) - total(a[1]) || a[0].localeCompare(b[0]))) {
+      rows.push([`**${wf}**`, "(all)", total(counts)]);
+      for (const [key, n] of sortedRows(counts))
+        rows.push([wf, `\`${key}\``, n]);
+    }
+    out.push(...table(["workflow", "endpoint", "calls"], rows));
+    out.push("", `Total: ${recent.reduce((s, r) => s + total(r.counts), 0)} calls.`, "");
+  }
+  out.push("### By hour", "");
+  const hours = usageByHour(records).filter((h) => h.hour >= now.getTime() - GH_CALLS_HOURS_SHOWN * HOUR_MS);
+  out.push(...table(["hour (UTC)", "runs", "calls", "304", "by workflow"], hours.map((h) => [
+    hourLabel(h.hour),
+    h.runs,
+    h.total,
+    h.notModified,
+    Object.entries(h.byWorkflow).map(([wf, c]) => `${wf}: ${total(c)}`).join(", ")
+  ])));
+  out.push("");
+  out.push(...quotaTable(records, now));
+  out.push(`### By run (latest ${RUNS_SHOWN})`, "");
+  const oldestFirst = [...records].sort((a, b) => a.at.localeCompare(b.at));
+  const runs = usageByRun(oldestFirst).slice(-RUNS_SHOWN);
+  const rows = [];
+  for (const run of runs) {
+    rows.push([`**${run.runId}#${run.attempt}**`, "", "", run.total, run.notModified, run.coreUsedDelta ?? "", run.graphqlUsedDelta ?? ""]);
+    for (const [stage, counts] of Object.entries(run.byStage)) {
+      for (const [key, n] of sortedRows(counts))
+        rows.push([run.runId, stage, `\`${key}\``, n, "", "", ""]);
+    }
+  }
+  out.push(...table(["run", "workflow / job", "endpoint", "calls", "304", "core.used \u0394", "graphql.used \u0394"], rows));
+  out.push("");
+  return out;
+}
+
+// src/adapters/github/gh-call-file.ts
+import { AsyncLocalStorage } from "async_hooks";
+var toolCall = new AsyncLocalStorage;
+
+// src/adapters/github/gh-conditional.ts
+var VALUE_FLAGS2 = new Set(["--jq", "-q", "-H", "--header"]);
+
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
-var exitHookRegistered = false;
-function countCall(args) {
-  if (!exitHookRegistered) {
-    exitHookRegistered = true;
-    process.on("exit", () => {
-      const line = calls.summary();
-      if (line !== "")
-        console.error(line);
-    });
-  }
-  calls.record(args);
-}
+var RUN_TIMEOUT_MS = 10 * 60000;
 function run(cmd, env) {
   const proc = Bun.spawnSync({
     cmd,
     stdout: "pipe",
     stderr: "pipe",
+    timeout: RUN_TIMEOUT_MS,
     ...env === undefined ? {} : { env }
+  });
+  const stdout = proc.stdout ? proc.stdout.toString("utf8").trim() : "";
+  const stderr = proc.stderr ? proc.stderr.toString("utf8").trim() : "";
+  if (!proc.exitedDueToTimeout)
+    return { code: proc.exitCode ?? 1, stdout, stderr };
+  const reason = `${cmd[0]} timed out after ${RUN_TIMEOUT_MS / 1000}s and was stopped`;
+  return { code: 1, stdout, stderr: stderr ? `${stderr}
+${reason}` : reason };
+}
+function gitRun(...args) {
+  return run(["git", ...args]);
+}
+function gitRunWith(options, ...args) {
+  const proc = Bun.spawnSync({
+    cmd: ["git", ...args],
+    stdout: "pipe",
+    stderr: "pipe",
+    ...options.stdin !== undefined ? { stdin: Buffer.from(options.stdin) } : {},
+    env: { ...process.env, ...options.env }
   });
   return {
     code: proc.exitCode ?? 1,
     stdout: proc.stdout ? proc.stdout.toString("utf8").trim() : "",
     stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : ""
   };
-}
-function ghCommand() {
-  const fake = (process.env.ATOMATON_FAKE_GH ?? "").trim();
-  return fake ? [process.execPath, fake] : ["gh"];
-}
-function gh(...args) {
-  return runGh(args);
-}
-var REST_DISPATCH = /(?:^|\/)actions\/workflows\/[^/]+\/dispatches(?:[?#]|$)/;
-function refuseDispatch(args) {
-  const runs = args.some((arg, index) => arg === "workflow" && args[index + 1] === "run");
-  const rest = args.find((arg) => REST_DISPATCH.test(arg));
-  if (!runs && rest === undefined)
-    return;
-  const shape = runs ? "`gh workflow run`" : `\`gh api ${rest}\``;
-  throw new Error(`${shape} would start a workflow run behind dispatchWorkflow's back. Dispatch through ` + "`dispatchWorkflow` (adapters/github/gh.ts). Its callers are the stand-ins in " + "`adapters/actions/dispatch-targets.ts`, `dispatch.ts` for an agent hand-off and " + "`entrypoints/machinery/validate-pull-request.ts` for CI, and they are what refuse a " + "closed target, write the ops-log entry and stand in for the event GitHub did not deliver. " + "An argv built here does none of that.");
-}
-function runGh(args, env) {
-  refuseDispatch(args);
-  countCall(args);
-  return run([...ghCommand(), ...args], env);
-}
-function gitRun(...args) {
-  return run(["git", ...args]);
-}
-function splitConcatenatedJson(text) {
-  const results = [];
-  let depth = 0;
-  let start = -1;
-  let inString = false;
-  let escaped = false;
-  for (let i = 0;i < text.length; i++) {
-    const c = text[i];
-    if (inString) {
-      if (escaped)
-        escaped = false;
-      else if (c === "\\")
-        escaped = true;
-      else if (c === '"')
-        inString = false;
-      continue;
-    }
-    if (c === '"') {
-      inString = true;
-      continue;
-    }
-    if (c === "{" || c === "[") {
-      if (depth === 0)
-        start = i;
-      depth++;
-    } else if (c === "}" || c === "]") {
-      depth--;
-      if (depth === 0 && start !== -1) {
-        results.push(JSON.parse(text.slice(start, i + 1)));
-        start = -1;
-      }
-    }
-  }
-  return results;
-}
-function ghPaginated(...args) {
-  const { code, stdout, stderr } = gh(...args, "--paginate");
-  if (code !== 0) {
-    throw new Error(`gh ${args.join(" ")} --paginate: ${stderr || stdout}`);
-  }
-  if (!stdout.trim())
-    return [];
-  const flat = [];
-  for (const page of splitConcatenatedJson(stdout)) {
-    if (Array.isArray(page))
-      flat.push(...page);
-  }
-  return flat;
 }
 
 // src/entrypoints/machinery/lib/script-ref.ts
@@ -184,6 +335,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
@@ -210,67 +362,144 @@ import {
 import { tmpdir } from "os";
 import { dirname, join, relative } from "path";
 var DATA_BRANCH = "atomaton-data";
-function gitIn(cwd, ...args) {
-  const proc = Bun.spawnSync({ cmd: ["git", ...args], cwd, stdout: "pipe", stderr: "pipe" });
-  return {
-    code: proc.exitCode ?? 1,
-    stdout: proc.stdout ? proc.stdout.toString("utf8").trim() : "",
-    stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : ""
+var PUSH_ATTEMPTS = 10;
+function pushBackoff(attempt) {
+  if (attempt < PUSH_ATTEMPTS)
+    Bun.sleepSync(Math.random() * Math.min(attempt, 5) * 1000);
+}
+var DATA_IDENTITY = {
+  GIT_AUTHOR_NAME: "GitHub Actions",
+  GIT_AUTHOR_EMAIL: "action@github.com",
+  GIT_COMMITTER_NAME: "GitHub Actions",
+  GIT_COMMITTER_EMAIL: "action@github.com"
+};
+var DATA_REFSPEC = `+refs/heads/${DATA_BRANCH}:refs/remotes/origin/${DATA_BRANCH}`;
+function dataFetcher() {
+  if (gitRun("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${DATA_BRANCH}`).code === 0) {
+    return () => gitRun("fetch", "origin", DATA_REFSPEC);
+  }
+  return () => {
+    const fetched = gitRun("fetch", "--depth=1", "--filter=blob:none", "origin", DATA_REFSPEC);
+    gitRun("config", "--unset", "remote.origin.partialclonefilter");
+    return fetched;
   };
 }
-function discardWorktree(worktreeDir) {
-  gitRun("worktree", "remove", "--force", worktreeDir);
-  try {
-    rmSync(worktreeDir, { recursive: true, force: true });
-  } catch {}
-}
-function saveSession(targetPath, content, commitMessage) {
-  if (gitRun("ls-remote", "--exit-code", "origin", DATA_BRANCH).code !== 0) {
-    gitRun("config", "user.email", "action@github.com");
-    gitRun("config", "user.name", "GitHub Actions");
-    const commit = gitRun("commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-m", `init: ${DATA_BRANCH} session store`).stdout;
-    const created = gitRun("push", "origin", `${commit}:refs/heads/${DATA_BRANCH}`);
-    if (created.code !== 0) {
+function commitDataChanges(changes, commitMessage) {
+  const exists = () => gitRun("ls-remote", "--exit-code", "origin", DATA_BRANCH).code === 0;
+  if (!exists()) {
+    const commit = gitRunWith({ env: DATA_IDENTITY }, "commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-m", `init: ${DATA_BRANCH} session store`);
+    if (commit.code !== 0 || commit.stdout === "") {
+      return `could not commit-tree: ${commit.stderr || commit.stdout || "(no output)"}`;
+    }
+    const created = gitRun("push", "origin", `${commit.stdout}:refs/heads/${DATA_BRANCH}`);
+    if (created.code !== 0 && !exists()) {
       return `could not create ${DATA_BRANCH}: ${created.stderr || created.stdout || "(no output)"}`;
     }
   }
-  const fetched = gitRun("fetch", "origin", DATA_BRANCH);
-  if (fetched.code !== 0) {
-    return `could not fetch ${DATA_BRANCH}: ${fetched.stderr || fetched.stdout || "(no output)"}`;
-  }
-  const worktreeDir = mkdtempSync(join(tmpdir(), "atomaton-data-wt-"));
-  const added = gitRun("worktree", "add", worktreeDir, `origin/${DATA_BRANCH}`);
-  if (added.code !== 0) {
-    discardWorktree(worktreeDir);
-    return `could not check out ${DATA_BRANCH}: ${added.stderr || added.stdout || "(no output)"}`;
-  }
+  const fetchTip = dataFetcher();
+  const indexDir = mkdtempSync(join(tmpdir(), "atomaton-data-index-"));
+  const index = { env: { ...DATA_IDENTITY, GIT_INDEX_FILE: join(indexDir, "index") } };
+  const tip = `refs/remotes/origin/${DATA_BRANCH}`;
   let why;
   try {
-    gitIn(worktreeDir, "config", "user.email", "action@github.com");
-    gitIn(worktreeDir, "config", "user.name", "GitHub Actions");
-    for (let attempt = 1;attempt <= 5; attempt++) {
-      gitIn(worktreeDir, "fetch", "origin", DATA_BRANCH);
-      gitIn(worktreeDir, "reset", "--hard", `origin/${DATA_BRANCH}`);
-      const fullTarget = join(worktreeDir, targetPath);
-      mkdirSync(dirname(fullTarget), { recursive: true });
-      writeFileSync(fullTarget, content);
-      gitIn(worktreeDir, "add", targetPath);
-      if (gitIn(worktreeDir, "diff", "--cached", "--quiet").code === 0) {
-        return;
+    for (let attempt = 1;attempt <= PUSH_ATTEMPTS; attempt++) {
+      const fetched = fetchTip();
+      if (fetched.code !== 0) {
+        why = `could not fetch ${DATA_BRANCH}: ${fetched.stderr || fetched.stdout || "(no output)"}`;
+        if (attempt === 1)
+          return why;
+        console.error(`Fetch attempt ${attempt} failed -- retrying...`);
+        pushBackoff(attempt);
+        continue;
       }
-      gitIn(worktreeDir, "commit", "-m", commitMessage);
-      const pushed = gitIn(worktreeDir, "push", "origin", `HEAD:${DATA_BRANCH}`);
-      if (pushed.code === 0) {
-        return;
+      const read = gitRunWith(index, "read-tree", tip);
+      if (read.code !== 0)
+        return `could not read ${DATA_BRANCH}: ${read.stderr || read.stdout || "(no output)"}`;
+      const entries = [];
+      for (const { path, content } of changes.writes ?? []) {
+        const blob = gitRunWith({ env: {}, stdin: content }, "hash-object", "-w", "--stdin");
+        if (blob.code !== 0)
+          return `could not hash-object ${path}: ${blob.stderr || blob.stdout || "(no output)"}`;
+        entries.push(`100644 ${blob.stdout}	${path}`);
       }
+      for (const path of changes.deletes ?? [])
+        entries.push(`0 ${"0".repeat(40)}	${path}`);
+      if (entries.length > 0) {
+        const staged = gitRunWith({ ...index, stdin: `${entries.join(`
+`)}
+` }, "update-index", "--index-info");
+        if (staged.code !== 0)
+          return `could not stage the changes: ${staged.stderr || staged.stdout || "(no output)"}`;
+      }
+      const tree = gitRunWith(index, "write-tree", "--missing-ok");
+      if (tree.code !== 0)
+        return `could not write-tree: ${tree.stderr || tree.stdout || "(no output)"}`;
+      if (tree.stdout === gitRun("rev-parse", `${tip}^{tree}`).stdout)
+        return;
+      const commit = gitRunWith(index, "commit-tree", tree.stdout, "-p", tip, "-m", commitMessage);
+      if (commit.code !== 0 || commit.stdout === "")
+        return `could not commit-tree: ${commit.stderr || commit.stdout || "(no output)"}`;
+      const pushed = gitRun("push", "origin", `${commit.stdout}:refs/heads/${DATA_BRANCH}`);
+      if (pushed.code === 0)
+        return;
       why = `could not push to ${DATA_BRANCH}: ${pushed.stderr || pushed.stdout || "(no output)"}`;
-      console.error(`Push attempt ${attempt} failed (concurrent push) -- resetting and retrying with a fresh pull...`);
-      Bun.sleepSync(attempt * 2000);
+      console.error(`Push attempt ${attempt} failed (concurrent push) -- refetching and retrying...`);
+      pushBackoff(attempt);
     }
   } finally {
-    discardWorktree(worktreeDir);
+    try {
+      rmSync(indexDir, { recursive: true, force: true });
+    } catch {}
   }
-  return why ?? `could not write ${targetPath} to ${DATA_BRANCH}`;
+  return why ?? `could not commit to ${DATA_BRANCH}`;
+}
+function gitBytes(args, stdin, env = {}) {
+  const proc = Bun.spawnSync({ cmd: ["git", ...args], stdin: Buffer.from(stdin), stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
+  return { code: proc.exitCode ?? 1, stdout: proc.stdout ?? Buffer.alloc(0), stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : "" };
+}
+var FETCH_BATCH = 500;
+function readDataFiles(pathspecs) {
+  const tip = `refs/remotes/origin/${DATA_BRANCH}`;
+  const listed = gitRun("ls-tree", "-r", "-z", tip, "--", ...pathspecs);
+  if (listed.code !== 0)
+    return { why: `could not list ${pathspecs.join(" ")}: ${listed.stderr || listed.stdout || "(no output)"}` };
+  const entries = listed.stdout.split("\x00").filter((line) => line !== "").map((line) => {
+    const [meta = "", path = ""] = line.split("\t");
+    return { oid: meta.split(" ")[2] ?? "", type: meta.split(" ")[1], path };
+  }).filter((e) => e.type === "blob");
+  if (entries.length === 0)
+    return { files: [] };
+  const oids = entries.map((e) => e.oid);
+  const check = gitBytes(["cat-file", "--batch-check"], `${oids.join(`
+`)}
+`, { GIT_NO_LAZY_FETCH: "1" });
+  const missing = check.stdout.toString("utf8").split(`
+`).filter((line) => line.endsWith(" missing")).map((line) => line.split(" ")[0]);
+  for (let i = 0;i < missing.length; i += FETCH_BATCH) {
+    const fetched = gitRun("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "origin", ...missing.slice(i, i + FETCH_BATCH));
+    if (fetched.code !== 0)
+      console.error(`Could not fetch ${DATA_BRANCH}'s files in one batch; reading them one by one: ${fetched.stderr || fetched.stdout}`);
+  }
+  const read = gitBytes(["cat-file", "--batch"], `${oids.join(`
+`)}
+`);
+  if (read.code !== 0)
+    return { why: `could not read ${pathspecs.join(" ")}: ${read.stderr || "(no output)"}` };
+  const files = [];
+  let at = 0;
+  for (const { oid, path } of entries) {
+    const eol = read.stdout.indexOf(10, at);
+    const header = read.stdout.subarray(at, eol).toString("utf8").split(" ");
+    if (eol < 0 || header[0] !== oid || header[1] !== "blob")
+      return { why: `could not read ${path}: ${header.join(" ")}` };
+    const size = Number(header[2]);
+    files.push({ path, content: read.stdout.subarray(eol + 1, eol + 1 + size).toString("utf8") });
+    at = eol + 1 + size + 1;
+  }
+  return { files };
+}
+function saveSession(targetPath, content, commitMessage) {
+  return commitDataChanges({ writes: [{ path: targetPath, content }] }, commitMessage);
 }
 
 // src/domain/work/search-streak.ts
@@ -290,20 +519,6 @@ function classifyShellAct(command) {
 
 // src/adapters/runner/config.ts
 import { readFileSync } from "fs";
-
-// src/domain/delivery/merge-readiness.ts
-var HEAD_WILL_CHANGE = new Set([
-  "not-open",
-  "draft",
-  "conflicting",
-  "behind",
-  "mergeability-unknown"
-]);
-var CI_WOULD_BE_WASTED = new Set([
-  ...HEAD_WILL_CHANGE,
-  "checks-pending",
-  "checks-failing"
-]);
 
 // src/domain/delivery/declared-secrets.ts
 var RUN_CREDENTIALS = [
@@ -331,11 +546,14 @@ var AGENT_ENV_NAMES = [
   "TYPE",
   "ATOMATON_RELOAD_COUNT",
   "ATOMATON_OPS_LOG",
+  "ATOMATON_GH_CALLS_FILE",
   "ATOMATON_RUN_DIR",
   "ATOMATON_RUN_URL",
   "ATOMATON_DISPATCHED_BY",
   "ATOMATON_ASK_ID",
   "GITHUB_RUN_ID",
+  "MCP_TOOL_TIMEOUT",
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
@@ -381,7 +599,6 @@ var DEFAULT_CHECK_TIMEOUT_MINUTES = 30;
 var DEFAULT_DEPLOY_TIMEOUT_MINUTES = 60;
 var WAVE_QUEUE_MINUTES = 15;
 var DEFAULT_CHECK_WAIT_MINUTES = DEFAULT_CHECK_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
-var DEFAULT_DEPLOY_WAIT_MINUTES = DEFAULT_DEPLOY_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
 
 // src/domain/delivery/declared-jobs.ts
 var DECLARED_JOB_KEYS = [
@@ -417,6 +634,7 @@ var CHECKS = {
   where: "checks.jobs",
   secrets: CHECK_JOB_RESERVED,
   defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES,
+  waitedFor: true,
   extra: {
     keys: ["extras"],
     read: (entry, where, problems) => {
@@ -521,7 +739,7 @@ var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
-var CHAIN_LABELS = ["in_progress", "waiting_for_person", "sub_issue", "launched"];
+var CHAIN_LABELS = ["in_progress", "waiting_for_person", "waiting_for_retry", "sub_issue", "launched"];
 
 // src/domain/delivery/shipped-workflows.ts
 function dispatchableWorkflow(name) {
@@ -535,6 +753,8 @@ var DEFAULT_CI_WORKFLOW = dispatchableWorkflow("atomaton-check.yml");
 var DEFAULT_CD_WORKFLOW = dispatchableWorkflow("atomaton-deploy.yml");
 var RUNNER_WORKFLOW = dispatchableWorkflow("atomaton-runner.yml");
 var PR_VALIDATION_WORKFLOW = dispatchableWorkflow("atomaton-validate-pr.yml");
+var ISSUE_CLOSED_WORKFLOW = dispatchableWorkflow("atomaton-sub-issue-closed.yml");
+var MERGE_QUEUE_WORKFLOW = dispatchableWorkflow("atomaton-merge-queue.yml");
 var UPDATE_WORKFLOW = dispatchableWorkflow("atomaton-update.yml");
 
 // src/domain/delivery/deliverable-integrity.ts
@@ -564,7 +784,6 @@ var CONFIG_SCHEMA = {
     update: { children: { on_new_release: null, detection_scope: null } },
     chain: {
       children: {
-        after_runs_without_change: null,
         labels: { children: Object.fromEntries(CHAIN_LABELS.map((name) => [name, null])), anyName: null }
       }
     },
@@ -581,6 +800,19 @@ var CONFIG_SCHEMA = {
     }
   }
 };
+var RETIRED_CONFIG_KEYS = ["chain.after_runs_without_change"];
+function publishedSchema() {
+  const schema = structuredClone(CONFIG_SCHEMA);
+  for (const path of RETIRED_CONFIG_KEYS) {
+    const names = path.split(".");
+    const leaf = names.pop();
+    let section = schema;
+    for (const name of names)
+      section = section.children[name];
+    section.children[leaf] = null;
+  }
+  return schema;
+}
 function jobKeys(rules) {
   return [...DECLARED_JOB_KEYS, ...rules.extra?.keys ?? []];
 }
@@ -603,7 +835,7 @@ function configDeclaration(version) {
   ];
   return {
     ...version === undefined ? {} : { version },
-    schema: CONFIG_SCHEMA,
+    schema: publishedSchema(),
     values,
     requiredAgents: REQUIRED_AGENT_KEYS,
     alternatives: alternativeSections(CONFIG_SCHEMA),
@@ -1004,18 +1236,156 @@ function renderReport(all, forWindow, now) {
 `);
 }
 
-// src/domain/record/token-line.ts
-var PATTERN = /_Tokens:\s*([\d,]+)\s*total\s*\(([\d,]+)\s*prompt\s*\+\s*([\d,]+)\s*completion(?:,\s*([\d,]+)\s*of the prompt cached)?\)_/;
-function parseTokenLine(body) {
-  const match = PATTERN.exec(body);
-  if (!match)
+// src/domain/record/metric-records.ts
+var LEDGER_DIR = "metrics/ledger";
+var COLLECT_STATE_PATH = "metrics/collect-state.json";
+var ROWS_PATH = "metrics/rows.json";
+var TOKEN_RECORDS_DIR = "metrics/records/tokens";
+var CALL_RECORDS_DIR = "metrics/records/calls";
+var emptyLedger = () => ({ tokens: {}, calls: {} });
+function tokenKey(commentId) {
+  return /^\d+$/.test(commentId) ? commentId : undefined;
+}
+var CALL_KEY = /^(\d+)-(\d+)-[A-Za-z_][A-Za-z0-9_-]*$/;
+function parseCallKey(key) {
+  const match = CALL_KEY.exec(key);
+  return match ? { key, runId: match[1], attempt: match[2] } : undefined;
+}
+var isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isCount = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+function jsonObject(text) {
+  try {
+    const value = JSON.parse(text);
+    return isObject(value) ? value : undefined;
+  } catch {
     return;
-  const toNumber = (s) => Number(s.replace(/,/g, ""));
+  }
+}
+function parseTokenRecord(text) {
+  const v = jsonObject(text);
+  if (!v)
+    return;
+  const { issue, total, prompt, completion, cached, at } = v;
+  if (!isCount(issue) || !isCount(total) || !isCount(prompt) || !isCount(completion))
+    return;
+  if (cached !== undefined && !isCount(cached))
+    return;
+  if (at !== undefined && typeof at !== "string")
+    return;
+  return { issue, total, prompt, completion, ...cached === undefined ? {} : { cached }, ...at === undefined ? {} : { at } };
+}
+function parseCallRecord(key, text) {
+  const id = parseCallKey(key);
+  const v = jsonObject(text);
+  if (!id || !v)
+    return;
+  const { workflow, job, at, counts, coreUsed, notModified, graphqlUsed, limits } = v;
+  if (typeof workflow !== "string" || typeof job !== "string" || typeof at !== "string")
+    return;
+  if (!isObject(counts) || !Object.values(counts).every(isCount))
+    return;
+  const record = { runId: id.runId, attempt: id.attempt, workflow, job, at, counts };
+  if (isObject(coreUsed))
+    record.coreUsed = startEnd(coreUsed);
+  if (isCount(notModified) && notModified > 0)
+    record.notModified = notModified;
+  if (isObject(graphqlUsed))
+    record.graphqlUsed = startEnd(graphqlUsed);
+  const tools = toolUsages(v.tools);
+  if (tools)
+    record.tools = tools;
+  const readings = Array.isArray(limits) ? limits.flatMap(limitReading) : [];
+  if (readings.length > 0)
+    record.limits = readings;
+  return record;
+}
+function toolUsages(value) {
+  if (!isObject(value))
+    return;
+  const tools = {};
+  for (const [name, used] of Object.entries(value)) {
+    const bare = name.endsWith(UNTRUSTED_SUFFIX) ? name.slice(0, -UNTRUSTED_SUFFIX.length) : name;
+    if (!TOOL_NAME.test(bare) || !isObject(used))
+      continue;
+    const { calls, counts } = used;
+    if (!isCount(calls) || !isObject(counts) || !Object.values(counts).every(isCount))
+      continue;
+    tools[name] = { calls, counts };
+  }
+  return Object.keys(tools).length > 0 ? tools : undefined;
+}
+function limitReading(v) {
+  if (!isObject(v))
+    return [];
+  const token = LIMIT_TOKENS.find((t) => t === v.token);
+  const bucket = LIMIT_BUCKETS.find((b) => b === v.bucket);
+  const { at, limit, remaining } = v;
+  if (!token || !bucket || typeof at !== "string" || Number.isNaN(Date.parse(at)) || !isCount(limit) || !isCount(remaining))
+    return [];
+  return [{ token, bucket, at, limit, remaining }];
+}
+function startEnd({ start, end }) {
+  return { ...isCount(start) ? { start } : {}, ...isCount(end) ? { end } : {} };
+}
+function parseLedger(text) {
+  const v = jsonObject(text);
+  if (!v || !isObject(v.tokens) || !isObject(v.calls))
+    return;
+  return { tokens: v.tokens, calls: v.calls };
+}
+function reconcile(ledger, files) {
+  const tokens = { ...ledger.tokens };
+  const calls = { ...ledger.calls };
+  const folded = [];
+  const rejected = [];
+  function fold(into, path, key, read) {
+    const record = key === undefined ? undefined : into[key] ?? read(key);
+    if (key === undefined || record === undefined) {
+      rejected.push(path);
+      return;
+    }
+    into[key] = record;
+    folded.push(path);
+  }
+  for (const { path, content } of files) {
+    const slash = path.lastIndexOf("/");
+    const dir = path.slice(0, slash);
+    const name = path.slice(slash + 1);
+    const stem = name.endsWith(".json") ? name.slice(0, -".json".length) : undefined;
+    if (dir === TOKEN_RECORDS_DIR) {
+      fold(tokens, path, stem && tokenKey(stem), () => parseTokenRecord(content));
+    } else if (dir === CALL_RECORDS_DIR) {
+      fold(calls, path, stem && parseCallKey(stem)?.key, (key) => parseCallRecord(key, content));
+    }
+  }
+  return { ledger: { ...ledger, tokens, calls }, folded, rejected };
+}
+function reportRecords(files) {
+  const joined = emptyLedger();
+  const unreadable = [];
+  let collected = false;
+  for (const { path, content } of files) {
+    if (path === COLLECT_STATE_PATH)
+      collected = true;
+    if (!path.startsWith(`${LEDGER_DIR}/`) || !path.endsWith(".json"))
+      continue;
+    collected = true;
+    const day = parseLedger(content);
+    if (day === undefined) {
+      unreadable.push(path);
+      continue;
+    }
+    for (const [key, record] of Object.entries(day.tokens))
+      joined.tokens[key] ??= record;
+    for (const [key, record] of Object.entries(day.calls))
+      joined.calls[key] ??= record;
+  }
+  const { ledger, rejected } = reconcile(joined, files);
   return {
-    total: toNumber(match[1]),
-    prompt: toNumber(match[2]),
-    completion: toNumber(match[3]),
-    cached: match[4] === undefined ? undefined : toNumber(match[4])
+    tokens: Object.values(ledger.tokens),
+    calls: Object.values(ledger.calls),
+    collected,
+    unreadable: [...unreadable, ...rejected]
   };
 }
 
@@ -1023,7 +1393,6 @@ function parseTokenLine(body) {
 var ref = defineScript(import.meta.url);
 var BRANCH = "atomaton-data";
 var REPORT_PATH = "metrics/report.md";
-var ROWS_PATH = "metrics/rows.json";
 function rowsOf(sessions) {
   return sessions.map((s) => {
     const tools = {};
@@ -1123,22 +1492,6 @@ function classifyCall(tool, args) {
   }
   return {};
 }
-function tokensReported(repo) {
-  const comments = ghPaginated("api", `repos/${repo}/issues/comments?per_page=100`);
-  const out = [];
-  for (const comment of comments) {
-    const figures = parseTokenLine(comment.body ?? "");
-    if (!figures)
-      continue;
-    const number = Number(/(\d+)$/.exec(comment.issue_url ?? "")?.[1] ?? 0);
-    out.push({
-      issue: number,
-      ...figures,
-      at: comment.created_at
-    });
-  }
-  return out;
-}
 var SKILL_FILE = "SKILL.md";
 function skillsUnder(dir) {
   let entries;
@@ -1189,12 +1542,38 @@ function sessionDates(paths) {
   }
   return out;
 }
-function main() {
+function readRecords() {
+  const read = readDataFiles([LEDGER_DIR, TOKEN_RECORDS_DIR, CALL_RECORDS_DIR, COLLECT_STATE_PATH]);
+  if ("why" in read)
+    return { tokens: [], calls: [], collected: false, unreadable: [read.why] };
+  return reportRecords(read.files);
+}
+var NOT_COLLECTED = "Not collected yet (\u672A\u56DE\u53CE): the patrol has not collected into `metrics/ledger/` yet, so the tokens in every window above and the API calls here are incomplete, not zero.";
+function recordsSection(records, now) {
+  const notCollected = !records.collected && records.unreadable.length === 0;
+  const calls = notCollected ? ["## GitHub API calls", "", NOT_COLLECTED, ""] : renderGhCalls(records.calls, now);
+  const unreadable = records.unreadable.length === 0 ? "" : `
+> Part of the ledger and the records could not be read (${records.unreadable.slice(0, 5).join(", ")}${records.unreadable.length > 5 ? `, and ${records.unreadable.length - 5} more` : ""}); the tokens and the API calls may be incomplete.
+`;
+  return `
+${calls.join(`
+`)}${unreadable}`;
+}
+function rowsText(sessionRows, records, previous) {
+  let ghCalls;
+  if (!records.collected && previous !== undefined) {
+    try {
+      ghCalls = JSON.parse(previous).ghCalls;
+    } catch {}
+  }
+  return `${JSON.stringify({ sessions: sessionRows, ...ghCalls === undefined ? {} : { ghCalls } }, null, 2)}
+`;
+}
+async function main() {
   const { values } = parseArgs({
     args: Bun.argv.slice(2),
-    options: { repo: { type: "string" }, stdout: { type: "boolean" } }
+    options: { stdout: { type: "boolean" } }
   });
-  const repo = values.repo ?? process.env.GITHUB_REPOSITORY ?? "";
   const { tools, skills } = declared();
   if (gitRun("fetch", "origin", BRANCH).code !== 0) {
     log(`${BRANCH} does not exist yet; nothing to report on`);
@@ -1213,25 +1592,21 @@ function main() {
     if (record)
       sessions.push({ ...record, at: writtenAt.get(path) });
   }
-  let tokens = [];
-  if (repo) {
-    try {
-      tokens = tokensReported(repo);
-    } catch (error) {
-      log(`could not read the reported tokens: ${error.message}`);
-    }
-  }
+  const records = readRecords();
+  for (const path of records.unreadable)
+    log(`could not read ${path}`);
+  const tokens = records.tokens;
   const now = new Date;
   const forWindow = (window) => metricsOf(sessions.filter((s) => within(sessionEndedAt(s.runs), window, now)), tools, skills, tokens.filter((t) => within(t.at, window, now)));
-  const report = renderReport(metricsOf(sessions, tools, skills, tokens), forWindow, now);
+  const report = renderReport(metricsOf(sessions, tools, skills, tokens), forWindow, now) + recordsSection(records, now);
   const runs = sessions.flatMap((s) => s.runs);
-  log(`${sessions.length} sessions, ${runs.length} recorded runs, ${tokens.length} reporting tokens`);
+  log(`${sessions.length} sessions, ${runs.length} recorded runs, ${tokens.length} reporting tokens, ${records.calls.length} call records`);
   if (values.stdout) {
     console.log(report);
     return;
   }
-  const rowsWhy = saveSession(ROWS_PATH, `${JSON.stringify(rowsOf(sessions), null, 2)}
-`, `atomaton: metric rows from ${sessions.length} sessions`);
+  const previousRows = records.collected ? undefined : gitRun("show", `origin/${BRANCH}:${ROWS_PATH}`);
+  const rowsWhy = saveSession(ROWS_PATH, rowsText(rowsOf(sessions), records, previousRows?.code === 0 ? previousRows.stdout : undefined), `atomaton: metric rows from ${sessions.length} sessions`);
   if (rowsWhy !== undefined) {
     log(`could not write the rows; the report is unaffected: ${rowsWhy}`);
   }
@@ -1241,12 +1616,14 @@ function main() {
   }
 }
 if (import.meta.main)
-  main();
+  await main();
 export {
+  NOT_COLLECTED,
   REPORT_PATH,
-  ROWS_PATH,
   agentOf,
   classifyCall,
+  recordsSection,
   ref,
+  rowsText,
   skillsUnder
 };
