@@ -17606,21 +17606,38 @@ function makeCompoundTag(key, valuePattern, parse, render, searchValue) {
   };
 }
 var STOP_TAG = stringTag("stop", "requested");
-var ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)`, (match) => {
+var AUTO_MERGE_TAG = stringTag("auto-merge", "[A-Za-z0-9_-]+");
+var ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)(?: to=(agent|person|subtree))?(?: when=checks@([0-9a-f]{7,64}))?`, (match) => {
   const verb = match[1];
   const answers = match[2];
   const run = match[3];
   if (verb === undefined || answers === undefined || run === undefined)
     return;
-  return { verb, answers: Number(answers), run: Number(run) };
-}, ({ verb, answers, run }) => `${verb} answers=${answers} run=${run}`, ({ verb }) => `atomaton:ended=${verb}`);
-var TOOK_TAG = makeCompoundTag("took", String.raw`(\d+) run=(\d+)`, (match) => {
+  const to = match[4];
+  const checksSha = match[5];
+  return {
+    verb,
+    answers: Number(answers),
+    run: Number(run),
+    ...to === undefined ? {} : { to },
+    ...checksSha === undefined ? {} : { checksSha }
+  };
+}, ({ verb, answers, run, to, checksSha }) => `${verb} answers=${answers} run=${run}${to === undefined ? "" : ` to=${to}`}${checksSha === undefined ? "" : ` when=checks@${checksSha}`}`, ({ verb }) => `atomaton:ended=${verb}`);
+var TOOK_TAG = makeCompoundTag("took", String.raw`(\d+) run=(\d+)(?: head=([0-9a-f]{7,64}))?`, (match) => {
   const ask = match[1];
   const run = match[2];
   if (ask === undefined || run === undefined)
     return;
-  return { ask: Number(ask), run: Number(run) };
-}, ({ ask, run }) => `${ask} run=${run}`, ({ ask }) => `atomaton:took=${ask}`);
+  const head = match[3];
+  return { ask: Number(ask), run: Number(run), ...head === undefined ? {} : { head } };
+}, ({ ask, run, head }) => `${ask} run=${run}${head === undefined ? "" : ` head=${head}`}`, ({ ask }) => `atomaton:took=${ask}`);
+var LEFT_FOR_PATROL_TAG = makeCompoundTag("left-for-patrol answers", String.raw`(\d+) run=(\d+)`, (match) => ({ answers: Number(match[1]), run: Number(match[2]) }), ({ answers, run }) => `${answers} run=${run}`, () => "atomaton:left-for-patrol");
+var QUEUE_TAG = makeCompoundTag("queue", String.raw`left|entered at=(\d+) head=([0-9a-f]{40}) base=(\S+)`, (match) => {
+  const [, at, head, base] = match;
+  if (at === undefined || head === undefined || base === undefined)
+    return { kind: "left" };
+  return { kind: "entered", approvedAt: Number(at), head, base };
+}, (r) => r.kind === "left" ? "left" : `entered at=${r.approvedAt} head=${r.head} base=${r.base}`, () => "atomaton:queue=");
 var HANDOVER_TAG = makeCompoundTag("handover", String.raw`(wrapped-up) ask=(\d+) run=(\d+)`, (match) => {
   const state = match[1];
   const ask = match[2];
@@ -17639,9 +17656,13 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 }, ({ supersede, by, run }) => by === undefined || run === undefined ? `${supersede}` : `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
+var AWAITS_TAG = numericTag("awaits");
+var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
+var UNFIXED_TAG = numericTag("unfixed");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
+var UPDATE_REPAIR_TAG = stringTag("update-repair", "requested");
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
 var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
 var DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
@@ -17654,20 +17675,37 @@ var LLM_CONTEXT_TAG = stringTag("llm-context", "include|exclude");
 var AGGREGATED_TAG = numericTag("aggregated");
 var LINK_INVALIDATED_TAG = stringTag("link-invalidated", "[A-Za-z0-9_:@.+-]+");
 var SUB_RESULT_TAG = numericTag("sub-result");
-var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?`, (match) => {
+var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?(?: next=([\w.-]+)(?: from=([\w.-]+))?)?`, (match) => {
   const head = match[1];
   const ask = match[2];
   const run = match[3];
+  const next = match[4];
+  const from = match[5];
   return {
     ...head !== undefined ? { head } : {},
     ...ask !== undefined ? { ask: Number(ask) } : {},
-    ...run !== undefined ? { run: Number(run) } : {}
+    ...run !== undefined ? { run: Number(run) } : {},
+    ...next !== undefined ? { next } : {},
+    ...from !== undefined ? { from } : {}
   };
 }, (hold) => [
   "validation",
   hold.head !== undefined ? `head=${hold.head}` : "",
-  hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
+  hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : "",
+  hold.next !== undefined ? `next=${hold.next}` : "",
+  hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+  id: m[1],
+  sha: m[2],
+  by: m[3],
+  reds: Number(m[4]),
+  tasks: m[5].split(",").map((pair) => {
+    const [issue, agent] = pair.split(":");
+    return { issue: Number(issue), agent };
+  })
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
@@ -17677,6 +17715,44 @@ var QUOTES_TAG = numericTag("quotes");
 function proseOnly(text) {
   return fenceSegments(text).map((segment) => segment.code ? `
 ` : segment.text).join("");
+}
+
+// src/adapters/github/gh-call-file.ts
+import { AsyncLocalStorage } from "async_hooks";
+import { appendFileSync, existsSync, readFileSync } from "fs";
+
+// src/domain/record/gh-calls.ts
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+var GH_CALLS_FILE_ENV = "ATOMATON_GH_CALLS_FILE";
+function untrustedCallsFile(file) {
+  return `${file}.untrusted`;
+}
+function ghCallLine(line) {
+  return JSON.stringify(line);
+}
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
+
+// src/adapters/github/gh-call-file.ts
+function tryAppend(file, line) {
+  try {
+    appendFileSync(file, `${line}
+`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var toolCall = new AsyncLocalStorage;
+function runAsToolCall(tool, fn, env = process.env) {
+  const file = env[GH_CALLS_FILE_ENV];
+  const line = ghCallLine({ toolCall: tool });
+  if (file && !tryAppend(file, line))
+    tryAppend(untrustedCallsFile(file), line);
+  return toolCall.run(tool, fn);
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
@@ -17826,7 +17902,9 @@ async function serveMcpServer(options) {
       return { content: [{ type: "text", text: `Error: ${refusal}` }], isError: true };
     }
     try {
-      const { text, meta, images } = await options.dispatch(name, args);
+      const call = () => options.dispatch(name, args);
+      const known = options.tools.some((tool) => tool.name === name);
+      const { text, meta, images } = await (known ? runAsToolCall(`${options.name}/${name}`, call) : call());
       return {
         content: [{ type: "text", text }, ...images ?? []],
         isError: false,
@@ -17839,6 +17917,7 @@ async function serveMcpServer(options) {
     }
   });
   server.oninitialized = () => {
+    options.onInitialized?.();
     attachReportChannel((level, message) => {
       server.sendLoggingMessage({ level, data: message }).catch((error) => {
         options.log(`could not report (${error.message}): ${message}`);
@@ -17963,9 +18042,16 @@ function endpointKey(args) {
 
 class CallCounter {
   counts = new Map;
-  record(args) {
+  notModified = 0;
+  record(args, requests = 1) {
     const key = endpointKey(args);
-    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + requests);
+  }
+  recordNotModified() {
+    this.notModified++;
+  }
+  snapshot() {
+    return Object.fromEntries(this.counts);
   }
   get total() {
     let sum = 0;
@@ -17977,24 +18063,32 @@ class CallCounter {
     if (this.total === 0)
       return "";
     const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+    const free = this.notModified > 0 ? ` not-modified=${this.notModified}` : "";
+    return `[gh-calls] total=${this.total}${free} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
   }
 }
 
+// src/adapters/github/gh-conditional.ts
+var VALUE_FLAGS2 = new Set(["--jq", "-q", "-H", "--header"]);
+
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
+var RUN_TIMEOUT_MS = 10 * 60000;
 function run(cmd, env) {
   const proc = Bun.spawnSync({
     cmd,
     stdout: "pipe",
     stderr: "pipe",
+    timeout: RUN_TIMEOUT_MS,
     ...env === undefined ? {} : { env }
   });
-  return {
-    code: proc.exitCode ?? 1,
-    stdout: proc.stdout ? proc.stdout.toString("utf8").trim() : "",
-    stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : ""
-  };
+  const stdout = proc.stdout ? proc.stdout.toString("utf8").trim() : "";
+  const stderr = proc.stderr ? proc.stderr.toString("utf8").trim() : "";
+  if (!proc.exitedDueToTimeout)
+    return { code: proc.exitCode ?? 1, stdout, stderr };
+  const reason = `${cmd[0]} timed out after ${RUN_TIMEOUT_MS / 1000}s and was stopped`;
+  return { code: 1, stdout, stderr: stderr ? `${stderr}
+${reason}` : reason };
 }
 function gitRun(...args) {
   return run(["git", ...args]);
@@ -18191,7 +18285,7 @@ async function fetchAttachment(a) {
 var FETCH_ATTACHMENT_DESCRIPTION = "Fetch one file a person attached to an issue and save it under /tmp, so a document can be opened, edited and " + "delivered (`publish_draft`) instead of pasted into the conversation. It reads " + "`https://github.com/user-attachments/files/<id>/<name>` and `https://private-user-images.githubusercontent.com/...` " + "and refuses every other host. It carries no credential \u2014 what it fetches is what an anonymous reader gets \u2014 and " + "the 302 GitHub answers is followed inside this call, because the signed URL it points at expires in five minutes " + "and a Location kept for a second call would already be dead. Returns the saved `path`, the decoded `bytes`, the " + "`content_type` and the `source_url`. A body over 25MB \u2014 the attachment ceiling \u2014 is refused and nothing is " + "written: `content-length` is checked first and the count is kept as the body streams, so up to the ceiling is held " + "in memory and the read is abandoned at the first chunk past it. A 200 carrying HTML is refused the same way \u2014 a " + "page rather than a document, and a path to it would be a path to a web page. `filename` names the saved file, since " + "an asset URL's last segment is often a generic `default.docx` while the comment shows the name it was attached as. " + "An attachment on a private repository is not measured: no credential is sent, so it comes back refused, and whether " + "GitHub answers a 404 or a page is unknown.";
 
 // src/entrypoints/tools/mcp/lib/attachments/publish-draft.ts
-import { mkdtempSync, readFileSync as readFileSync2, rmSync, statSync as statSync3, writeFileSync as writeFileSync2 } from "fs";
+import { mkdtempSync, readFileSync as readFileSync3, rmSync, statSync as statSync3, writeFileSync as writeFileSync2 } from "fs";
 import { tmpdir } from "os";
 import { isAbsolute, join as join2, resolve as resolve2, sep as sep2 } from "path";
 import { createRequire } from "module";
@@ -18199,7 +18293,7 @@ import { spawnSync } from "child_process";
 import { deflateSync } from "zlib";
 
 // src/adapters/runner/config.ts
-import { readFileSync } from "fs";
+import { readFileSync as readFileSync2 } from "fs";
 
 // src/domain/delivery/path-patterns.ts
 var NEGATION = "!";
@@ -18246,20 +18340,6 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
-// src/domain/delivery/merge-readiness.ts
-var HEAD_WILL_CHANGE = new Set([
-  "not-open",
-  "draft",
-  "conflicting",
-  "behind",
-  "mergeability-unknown"
-]);
-var CI_WOULD_BE_WASTED = new Set([
-  ...HEAD_WILL_CHANGE,
-  "checks-pending",
-  "checks-failing"
-]);
-
 // src/domain/machinery/machinery-layout.ts
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
@@ -18277,6 +18357,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
@@ -18302,6 +18383,7 @@ var AGENT_ENV_NAMES = [
   "PATH",
   "AGENT",
   "ATOMATON_UNTRUSTED_USER",
+  "ATOMATON_UNTRUSTED_BUN_CACHE",
   MACHINERY_ROOT_VAR,
   "GITHUB_REPOSITORY",
   "BRANCH",
@@ -18310,11 +18392,14 @@ var AGENT_ENV_NAMES = [
   "TYPE",
   "ATOMATON_RELOAD_COUNT",
   "ATOMATON_OPS_LOG",
+  "ATOMATON_GH_CALLS_FILE",
   "ATOMATON_RUN_DIR",
   "ATOMATON_RUN_URL",
   "ATOMATON_DISPATCHED_BY",
   "ATOMATON_ASK_ID",
   "GITHUB_RUN_ID",
+  "MCP_TOOL_TIMEOUT",
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
@@ -18470,7 +18555,6 @@ function planMinutes(waves) {
   return waveMinutes(waves) + WAVE_QUEUE_MINUTES * Math.max(waves.length, 1);
 }
 var DEFAULT_CHECK_WAIT_MINUTES = DEFAULT_CHECK_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
-var DEFAULT_DEPLOY_WAIT_MINUTES = DEFAULT_DEPLOY_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
 function waitProblem(entries) {
   const waves = wavePlan(entries);
   const work = waveMinutes(waves);
@@ -18561,7 +18645,7 @@ function resolveDeclaredJobs(raw, rules) {
     const gap = waveGapProblem(jobs.map((job) => job.wave));
     if (gap !== "")
       problems.push(`${rules.where} ${gap}`);
-    const wait = waitProblem(jobs);
+    const wait = rules.waitedFor ? waitProblem(jobs) : "";
     if (wait !== "")
       problems.push(`${rules.where}: ${wait}`);
   }
@@ -18651,6 +18735,7 @@ var CHECKS = {
   where: "checks.jobs",
   secrets: CHECK_JOB_RESERVED,
   defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES,
+  waitedFor: true,
   extra: {
     keys: ["extras"],
     read: (entry, where, problems) => {
@@ -18898,7 +18983,7 @@ var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
-var CHAIN_LABELS = ["in_progress", "waiting_for_person", "sub_issue", "launched"];
+var CHAIN_LABELS = ["in_progress", "waiting_for_person", "waiting_for_retry", "sub_issue", "launched"];
 
 // src/domain/delivery/shipped-workflows.ts
 function dispatchableWorkflow(name) {
@@ -18912,6 +18997,8 @@ var DEFAULT_CI_WORKFLOW = dispatchableWorkflow("atomaton-check.yml");
 var DEFAULT_CD_WORKFLOW = dispatchableWorkflow("atomaton-deploy.yml");
 var RUNNER_WORKFLOW = dispatchableWorkflow("atomaton-runner.yml");
 var PR_VALIDATION_WORKFLOW = dispatchableWorkflow("atomaton-validate-pr.yml");
+var ISSUE_CLOSED_WORKFLOW = dispatchableWorkflow("atomaton-sub-issue-closed.yml");
+var MERGE_QUEUE_WORKFLOW = dispatchableWorkflow("atomaton-merge-queue.yml");
 var UPDATE_WORKFLOW = dispatchableWorkflow("atomaton-update.yml");
 
 // src/domain/delivery/deliverable-integrity.ts
@@ -18941,7 +19028,6 @@ var CONFIG_SCHEMA = {
     update: { children: { on_new_release: null, detection_scope: null } },
     chain: {
       children: {
-        after_runs_without_change: null,
         labels: { children: Object.fromEntries(CHAIN_LABELS.map((name) => [name, null])), anyName: null }
       }
     },
@@ -18958,6 +19044,22 @@ var CONFIG_SCHEMA = {
     }
   }
 };
+var RETIRED_CONFIG_KEYS = ["chain.after_runs_without_change"];
+function publishedSchema() {
+  const schema = structuredClone(CONFIG_SCHEMA);
+  for (const path of RETIRED_CONFIG_KEYS) {
+    const names = path.split(".");
+    const leaf = names.pop();
+    let section = schema;
+    for (const name of names)
+      section = section.children[name];
+    section.children[leaf] = null;
+  }
+  return schema;
+}
+function configWarnings(config) {
+  return RETIRED_CONFIG_KEYS.filter((path) => isRecord5(config) && valueAt(config, path) !== undefined).map((path) => `\`${path}\` in config.yaml is a setting Atomaton no longer reads. The line can be deleted.`);
+}
 function isRecord5(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -19017,7 +19119,7 @@ function configDeclaration(version) {
   ];
   return {
     ...version === undefined ? {} : { version },
-    schema: CONFIG_SCHEMA,
+    schema: publishedSchema(),
     values,
     requiredAgents: REQUIRED_AGENT_KEYS,
     alternatives: alternativeSections(CONFIG_SCHEMA),
@@ -19117,9 +19219,9 @@ function configProblems(facts) {
 }
 
 // src/adapters/runner/deliverable-facts.ts
-import { existsSync, readdirSync, statSync as statSync2 } from "fs";
+import { existsSync as existsSync2, readdirSync, statSync as statSync2 } from "fs";
 function entriesIn(dir, cannot) {
-  if (!existsSync(dir))
+  if (!existsSync2(dir))
     return [];
   if (!statSync2(dir).isDirectory()) {
     throw new Error(`\`${dir}\` exists but is not a directory, so ${cannot}`);
@@ -19153,7 +19255,7 @@ function parseConfig(text) {
 function readConfigFile(path) {
   let text;
   try {
-    text = readFileSync(path, "utf8");
+    text = readFileSync2(path, "utf8");
   } catch (error) {
     if (error.code === "ENOENT")
       return { status: "missing", path };
@@ -19190,8 +19292,8 @@ function loadConfig() {
     agentNames: agentNamesIn(machineryPath(AGENT_DEFINITIONS_DIR)),
     workflowFiles: workflowFilesIn(machineryPath(WORKFLOWS_DIR))
   });
-  for (const problem of problems)
-    console.error(`::warning::${read.path}: ${problem}`);
+  for (const line of [...problems, ...configWarnings(read.config)])
+    console.error(`::warning::${read.path}: ${line}`);
   found = problems;
   loaded = { config };
   return config;
@@ -19441,7 +19543,7 @@ function ffmpeg(what, args) {
 function writeVideoThumbnail(source, destination, scratch) {
   const frame = join2(scratch, "frame.png");
   ffmpeg("take the video's first frame", ["-v", "error", "-i", source, "-frames:v", "1", "-f", "image2", frame]);
-  const { width, height } = pngSize(readFileSync2(frame));
+  const { width, height } = pngSize(readFileSync3(frame));
   const button = join2(scratch, "play.png");
   writeFileSync2(button, playButtonPng(Math.max(16, Math.round(Math.min(width, height) * 0.2))));
   ffmpeg("composite the play button", [

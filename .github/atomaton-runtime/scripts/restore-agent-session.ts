@@ -22,6 +22,10 @@ import {
 import { tmpdir } from "os";
 import { dirname, join, relative } from "path";
 
+// src/domain/work/mention.ts
+var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
+var MENTION = new RegExp(`(^|[^\\w@/-])@(${LOGIN_PATTERN})\\b(?!\\/)`, "g");
+
 // src/domain/delivery/api-usage.ts
 var VALUE_FLAGS = new Set([
   "-X",
@@ -61,9 +65,16 @@ function endpointKey(args) {
 
 class CallCounter {
   counts = new Map;
-  record(args) {
+  notModified = 0;
+  record(args, requests = 1) {
     const key = endpointKey(args);
-    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + requests);
+  }
+  recordNotModified() {
+    this.notModified++;
+  }
+  snapshot() {
+    return Object.fromEntries(this.counts);
   }
   get total() {
     let sum = 0;
@@ -75,24 +86,44 @@ class CallCounter {
     if (this.total === 0)
       return "";
     const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+    const free = this.notModified > 0 ? ` not-modified=${this.notModified}` : "";
+    return `[gh-calls] total=${this.total}${free} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
   }
 }
 
+// src/domain/record/gh-calls.ts
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
+
+// src/adapters/github/gh-call-file.ts
+import { AsyncLocalStorage } from "async_hooks";
+var toolCall = new AsyncLocalStorage;
+
+// src/adapters/github/gh-conditional.ts
+var VALUE_FLAGS2 = new Set(["--jq", "-q", "-H", "--header"]);
+
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
+var RUN_TIMEOUT_MS = 10 * 60000;
 function run(cmd, env) {
   const proc = Bun.spawnSync({
     cmd,
     stdout: "pipe",
     stderr: "pipe",
+    timeout: RUN_TIMEOUT_MS,
     ...env === undefined ? {} : { env }
   });
-  return {
-    code: proc.exitCode ?? 1,
-    stdout: proc.stdout ? proc.stdout.toString("utf8").trim() : "",
-    stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : ""
-  };
+  const stdout = proc.stdout ? proc.stdout.toString("utf8").trim() : "";
+  const stderr = proc.stderr ? proc.stderr.toString("utf8").trim() : "";
+  if (!proc.exitedDueToTimeout)
+    return { code: proc.exitCode ?? 1, stdout, stderr };
+  const reason = `${cmd[0]} timed out after ${RUN_TIMEOUT_MS / 1000}s and was stopped`;
+  return { code: 1, stdout, stderr: stderr ? `${stderr}
+${reason}` : reason };
 }
 function gitRun(...args) {
   return run(["git", ...args]);
@@ -153,6 +184,12 @@ function gitIn(cwd, ...args) {
     stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : ""
   };
 }
+var PUSH_ATTEMPTS = 10;
+function pushBackoff(attempt) {
+  if (attempt < PUSH_ATTEMPTS)
+    Bun.sleepSync(Math.random() * Math.min(attempt, 5) * 1000);
+}
+var DATA_REFSPEC = `+refs/heads/${DATA_BRANCH}:refs/remotes/origin/${DATA_BRANCH}`;
 function archiveSession(type, number, agent, content) {
   if (gitRun("ls-remote", "--exit-code", "origin", DATA_BRANCH).code !== 0)
     return;
@@ -163,7 +200,7 @@ function archiveSession(type, number, agent, content) {
   try {
     gitIn(worktreeDir, "config", "user.email", "action@github.com");
     gitIn(worktreeDir, "config", "user.name", "GitHub Actions");
-    for (let attempt = 1;attempt <= 5; attempt++) {
+    for (let attempt = 1;attempt <= PUSH_ATTEMPTS; attempt++) {
       gitIn(worktreeDir, "fetch", "origin", DATA_BRANCH);
       gitIn(worktreeDir, "reset", "--hard", `origin/${DATA_BRANCH}`);
       const archiveDir = join(worktreeDir, sessionDir(type, number), ARCHIVE_DIR);
@@ -180,7 +217,7 @@ function archiveSession(type, number, agent, content) {
         break;
       }
       console.error(`Archive push attempt ${attempt} failed -- retrying with the latest ${DATA_BRANCH} branch.`);
-      Bun.sleepSync(attempt * 2000);
+      pushBackoff(attempt);
     }
   } finally {
     gitRun("worktree", "remove", "--force", worktreeDir);
@@ -210,6 +247,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 

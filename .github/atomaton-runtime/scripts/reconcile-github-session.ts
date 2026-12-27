@@ -3,7 +3,7 @@
 
 // src/entrypoints/machinery/reconcile-github-session.ts
 import { createHash } from "crypto";
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { existsSync as existsSync2, readFileSync as readFileSync2, writeFileSync } from "fs";
 import { parseArgs } from "util";
 
 // src/entrypoints/machinery/lib/script-ref.ts
@@ -27,6 +27,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 
@@ -72,6 +73,10 @@ function actorOfUserType(type) {
   return actorFrom((type ?? "").trim().toLowerCase() === "bot");
 }
 
+// src/domain/work/mention.ts
+var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
+var MENTION = new RegExp(`(^|[^\\w@/-])@(${LOGIN_PATTERN})\\b(?!\\/)`, "g");
+
 // src/domain/delivery/api-usage.ts
 var VALUE_FLAGS = new Set([
   "-X",
@@ -111,9 +116,16 @@ function endpointKey(args) {
 
 class CallCounter {
   counts = new Map;
-  record(args) {
+  notModified = 0;
+  record(args, requests = 1) {
     const key = endpointKey(args);
-    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + requests);
+  }
+  recordNotModified() {
+    this.notModified++;
+  }
+  snapshot() {
+    return Object.fromEntries(this.counts);
   }
   get total() {
     let sum = 0;
@@ -125,14 +137,81 @@ class CallCounter {
     if (this.total === 0)
       return "";
     const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+    const free = this.notModified > 0 ? ` not-modified=${this.notModified}` : "";
+    return `[gh-calls] total=${this.total}${free} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
   }
 }
+function looksRateLimited(text) {
+  return /rate limit|HTTP 429/i.test(text);
+}
+function parseRateBuckets(response) {
+  const resources = response?.resources;
+  if (resources === null || typeof resources !== "object")
+    return [];
+  const buckets = [];
+  for (const [name, value] of Object.entries(resources)) {
+    const { limit, used, remaining, reset } = value ?? {};
+    if ([limit, used, remaining, reset].some((v) => typeof v !== "number"))
+      continue;
+    buckets.push({ name, limit, used, remaining, reset });
+  }
+  return buckets;
+}
+function refusalLine(error, buckets, resetAt) {
+  const said = error.split(/\r?\n/).find((line) => line.trim() !== "")?.trim() ?? "";
+  if (buckets.length === 0)
+    return `[rate-limit] refused: ${said} -- buckets unknown`;
+  const empty = buckets.filter((b) => b.remaining === 0);
+  const which = empty.length > 0 ? `empty: ${empty.map((b) => b.name).join(", ")}` : "no bucket empty, so a secondary limit";
+  const shown = buckets.filter((b) => b.name === "core" || b.name === "graphql" || b.remaining === 0);
+  const rows = shown.map((b) => `${b.name} used=${b.used}/${b.limit} reset=${resetAt(b.reset)}`);
+  return `[rate-limit] refused: ${said} -- ${which} -- ${rows.join(", ")}`;
+}
+
+// src/domain/record/gh-calls.ts
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+function limitReadings(buckets, token, at) {
+  return LIMIT_BUCKETS.flatMap((bucket) => buckets.filter((b) => b.name === bucket).map(({ limit, remaining }) => ({ token, bucket, at, limit, remaining })));
+}
+var GH_CALLS_FILE_ENV = "ATOMATON_GH_CALLS_FILE";
+function ghCallLine(line) {
+  return JSON.stringify(line);
+}
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
+
+// src/adapters/github/gh-call-file.ts
+import { AsyncLocalStorage } from "async_hooks";
+import { appendFileSync as appendFileSync2, existsSync, readFileSync } from "fs";
+function appendGhCallLine(line, env = process.env) {
+  const file = env[GH_CALLS_FILE_ENV];
+  if (file)
+    tryAppend(file, line);
+}
+function tryAppend(file, line) {
+  try {
+    appendFileSync2(file, `${line}
+`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var toolCall = new AsyncLocalStorage;
+function currentTool() {
+  return toolCall.getStore();
+}
+
+// src/adapters/github/gh-conditional.ts
+var VALUE_FLAGS2 = new Set(["--jq", "-q", "-H", "--header"]);
 
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
 var exitHookRegistered = false;
-function countCall(args) {
+function countCall(args, requests = 1) {
   if (!exitHookRegistered) {
     exitHookRegistered = true;
     process.on("exit", () => {
@@ -141,7 +220,52 @@ function countCall(args) {
         console.error(line);
     });
   }
-  calls.record(args);
+  calls.record(args, requests);
+  appendGhCallLine(ghCallLine({ counts: { [endpointKey(args)]: requests }, tool: currentTool() }));
+}
+function readRateLimit(env) {
+  const argv = ["api", "rate_limit"];
+  countCall(argv);
+  const read = run([...ghCommand(), ...argv], env);
+  if (read.code !== 0)
+    return [];
+  let response;
+  try {
+    response = JSON.parse(read.stdout);
+  } catch {
+    return [];
+  }
+  const token = env === undefined ? "github.token" : "ATOMATON_UPDATE_TOKEN";
+  const buckets = parseRateBuckets(response);
+  const limits = limitReadings(buckets, token, new Date().toISOString());
+  if (limits.length > 0)
+    appendGhCallLine(ghCallLine({ limits }));
+  return buckets;
+}
+var refusalExplained = false;
+function explainRefusal(result, env) {
+  if (result.code === 0 || refusalExplained || !looksRateLimited(result.text))
+    return;
+  refusalExplained = true;
+  const buckets = readRateLimit(env);
+  console.error(refusalLine(result.text, buckets, (seconds) => new Date(seconds * 1000).toISOString()));
+}
+var RUN_TIMEOUT_MS = 10 * 60000;
+function run(cmd, env) {
+  const proc = Bun.spawnSync({
+    cmd,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: RUN_TIMEOUT_MS,
+    ...env === undefined ? {} : { env }
+  });
+  const stdout = proc.stdout ? proc.stdout.toString("utf8").trim() : "";
+  const stderr = proc.stderr ? proc.stderr.toString("utf8").trim() : "";
+  if (!proc.exitedDueToTimeout)
+    return { code: proc.exitCode ?? 1, stdout, stderr };
+  const reason = `${cmd[0]} timed out after ${RUN_TIMEOUT_MS / 1000}s and was stopped`;
+  return { code: 1, stdout, stderr: stderr ? `${stderr}
+${reason}` : reason };
 }
 function ghCommand() {
   const fake = (process.env.ATOMATON_FAKE_GH ?? "").trim();
@@ -160,7 +284,9 @@ function ghBytes(...args) {
   refuseDispatch(args);
   countCall(args);
   const proc = Bun.spawnSync({ cmd: [...ghCommand(), ...args], stdout: "pipe", stderr: "pipe" });
-  return { code: proc.exitCode ?? 1, bytes: proc.stdout ?? new Uint8Array };
+  const code = proc.exitCode ?? 1;
+  explainRefusal({ code, text: proc.stderr ? proc.stderr.toString("utf8") : "" });
+  return { code, bytes: proc.stdout ?? new Uint8Array };
 }
 
 // src/adapters/github/issue-images.ts
@@ -376,14 +502,14 @@ function filterEventsForAgent(events, agentName, ownCommentIds) {
   return filtered;
 }
 function agentReadsImages(agentDefPath) {
-  if (!agentDefPath || !existsSync(agentDefPath))
+  if (!agentDefPath || !existsSync2(agentDefPath))
     return false;
-  return /^vision:\s*true\s*$/m.test(readFileSync(agentDefPath, "utf8"));
+  return /^vision:\s*true\s*$/m.test(readFileSync2(agentDefPath, "utf8"));
 }
 function contextLimitOf(agentDefPath) {
-  if (!agentDefPath || !existsSync(agentDefPath))
+  if (!agentDefPath || !existsSync2(agentDefPath))
     return;
-  const n = /^context_limit:\s*(\d+)\s*$/m.exec(readFileSync(agentDefPath, "utf8"))?.[1];
+  const n = /^context_limit:\s*(\d+)\s*$/m.exec(readFileSync2(agentDefPath, "utf8"))?.[1];
   return n === undefined ? undefined : Number(n);
 }
 function eventToUserMessage(event, content) {
@@ -501,8 +627,8 @@ function main() {
     console.error("usage: reconcile-github-session.ts --events events.json --agent-name AGENT --session session.json --out session.json");
     process.exit(2);
   }
-  const session = existsSync(values.session) ? JSON.parse(readFileSync(values.session, "utf8")) : { messages: [] };
-  const events = JSON.parse(readFileSync(values.events, "utf8"));
+  const session = existsSync2(values.session) ? JSON.parse(readFileSync2(values.session, "utf8")) : { messages: [] };
+  const events = JSON.parse(readFileSync2(values.events, "utf8"));
   const { mergedSession, changedCount, snapshotHash, eventCount } = reconcileGithubSession(session, events, values["agent-name"], {
     vision: agentReadsImages(values["agent-def"]),
     contextLimit: contextLimitOf(values["agent-def"]),
@@ -515,7 +641,8 @@ function main() {
     new_event_count: changedCount,
     context_snapshot_hash: snapshotHash,
     context_event_count: eventCount,
-    messages_before: mergedSession.messages?.length ?? 0
+    messages_before: mergedSession.messages?.length ?? 0,
+    runs_before: Array.isArray(mergedSession.atoma_runs) ? mergedSession.atoma_runs.length : 0
   });
   console.error(`Context build complete: ${events.length} events fetched, ${eventCount} shared messages, changed=${changedCount}`);
 }

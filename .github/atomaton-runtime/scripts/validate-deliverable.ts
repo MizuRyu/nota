@@ -2,9 +2,9 @@
 // @bun
 
 // src/entrypoints/machinery/validate-deliverable.ts
-import { chmodSync, existsSync as existsSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync6, writeFileSync as writeFileSync2 } from "fs";
+import { chmodSync, existsSync as existsSync6, mkdtempSync as mkdtempSync2, readFileSync as readFileSync8, writeFileSync as writeFileSync3 } from "fs";
 import { tmpdir as tmpdir2 } from "os";
-import { join as join6 } from "path";
+import { join as join7 } from "path";
 import { parseArgs } from "util";
 
 // src/adapters/runner/config.ts
@@ -55,20 +55,6 @@ function pathPatternProblem(pattern) {
   return "";
 }
 
-// src/domain/delivery/merge-readiness.ts
-var HEAD_WILL_CHANGE = new Set([
-  "not-open",
-  "draft",
-  "conflicting",
-  "behind",
-  "mergeability-unknown"
-]);
-var CI_WOULD_BE_WASTED = new Set([
-  ...HEAD_WILL_CHANGE,
-  "checks-pending",
-  "checks-failing"
-]);
-
 // src/domain/machinery/machinery-layout.ts
 var USER_ROOT = ".github/atomaton";
 var RUNTIME_ROOT = ".github/atomaton-runtime";
@@ -86,6 +72,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_MANIFEST = ".github/atomaton-release.json";
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
@@ -93,6 +80,7 @@ var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
 var BUILT_FROM = [
   [USER_ROOT, "content"],
   [SCRIPTS_DIR, "entrypoints/machinery"],
+  [LOCAL_SCRIPTS_DIR, "entrypoints/local"],
   [TOOLS_DIR, "entrypoints/tools"],
   [DEFAULTS_FILE, "entrypoints/defaults.yaml"]
 ];
@@ -124,6 +112,7 @@ var AGENT_ENV_NAMES = [
   "PATH",
   "AGENT",
   "ATOMATON_UNTRUSTED_USER",
+  "ATOMATON_UNTRUSTED_BUN_CACHE",
   MACHINERY_ROOT_VAR,
   "GITHUB_REPOSITORY",
   "BRANCH",
@@ -132,11 +121,14 @@ var AGENT_ENV_NAMES = [
   "TYPE",
   "ATOMATON_RELOAD_COUNT",
   "ATOMATON_OPS_LOG",
+  "ATOMATON_GH_CALLS_FILE",
   "ATOMATON_RUN_DIR",
   "ATOMATON_RUN_URL",
   "ATOMATON_DISPATCHED_BY",
   "ATOMATON_ASK_ID",
   "GITHUB_RUN_ID",
+  "MCP_TOOL_TIMEOUT",
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
@@ -292,7 +284,6 @@ function planMinutes(waves) {
   return waveMinutes(waves) + WAVE_QUEUE_MINUTES * Math.max(waves.length, 1);
 }
 var DEFAULT_CHECK_WAIT_MINUTES = DEFAULT_CHECK_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
-var DEFAULT_DEPLOY_WAIT_MINUTES = DEFAULT_DEPLOY_TIMEOUT_MINUTES + WAVE_QUEUE_MINUTES;
 function waitProblem(entries) {
   const waves = wavePlan(entries);
   const work = waveMinutes(waves);
@@ -383,7 +374,7 @@ function resolveDeclaredJobs(raw, rules) {
     const gap = waveGapProblem(jobs.map((job) => job.wave));
     if (gap !== "")
       problems.push(`${rules.where} ${gap}`);
-    const wait = waitProblem(jobs);
+    const wait = rules.waitedFor ? waitProblem(jobs) : "";
     if (wait !== "")
       problems.push(`${rules.where}: ${wait}`);
   }
@@ -473,6 +464,7 @@ var CHECKS = {
   where: "checks.jobs",
   secrets: CHECK_JOB_RESERVED,
   defaultTimeoutMinutes: DEFAULT_CHECK_TIMEOUT_MINUTES,
+  waitedFor: true,
   extra: {
     keys: ["extras"],
     read: (entry, where, problems) => {
@@ -724,7 +716,7 @@ var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
-var CHAIN_LABELS = ["in_progress", "waiting_for_person", "sub_issue", "launched"];
+var CHAIN_LABELS = ["in_progress", "waiting_for_person", "waiting_for_retry", "sub_issue", "launched"];
 function isRecord5(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -839,6 +831,8 @@ var DEFAULT_CI_WORKFLOW = dispatchableWorkflow("atomaton-check.yml");
 var DEFAULT_CD_WORKFLOW = dispatchableWorkflow("atomaton-deploy.yml");
 var RUNNER_WORKFLOW = dispatchableWorkflow("atomaton-runner.yml");
 var PR_VALIDATION_WORKFLOW = dispatchableWorkflow("atomaton-validate-pr.yml");
+var ISSUE_CLOSED_WORKFLOW = dispatchableWorkflow("atomaton-sub-issue-closed.yml");
+var MERGE_QUEUE_WORKFLOW = dispatchableWorkflow("atomaton-merge-queue.yml");
 var UPDATE_WORKFLOW = dispatchableWorkflow("atomaton-update.yml");
 
 // src/domain/delivery/deliverable-integrity.ts
@@ -868,7 +862,6 @@ var CONFIG_SCHEMA = {
     update: { children: { on_new_release: null, detection_scope: null } },
     chain: {
       children: {
-        after_runs_without_change: null,
         labels: { children: Object.fromEntries(CHAIN_LABELS.map((name) => [name, null])), anyName: null }
       }
     },
@@ -885,6 +878,22 @@ var CONFIG_SCHEMA = {
     }
   }
 };
+var RETIRED_CONFIG_KEYS = ["chain.after_runs_without_change"];
+function publishedSchema() {
+  const schema = structuredClone(CONFIG_SCHEMA);
+  for (const path of RETIRED_CONFIG_KEYS) {
+    const names = path.split(".");
+    const leaf = names.pop();
+    let section = schema;
+    for (const name of names)
+      section = section.children[name];
+    section.children[leaf] = null;
+  }
+  return schema;
+}
+function configWarnings(config) {
+  return RETIRED_CONFIG_KEYS.filter((path) => isRecord6(config) && valueAt(config, path) !== undefined).map((path) => `\`${path}\` in config.yaml is a setting Atomaton no longer reads. The line can be deleted.`);
+}
 function isRecord6(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -944,7 +953,7 @@ function configDeclaration(version) {
   ];
   return {
     ...version === undefined ? {} : { version },
-    schema: CONFIG_SCHEMA,
+    schema: publishedSchema(),
     values,
     requiredAgents: REQUIRED_AGENT_KEYS,
     alternatives: alternativeSections(CONFIG_SCHEMA),
@@ -1084,14 +1093,22 @@ function readConfigText(text, path) {
 }
 
 // src/domain/machinery/atoma-pin.ts
-var ATOMA_DEFAULT_VERSION = "v0.12.2";
+var ATOMA_DEFAULT_VERSION = "v0.12.17";
 
 // src/entrypoints/machinery/lib/release-files.ts
-import { existsSync as existsSync2, mkdtempSync, readFileSync as readFileSync3, readdirSync as readdirSync2, rmSync } from "fs";
+import { existsSync as existsSync4, mkdtempSync, readFileSync as readFileSync5, rmSync as rmSync2 } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { join as join2 } from "path";
+
+// src/domain/work/mention.ts
+var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
+var MENTION = new RegExp(`(^|[^\\w@/-])@(${LOGIN_PATTERN})\\b(?!\\/)`, "g");
 
 // src/domain/delivery/api-usage.ts
+function isSearchCall(args) {
+  const key = endpointKey(args);
+  return key.startsWith("api search/") || key.startsWith("search ");
+}
 var VALUE_FLAGS = new Set([
   "-X",
   "--method",
@@ -1130,9 +1147,16 @@ function endpointKey(args) {
 
 class CallCounter {
   counts = new Map;
-  record(args) {
+  notModified = 0;
+  record(args, requests = 1) {
     const key = endpointKey(args);
-    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + requests);
+  }
+  recordNotModified() {
+    this.notModified++;
+  }
+  snapshot() {
+    return Object.fromEntries(this.counts);
   }
   get total() {
     let sum = 0;
@@ -1144,14 +1168,290 @@ class CallCounter {
     if (this.total === 0)
       return "";
     const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    return `[gh-calls] total=${this.total} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+    const free = this.notModified > 0 ? ` not-modified=${this.notModified}` : "";
+    return `[gh-calls] total=${this.total}${free} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
   }
+}
+var DEBUG_LINE = /^(?:\* Request (?:at|to|took) |\[git(?:\.exe)? .*\]$)/;
+var REQUEST_LINE = /^\* Request to /;
+function splitDebugStderr(stderr) {
+  let requests = 0;
+  const kept = [];
+  for (const line of stderr.split(/\r?\n/)) {
+    if (REQUEST_LINE.test(line))
+      requests++;
+    if (!DEBUG_LINE.test(line))
+      kept.push(line);
+  }
+  return { requests, stderr: kept.join(`
+`).trim() };
+}
+function looksRateLimited(text) {
+  return /rate limit|HTTP 429/i.test(text);
+}
+function parseRateBuckets(response) {
+  const resources = response?.resources;
+  if (resources === null || typeof resources !== "object")
+    return [];
+  const buckets = [];
+  for (const [name, value] of Object.entries(resources)) {
+    const { limit, used, remaining, reset } = value ?? {};
+    if ([limit, used, remaining, reset].some((v) => typeof v !== "number"))
+      continue;
+    buckets.push({ name, limit, used, remaining, reset });
+  }
+  return buckets;
+}
+function refusalLine(error, buckets, resetAt) {
+  const said = error.split(/\r?\n/).find((line) => line.trim() !== "")?.trim() ?? "";
+  if (buckets.length === 0)
+    return `[rate-limit] refused: ${said} -- buckets unknown`;
+  const empty = buckets.filter((b) => b.remaining === 0);
+  const which = empty.length > 0 ? `empty: ${empty.map((b) => b.name).join(", ")}` : "no bucket empty, so a secondary limit";
+  const shown = buckets.filter((b) => b.name === "core" || b.name === "graphql" || b.remaining === 0);
+  const rows = shown.map((b) => `${b.name} used=${b.used}/${b.limit} reset=${resetAt(b.reset)}`);
+  return `[rate-limit] refused: ${said} -- ${which} -- ${rows.join(", ")}`;
+}
+
+// src/domain/record/gh-calls.ts
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+function limitReadings(buckets, token, at) {
+  return LIMIT_BUCKETS.flatMap((bucket) => buckets.filter((b) => b.name === bucket).map(({ limit, remaining }) => ({ token, bucket, at, limit, remaining })));
+}
+var GH_CALLS_FILE_ENV = "ATOMATON_GH_CALLS_FILE";
+function ghCallLine(line) {
+  return JSON.stringify(line);
+}
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
+
+// src/adapters/github/gh-call-file.ts
+import { AsyncLocalStorage } from "async_hooks";
+import { appendFileSync, existsSync as existsSync2, readFileSync as readFileSync2 } from "fs";
+function appendGhCallLine(line, env = process.env) {
+  const file = env[GH_CALLS_FILE_ENV];
+  if (file)
+    tryAppend(file, line);
+}
+function tryAppend(file, line) {
+  try {
+    appendFileSync(file, `${line}
+`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var toolCall = new AsyncLocalStorage;
+function currentTool() {
+  return toolCall.getStore();
+}
+
+// src/adapters/github/gh-conditional.ts
+import { createHash, randomBytes } from "crypto";
+import { existsSync as existsSync3, lstatSync, readFileSync as readFileSync3, renameSync, rmSync, writeFileSync } from "fs";
+import { join } from "path";
+var GH_ETAG_DIR_ENV = "ATOMATON_GH_ETAG_DIR";
+var PAGE_SIZE = 100;
+var VALUE_FLAGS2 = new Set(["--jq", "-q", "-H", "--header"]);
+function planRead(args, store, identity) {
+  if (store === null || args[0] !== "api")
+    return { kind: "plain" };
+  let path;
+  let paginate = false;
+  let jq = false;
+  const kept = [];
+  for (let i = 1;i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--paginate") {
+      paginate = true;
+      continue;
+    }
+    if (VALUE_FLAGS2.has(arg)) {
+      const value = args[i + 1];
+      if (value === undefined)
+        return { kind: "plain" };
+      if ((arg === "-H" || arg === "--header") && /^\s*if-(none-match|modified-since)\s*:/i.test(value)) {
+        return { kind: "plain" };
+      }
+      if (arg === "--jq" || arg === "-q")
+        jq = true;
+      kept.push(arg, value);
+      i++;
+      continue;
+    }
+    if (arg.startsWith("-"))
+      return { kind: "plain" };
+    if (path !== undefined)
+      return { kind: "plain" };
+    path = arg;
+  }
+  if (path === undefined)
+    return { kind: "plain" };
+  const bare = path.replace(/^\//, "").split(/[?#]/)[0];
+  if (bare === "graphql" || bare === "rate_limit")
+    return { kind: "plain" };
+  if (paginate && jq)
+    return { kind: "plain" };
+  if (paginate && !asksPageSizeOrNone(path))
+    return { kind: "plain" };
+  const key = createHash("sha256").update(JSON.stringify([args, identity.repo, identity.token])).digest("hex");
+  if (paginate && store.isPlain(key))
+    return { kind: "plain" };
+  const askedPath = paginate ? withPageSize(path) : path;
+  const read = store.get(key);
+  const argv = ["api", askedPath, ...kept, "-i"];
+  if (read !== null)
+    argv.push("-H", `If-None-Match: ${read.etag}`);
+  return { kind: "conditional", key, argv, kept: read, paginate };
+}
+function withPageSize(path) {
+  const [base, query = ""] = splitQuery(path);
+  if (pageSizes(query).length > 0)
+    return path;
+  return `${base}?${query === "" ? "" : `${query}&`}per_page=${PAGE_SIZE}`;
+}
+function asksPageSizeOrNone(path) {
+  return pageSizes(splitQuery(path)[1] ?? "").every((size) => size === String(PAGE_SIZE));
+}
+function pageSizes(query) {
+  return query === "" ? [] : query.split("&").filter((part) => part.startsWith("per_page=")).map((part) => part.slice("per_page=".length));
+}
+function splitQuery(path) {
+  const at = path.indexOf("?");
+  return at === -1 ? [path] : [path.slice(0, at), path.slice(at + 1)];
+}
+function splitIncluded(stdout) {
+  const status = /^HTTP\/[0-9.]+ ([0-9]{3})\b/.exec(stdout);
+  if (status === null)
+    return null;
+  const end = /\r?\n\r?\n/.exec(stdout);
+  const head = end === null ? stdout : stdout.slice(0, end.index);
+  const body = end === null ? "" : stdout.slice(end.index + end[0].length);
+  const headers = new Map;
+  for (const line of head.split(/\r?\n/).slice(1)) {
+    const colon = line.indexOf(":");
+    if (colon <= 0)
+      continue;
+    headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
+  }
+  return { status: Number(status[1]), headers, body: body.trim() };
+}
+function hasNextPage(link) {
+  return link !== undefined && /rel="next"/.test(link);
+}
+function settleRead(plan, result, store) {
+  const included = splitIncluded(result.stdout) ?? (/\bHTTP 304\b/.test(result.stderr) ? notModified() : null);
+  if (included === null) {
+    if (plan.paginate && result.code === 0) {
+      store.markPlain(plan.key);
+      return { kind: "reread" };
+    }
+    return { kind: "done", result };
+  }
+  if (included.status === 304) {
+    if (plan.kept === null)
+      return { kind: "reread" };
+    return { kind: "done", result: { code: 0, stdout: plan.kept.stdout, stderr: "" }, notModified: true };
+  }
+  const answered = { code: result.code, stdout: included.body, stderr: result.stderr };
+  if (included.status !== 200)
+    return { kind: "done", result: answered };
+  if (result.code !== 0) {
+    if (!plan.paginate)
+      return { kind: "done", result: answered };
+    store.markPlain(plan.key);
+    return { kind: "reread" };
+  }
+  if (plan.paginate && !isShortPage(included)) {
+    store.markPlain(plan.key);
+    store.drop(plan.key);
+    return { kind: "reread" };
+  }
+  const etag = included.headers.get("etag");
+  if (etag === undefined || etag === "")
+    store.drop(plan.key);
+  else
+    store.put(plan.key, { etag, stdout: included.body });
+  return { kind: "done", result: answered };
+}
+function notModified() {
+  return { status: 304, headers: new Map, body: "" };
+}
+function isShortPage(included) {
+  if (hasNextPage(included.headers.get("link")))
+    return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(included.body === "" ? "null" : included.body);
+  } catch {
+    return false;
+  }
+  return Array.isArray(parsed) && parsed.length < PAGE_SIZE;
+}
+function openStore(env = process.env, uid = process.getuid?.() ?? null) {
+  const dir = (env[GH_ETAG_DIR_ENV] ?? "").trim();
+  if (dir === "")
+    return null;
+  try {
+    const stat = lstatSync(dir);
+    if (stat.isSymbolicLink() || !stat.isDirectory())
+      return null;
+    if (stat.uid !== uid)
+      return null;
+    if ((stat.mode & 511) !== 448)
+      return null;
+  } catch {
+    return null;
+  }
+  return fileStore(dir);
+}
+function fileStore(dir) {
+  const file = (key) => join(dir, `${key}.json`);
+  const plain = (key) => join(dir, `${key}.plain`);
+  return {
+    get(key) {
+      try {
+        const read = JSON.parse(readFileSync3(file(key), "utf8"));
+        return typeof read.etag === "string" && typeof read.stdout === "string" ? { etag: read.etag, stdout: read.stdout } : null;
+      } catch {
+        return null;
+      }
+    },
+    put(key, read) {
+      const aside = join(dir, `${key}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+      try {
+        writeFileSync(aside, JSON.stringify(read), { mode: 384 });
+        renameSync(aside, file(key));
+      } catch {
+        try {
+          rmSync(aside, { force: true });
+        } catch {}
+      }
+    },
+    drop(key) {
+      try {
+        rmSync(file(key), { force: true });
+      } catch {}
+    },
+    isPlain(key) {
+      return existsSync3(plain(key));
+    },
+    markPlain(key) {
+      try {
+        writeFileSync(plain(key), "", { mode: 384 });
+      } catch {}
+    }
+  };
 }
 
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
 var exitHookRegistered = false;
-function countCall(args) {
+function countCall(args, requests = 1) {
   if (!exitHookRegistered) {
     exitHookRegistered = true;
     process.on("exit", () => {
@@ -1160,20 +1460,56 @@ function countCall(args) {
         console.error(line);
     });
   }
-  calls.record(args);
+  calls.record(args, requests);
+  appendGhCallLine(ghCallLine({ counts: { [endpointKey(args)]: requests }, tool: currentTool() }));
 }
+function readRateLimit(env) {
+  const argv = ["api", "rate_limit"];
+  countCall(argv);
+  const read = run([...ghCommand(), ...argv], env);
+  if (read.code !== 0)
+    return [];
+  let response;
+  try {
+    response = JSON.parse(read.stdout);
+  } catch {
+    return [];
+  }
+  const token = env === undefined ? "github.token" : "ATOMATON_UPDATE_TOKEN";
+  const buckets = parseRateBuckets(response);
+  const limits = limitReadings(buckets, token, new Date().toISOString());
+  if (limits.length > 0)
+    appendGhCallLine(ghCallLine({ limits }));
+  return buckets;
+}
+function sampleRateLimit(env) {
+  if (process.env[GH_CALLS_FILE_ENV])
+    readRateLimit(env);
+}
+var refusalExplained = false;
+function explainRefusal(result, env) {
+  if (result.code === 0 || refusalExplained || !looksRateLimited(result.text))
+    return;
+  refusalExplained = true;
+  const buckets = readRateLimit(env);
+  console.error(refusalLine(result.text, buckets, (seconds) => new Date(seconds * 1000).toISOString()));
+}
+var RUN_TIMEOUT_MS = 10 * 60000;
 function run(cmd, env) {
   const proc = Bun.spawnSync({
     cmd,
     stdout: "pipe",
     stderr: "pipe",
+    timeout: RUN_TIMEOUT_MS,
     ...env === undefined ? {} : { env }
   });
-  return {
-    code: proc.exitCode ?? 1,
-    stdout: proc.stdout ? proc.stdout.toString("utf8").trim() : "",
-    stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : ""
-  };
+  const stdout = proc.stdout ? proc.stdout.toString("utf8").trim() : "";
+  const stderr = proc.stderr ? proc.stderr.toString("utf8").trim() : "";
+  if (!proc.exitedDueToTimeout)
+    return { code: proc.exitCode ?? 1, stdout, stderr };
+  const reason = `${cmd[0]} timed out after ${RUN_TIMEOUT_MS / 1000}s and was stopped`;
+  return { code: 1, stdout, stderr: stderr ? `${stderr}
+${reason}` : reason };
 }
 function ghCommand() {
   const fake = (process.env.ATOMATON_FAKE_GH ?? "").trim();
@@ -1193,8 +1529,49 @@ function refuseDispatch(args) {
 }
 function runGh(args, env) {
   refuseDispatch(args);
+  const result = runCounted(args, env);
+  explainRefusal({ code: result.code, text: result.stderr || result.stdout }, env);
+  if (isSearchCall(args))
+    sampleRateLimit(env);
+  return result;
+}
+function runCounted(args, env) {
+  const plan = env === undefined ? planRead(args, readStore(), ambientIdentity()) : { kind: "plain" };
+  if (plan.kind === "plain")
+    return runPlain(args, env);
+  countCall(args);
+  const settled = settleRead(plan, run([...ghCommand(), ...plan.argv]), readStore());
+  if (settled.kind === "done") {
+    if (settled.notModified)
+      countNotModified();
+    return settled.result;
+  }
+  return runPlain(args);
+}
+function runPlain(args, env) {
+  if (args.includes("--paginate"))
+    return runPaginated(args, env);
   countCall(args);
   return run([...ghCommand(), ...args], env);
+}
+function countNotModified() {
+  calls.recordNotModified();
+  appendGhCallLine(ghCallLine({ notModified: 1 }));
+}
+var store;
+function readStore() {
+  if (store === undefined)
+    store = openStore();
+  return store;
+}
+function ambientIdentity() {
+  return { repo: `cwd:${process.cwd()}`, token: process.env.GH_TOKEN ?? "" };
+}
+function runPaginated(args, env) {
+  const result = run([...ghCommand(), ...args], { ...env ?? process.env, GH_DEBUG: "1" });
+  const { requests, stderr } = splitDebugStderr(result.stderr);
+  countCall(args, Math.max(1, requests));
+  return { ...result, stderr };
 }
 function ghRead(...args) {
   return retryRead(args, () => gh(...args));
@@ -1219,7 +1596,7 @@ function looksTransient(result) {
 }
 
 // src/entrypoints/machinery/lib/zip-read.ts
-import { readFileSync as readFileSync2 } from "fs";
+import { readFileSync as readFileSync4 } from "fs";
 import { inflateRawSync } from "zlib";
 var EOCD_SIG = 101010256;
 var CENTRAL_SIG = 33639248;
@@ -1228,7 +1605,7 @@ var EOCD_MAX_SEARCH = 22 + 65535;
 function readFileEntries(path) {
   let buf;
   try {
-    buf = readFileSync2(path);
+    buf = readFileSync4(path);
   } catch (error) {
     return { why: `could not read the archive at ${path}: ${error.message}` };
   }
@@ -1302,16 +1679,18 @@ function zipEntries(path) {
 // src/entrypoints/machinery/lib/release-files.ts
 var UPSTREAM_REPOSITORY = "yuma-seno/atomaton";
 var ASSET_NAME = "atomaton-delivery.zip";
+var NO_SUCH_ASSET = /release not found|no assets match|HTTP 404/i;
 function releaseFiles(tag) {
-  const dir = mkdtempSync(join(tmpdir(), "atomaton-release-"));
+  const dir = mkdtempSync(join2(tmpdir(), "atomaton-release-"));
   try {
     const downloaded = ghRead("release", "download", tag, "-R", UPSTREAM_REPOSITORY, "-p", ASSET_NAME, "-D", dir);
     if (downloaded.code !== 0) {
-      return { why: `could not download ${tag}'s ${ASSET_NAME}: ${downloaded.stderr.trim() || `gh exited ${downloaded.code}`}` };
+      const said = downloaded.stderr.trim() || `gh exited ${downloaded.code}`;
+      return { why: `could not download ${tag}'s ${ASSET_NAME}: ${said}`, unfetched: !NO_SUCH_ASSET.test(said) };
     }
-    const asset = join(dir, ASSET_NAME);
-    if (!existsSync2(asset)) {
-      return { why: `${tag}'s download reported success but left no ${ASSET_NAME}` };
+    const asset = join2(dir, ASSET_NAME);
+    if (!existsSync4(asset)) {
+      return { why: `${tag}'s download reported success but left no ${ASSET_NAME}`, unfetched: true };
     }
     const read = zipEntries(asset);
     if ("why" in read) {
@@ -1342,7 +1721,7 @@ function releaseFiles(tag) {
     return { files: { manifest, files } };
   } finally {
     try {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      rmSync2(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     } catch {}
   }
 }
@@ -5332,28 +5711,35 @@ ${Bun.YAML.stringify(composed, null, 2)}
 }
 
 // src/adapters/runner/models.ts
-import { existsSync as existsSync3, mkdirSync, readdirSync as readdirSync3, readFileSync as readFileSync4, writeFileSync } from "fs";
-import { join as join2 } from "path";
+import { existsSync as existsSync5, mkdirSync, readdirSync as readdirSync2, readFileSync as readFileSync6, writeFileSync as writeFileSync2 } from "fs";
+import { join as join3 } from "path";
 function readModelsConfig(path) {
-  return parseModelsConfig(readFileSync4(path, "utf8"), path);
+  return parseModelsConfig(readFileSync6(path, "utf8"), path);
+}
+var MODELS_MISSING_MESSAGE = ".github/atomaton/models.yaml is missing. Atomaton reads it to choose the provider and model of every agent and delegate, and runs nothing without it. Copy .github/atomaton/models.yaml from the release archive (atomaton-delivery.zip) of the version you are installing, or write one; see .github/atomaton/README.md.";
+function readProjectModels(atomatonDir) {
+  const file = join3(atomatonDir, "models.yaml");
+  if (!existsSync5(file))
+    throw new ModelsConfigError(file, [MODELS_MISSING_MESSAGE]);
+  return { config: readModelsConfig(file), file };
 }
 function readDefinitions(atomatonDir) {
   const found = [];
-  const agentsDir = join2(atomatonDir, "agent-definitions");
-  if (existsSync3(agentsDir)) {
-    for (const file of readdirSync3(agentsDir).sort()) {
+  const agentsDir = join3(atomatonDir, "agent-definitions");
+  if (existsSync5(agentsDir)) {
+    for (const file of readdirSync2(agentsDir).sort()) {
       if (!file.endsWith(".md"))
         continue;
-      const path = join2(agentsDir, file);
-      found.push({ name: file.slice(0, -".md".length), path, kind: "agent", text: readFileSync4(path, "utf8") });
+      const path = join3(agentsDir, file);
+      found.push({ name: file.slice(0, -".md".length), path, kind: "agent", text: readFileSync6(path, "utf8") });
     }
   }
-  const delegatesDir = join2(atomatonDir, "delegates");
-  if (existsSync3(delegatesDir)) {
-    for (const entry of readdirSync3(delegatesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      const path = join2(delegatesDir, entry.name, "agent.md");
-      if (entry.isDirectory() && existsSync3(path))
-        found.push({ name: entry.name, path, kind: "delegate", text: readFileSync4(path, "utf8") });
+  const delegatesDir = join3(atomatonDir, "delegates");
+  if (existsSync5(delegatesDir)) {
+    for (const entry of readdirSync2(delegatesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join3(delegatesDir, entry.name, "agent.md");
+      if (entry.isDirectory() && existsSync5(path))
+        found.push({ name: entry.name, path, kind: "delegate", text: readFileSync6(path, "utf8") });
     }
   }
   return found;
@@ -5364,7 +5750,7 @@ function writeComposedDefinitions(definitions, config, outDir, pick) {
     const entry = config.agents[definition.name];
     if (entry === undefined)
       continue;
-    writeFileSync(join2(outDir, `${definition.name}.md`), composeDefinition(definition, entry.vision, pick(definition.name)));
+    writeFileSync2(join3(outDir, `${definition.name}.md`), composeDefinition(definition, entry.vision, pick(definition.name)));
   }
 }
 function firstRow(config, name) {
@@ -5372,7 +5758,7 @@ function firstRow(config, name) {
 }
 
 // src/domain/machinery/tools-file.ts
-import { isAbsolute as isAbsolute2, join as join5, resolve as resolve2 } from "path";
+import { isAbsolute as isAbsolute2, join as join6, resolve as resolve2 } from "path";
 
 // src/shared/tool-output.ts
 var TOOL_OUTPUT_BUDGET = 8000;
@@ -5380,23 +5766,23 @@ var TOOL_OUTPUT_BACKSTOP = TOOL_OUTPUT_BUDGET * 2;
 var PER_ITEM_BUDGET = Math.floor(TOOL_OUTPUT_BUDGET / 5);
 
 // src/domain/machinery/shipped-servers.ts
-import { readFileSync as readFileSync5 } from "fs";
-import { dirname, join as join3 } from "path";
+import { readFileSync as readFileSync7 } from "fs";
+import { dirname, join as join4 } from "path";
 import { fileURLToPath } from "url";
 function defaultPath() {
-  return join3(dirname(fileURLToPath(import.meta.url)), "..", "..", ...sourceOf(DEFAULTS_FILE).split("/"));
+  return join4(dirname(fileURLToPath(import.meta.url)), "..", "..", ...sourceOf(DEFAULTS_FILE).split("/"));
 }
 var cached;
 function toolDefaults(path = defaultPath()) {
   if (cached)
     return cached;
-  const parsed = Bun.YAML.parse(readFileSync5(path, "utf8"));
+  const parsed = Bun.YAML.parse(readFileSync7(path, "utf8"));
   cached = { watch: parsed.tools?.watch ?? {}, servers: parsed.tools?.servers ?? {} };
   return cached;
 }
 
 // src/domain/machinery/untrusted-servers.ts
-import { isAbsolute, join as join4, resolve } from "path";
+import { isAbsolute, join as join5, resolve } from "path";
 var RUN_AS_UNTRUSTED = "run_as_untrusted.sh";
 var SHIPPED_UNTRUSTED = new Set(["shell"]);
 function isUntrustedServer(name, shippedNames) {
@@ -5414,7 +5800,7 @@ function asUntrustedServer(server, toolsDir) {
 }
 function wrapperPath(toolsDir) {
   const from = isAbsolute(toolsDir) ? toolsDir : resolve(toolsDir);
-  return join4(from, RUN_AS_UNTRUSTED).split("\\").join("/");
+  return join5(from, RUN_AS_UNTRUSTED).split("\\").join("/");
 }
 
 // src/domain/machinery/tools-file.ts
@@ -5479,10 +5865,13 @@ function absolutePath(script, base) {
   if (isAbsolute2(script))
     return script;
   const from = isAbsolute2(base) ? base : resolve2(base);
-  return join5(from, script).split("\\").join("/");
+  return join6(from, script).split("\\").join("/");
 }
 function reservedServerNames(tools) {
   return Object.keys(tools?.servers ?? {}).filter((name) => name === "hooks");
+}
+function builtinNamespaceServerNames(tools) {
+  return Object.entries(tools?.servers ?? {}).filter(([name, server]) => (name === "builtin" || name.startsWith("builtin__")) && server?.unprefixed !== true).map(([name]) => name);
 }
 
 // src/entrypoints/machinery/lib/script-ref.ts
@@ -5520,10 +5909,10 @@ ${stderr}`);
   return [`${label}: \`atoma validate\` failed without saying why: ${stderr.trim() || stdout.trim() || "no output"}`];
 }
 function writeToolsFileFor(root) {
-  const atomaDir = join6(root, ".github", "atomaton");
-  const runtime = join6(root, ".github", "atomaton-runtime");
-  const runtimeTools = join6(runtime, "tools");
-  const config = readConfigFile(join6(atomaDir, "config.yaml"));
+  const atomaDir = join7(root, ".github", "atomaton");
+  const runtime = join7(root, ".github", "atomaton-runtime");
+  const runtimeTools = join7(runtime, "tools");
+  const config = readConfigFile(join7(atomaDir, "config.yaml"));
   if (config.status !== "read") {
     throw new Error(config.status === "missing" ? `${config.path} is missing` : `${config.path} is not valid YAML: ${config.reason}`);
   }
@@ -5532,19 +5921,23 @@ function writeToolsFileFor(root) {
   if (collisions.length > 0) {
     throw new Error(`\`tools.servers\` may not be named ${collisions.join(", ")} \u2014 reserved by the core`);
   }
-  const out = join6(mkdtempSync2(join6(tmpdir2(), "atomaton-validate-")), "tools.yaml");
-  writeFileSync2(out, Bun.YAML.stringify(toolsFileFrom(tools, runtimeTools, join6(runtime, "defaults.yaml")), null, 2));
+  const builtins = builtinNamespaceServerNames(tools);
+  if (builtins.length > 0) {
+    throw new Error(`\`tools.servers\` may not be named ${builtins.join(", ")} \u2014 the core reserves the \`builtin__\` ` + "tool namespace, so a run of an agent that lists such a server fails at startup. " + "Rename the server, and update `mcp_servers` in the agent definitions that list it.");
+  }
+  const out = join7(mkdtempSync2(join7(tmpdir2(), "atomaton-validate-")), "tools.yaml");
+  writeFileSync3(out, Bun.YAML.stringify(toolsFileFrom(tools, runtimeTools, join7(runtime, "defaults.yaml")), null, 2));
   return out;
 }
 var MANIFEST = [".github", "atomaton-release.json"];
 var DEPLOYED_MANIFEST = MANIFEST.join("/");
 var DECLARATION_IN_RELEASE = ".github/atomaton-runtime/config-declaration.json";
 function versionOf(path, what) {
-  if (!existsSync4(path))
+  if (!existsSync6(path))
     return { why: `${path} is missing, so ${what} which release it is` };
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync6(path, "utf8"));
+    parsed = JSON.parse(readFileSync8(path, "utf8"));
   } catch (error) {
     return { why: `${path} could not be parsed: ${error.message}` };
   }
@@ -5554,7 +5947,7 @@ function versionOf(path, what) {
   return { version: version.trim() };
 }
 function treeVersion(root) {
-  return versionOf(join6(root, ...MANIFEST), "the tree cannot say");
+  return versionOf(join7(root, ...MANIFEST), "the tree cannot say");
 }
 function deployedVersion() {
   return versionOf(DEPLOYED_MANIFEST, "this script cannot say");
@@ -5634,9 +6027,9 @@ function atomaVersion(atoma) {
     return null;
   }
 }
-function composeForValidation(modelsFile, atomaDir, composedDir, problems) {
+function composeForValidation(atomaDir, composedDir, problems) {
   try {
-    const config = readModelsConfig(modelsFile);
+    const config = readProjectModels(atomaDir).config;
     const definitions = readDefinitions(atomaDir);
     problems.push(...definitionProblems(config, definitions));
     const agents = definitions.filter((d) => d.kind === "agent" && config.agents[d.name] !== undefined);
@@ -5649,25 +6042,22 @@ function composeForValidation(modelsFile, atomaDir, composedDir, problems) {
     return [];
   }
 }
-function definitionsToValidate(atomaDir, rawNames, problems) {
-  const modelsFile = join6(atomaDir, "models.yaml");
-  if (!existsSync4(modelsFile))
-    return { dir: join6(atomaDir, "agent-definitions"), names: rawNames };
-  const dir = join6(mkdtempSync2(join6(tmpdir2(), "validate-deliverable-composed-")), "agent-definitions");
-  return { dir, names: composeForValidation(modelsFile, atomaDir, dir, problems) };
+function definitionsToValidate(atomaDir, problems) {
+  const dir = join7(mkdtempSync2(join7(tmpdir2(), "validate-deliverable-composed-")), "agent-definitions");
+  return { dir, names: composeForValidation(atomaDir, dir, problems) };
 }
 function pinnedAtoma(atoma, pinned = ATOMA_DEFAULT_VERSION, download = downloadAtoma) {
   if (atomaVersion(atoma) === pinned.replace(/^v/, ""))
     return { bin: atoma };
-  const dir = mkdtempSync2(join6(tmpdir2(), "atomaton-atoma-"));
-  const dest = join6(dir, "atoma");
+  const dir = mkdtempSync2(join7(tmpdir2(), "atomaton-atoma-"));
+  const dest = join7(dir, "atoma");
   const got = download(pinned, dest);
   if ("why" in got)
     return { why: `could not obtain atoma ${pinned}: ${got.why}` };
   return { bin: dest };
 }
 function collect(root, requestedAtoma, download) {
-  if (!existsSync4(root))
+  if (!existsSync6(root))
     throw new CannotCheck(`--root ${root} does not exist`);
   const pinned = pinnedAtoma(requestedAtoma, ATOMA_DEFAULT_VERSION, download);
   if ("why" in pinned)
@@ -5679,19 +6069,19 @@ function collect(root, requestedAtoma, download) {
   const judged = declarationFor(root, deployed.version);
   if ("why" in judged)
     throw new CannotCheck(judged.why);
-  const atomaDir = join6(root, ".github", "atomaton");
-  const agentDir = join6(atomaDir, "agent-definitions");
-  const configFile = join6(atomaDir, "config.yaml");
+  const atomaDir = join7(root, ".github", "atomaton");
+  const agentDir = join7(atomaDir, "agent-definitions");
+  const configFile = join7(atomaDir, "config.yaml");
   let names;
   let workflowFiles;
   try {
     names = agentNamesIn(agentDir);
-    workflowFiles = workflowFilesIn(join6(root, ".github", "workflows"));
+    workflowFiles = workflowFilesIn(join7(root, ".github", "workflows"));
   } catch (error) {
     throw new CannotCheck(error.message);
   }
   const problems = [];
-  if (!existsSync4(configFile)) {
+  if (!existsSync6(configFile)) {
     problems.push(`${configFile} is missing. Every workflow reads it.`);
   } else {
     const config = readConfigFile(configFile);
@@ -5699,6 +6089,8 @@ function collect(root, requestedAtoma, download) {
       problems.push(`${configFile} is not valid YAML: ${config.reason}`);
     }
     if (config.status === "read" && config.config !== undefined) {
+      for (const warning of configWarnings(config.config))
+        console.log(`::warning::${configFile}: ${warning}`);
       problems.push(...configProblems({
         config: config.config,
         agentNames: names,
@@ -5707,7 +6099,7 @@ function collect(root, requestedAtoma, download) {
       }));
     }
   }
-  const { dir: definitionDir, names: definitionNames } = definitionsToValidate(atomaDir, names, problems);
+  const { dir: definitionDir, names: definitionNames } = definitionsToValidate(atomaDir, problems);
   if (names.length > 0) {
     let toolsFile;
     try {
@@ -5716,25 +6108,25 @@ function collect(root, requestedAtoma, download) {
       problems.push(`could not write the tools file from config.yaml: ${error.message}`);
       return problems;
     }
-    const skillsDir = join6(atomaDir, "skills");
-    if (existsSync4(skillsDir)) {
-      problems.push(...validateAgentDefinition(atoma, join6(definitionDir, `${definitionNames[0] ?? names[0]}.md`), toolsFile, "skills", [
+    const skillsDir = join7(atomaDir, "skills");
+    if (existsSync6(skillsDir)) {
+      problems.push(...validateAgentDefinition(atoma, join7(definitionDir, `${definitionNames[0] ?? names[0]}.md`), toolsFile, "skills", [
         "--skills-dir",
         skillsDir
       ]));
     }
     for (const name of definitionNames) {
-      problems.push(...validateAgentDefinition(atoma, join6(definitionDir, `${name}.md`), toolsFile, `${name}.md`));
+      problems.push(...validateAgentDefinition(atoma, join7(definitionDir, `${name}.md`), toolsFile, `${name}.md`));
     }
   }
   return problems;
 }
 function writeReports(opts) {
   if (opts.report)
-    writeFileSync2(opts.report, opts.problems.map((problem) => `${problem}
+    writeFileSync3(opts.report, opts.problems.map((problem) => `${problem}
 `).join(""));
   if (opts.cannotCheck)
-    writeFileSync2(opts.cannotCheck, opts.reason === undefined ? "" : `${opts.reason}
+    writeFileSync3(opts.cannotCheck, opts.reason === undefined ? "" : `${opts.reason}
 `);
 }
 function main() {

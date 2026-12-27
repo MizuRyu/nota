@@ -3,7 +3,7 @@
 
 // src/entrypoints/machinery/ask-again.ts
 import { spawnSync as spawnSync2 } from "child_process";
-import { copyFileSync, existsSync, readFileSync as readFileSync2, rmSync, writeFileSync as writeFileSync2 } from "fs";
+import { copyFileSync, existsSync as existsSync2, readFileSync as readFileSync2, rmSync, writeFileSync as writeFileSync2 } from "fs";
 import { join as join2 } from "path";
 import { parseArgs } from "util";
 
@@ -24,6 +24,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
@@ -46,12 +47,22 @@ var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
 var MENTION = new RegExp(`(^|[^\\w@/-])@(${LOGIN_PATTERN})\\b(?!\\/)`, "g");
 
 // src/domain/work/ending-calls.ts
+var GLUED_CALL = new RegExp(`(?:(?:[^\\s./\\\\(\\[{"'\`=:]|[^\\s(\\[{=:]["'\`])\\.|[\u3002!?\uFF01\uFF1F])/(${AGENT_NAME_PATTERN})$`);
 var NOT_ONE_CALL = "calls more than one thing, or has a call-shaped line no reader would start";
 
 // src/adapters/runner/machinery.ts
 function machineryRoot() {
   return process.env[MACHINERY_ROOT_VAR]?.trim() || undefined;
 }
+
+// src/domain/record/gh-calls.ts
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+var GH_CALLS_FILE_ENV = "ATOMATON_GH_CALLS_FILE";
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
 
 // src/entrypoints/machinery/lib/agent-env.ts
 function buildAgentEnv(source, paths) {
@@ -61,6 +72,7 @@ function buildAgentEnv(source, paths) {
     ["AGENT", source.AGENT ?? ""],
     [MACHINERY_ROOT_VAR, source[MACHINERY_ROOT_VAR] ?? ""],
     ["ATOMATON_UNTRUSTED_USER", source.ATOMATON_UNTRUSTED_USER ?? ""],
+    ["ATOMATON_UNTRUSTED_BUN_CACHE", source.ATOMATON_UNTRUSTED_BUN_CACHE ?? ""],
     ["GITHUB_REPOSITORY", source.GITHUB_REPOSITORY ?? ""],
     ["BRANCH", source.BRANCH ?? ""],
     ["NUMBER", source.NUMBER ?? ""],
@@ -71,8 +83,11 @@ function buildAgentEnv(source, paths) {
     ["ATOMATON_ASK_ID", source.ATOMATON_ASK_ID ?? ""],
     ["GITHUB_RUN_ID", source.GITHUB_RUN_ID ?? ""],
     ["ATOMATON_OPS_LOG", source.ATOMATON_OPS_LOG ?? ""],
+    [GH_CALLS_FILE_ENV, source[GH_CALLS_FILE_ENV] ?? ""],
     ["ATOMATON_RUN_DIR", paths.runDir],
     ["ATOMATON_RUN_URL", `${source.GITHUB_SERVER_URL ?? ""}/${source.GITHUB_REPOSITORY ?? ""}/actions/runs/${source.GITHUB_RUN_ID ?? ""}`],
+    ["MCP_TOOL_TIMEOUT", "3720000"],
+    ["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0"],
     ["XDG_CACHE_HOME", paths.toolCache],
     ["XDG_CONFIG_HOME", `${paths.toolCache}/config`],
     ["XDG_DATA_HOME", `${paths.toolCache}/data`],
@@ -99,7 +114,7 @@ function buildAgentEnv(source, paths) {
 
 // src/entrypoints/machinery/lib/atoma-launch.ts
 import { spawn, spawnSync } from "child_process";
-import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "fs";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync, writeSync } from "fs";
 import { join } from "path";
 
 // src/domain/work/session.ts
@@ -141,6 +156,10 @@ function lastTurnText(session, from, previous) {
 // src/entrypoints/machinery/lib/atoma-launch.ts
 var LAUNCH_HEADROOM_SECS = 180;
 var TIMED_OUT = 124;
+var STOP_GRACE_SECS = 180;
+var STOPPED = 130;
+var STOP_WATCH_LOG = "stop-watch.log";
+var STOP_POLL_SECS = 1;
 var KILL_GRACE_SECS = 10;
 function launchCeilingSecs(budgetSecs) {
   return budgetSecs + LAUNCH_HEADROOM_SECS;
@@ -203,7 +222,13 @@ async function launchAtoma(opts) {
     mirror: (chunk) => {
       process.stderr.write(chunk);
     },
-    stop: stopProcess
+    stop: stopProcess,
+    stopRequest: {
+      file: opts.stopFile,
+      watchLog: opts.stopWatchLog,
+      graceSecs: STOP_GRACE_SECS,
+      pollSecs: STOP_POLL_SECS
+    }
   });
   let text = "";
   try {
@@ -237,7 +262,10 @@ function watchChild(argv, bounds, outFd, logsFd) {
   return new Promise((resolve) => {
     const timers = [];
     let settled = false;
-    let timedOut = false;
+    let ending;
+    let stopSeen = false;
+    let relayed = 0;
+    let poll;
     let spawnError;
     const note = (line) => {
       const chunk = Buffer.from(`${line}
@@ -245,12 +273,24 @@ function watchChild(argv, bounds, outFd, logsFd) {
       writeSync(logsFd, chunk);
       bounds.mirror(chunk);
     };
+    const relayWatchLog = () => {
+      const path = bounds.stopRequest?.watchLog;
+      if (path === undefined || !existsSync(path))
+        return;
+      const fresh = readFileSync(path).subarray(relayed);
+      if (fresh.length === 0)
+        return;
+      relayed += fresh.length;
+      bounds.mirror(fresh);
+    };
     const settle = (status) => {
       if (settled)
         return;
       settled = true;
       for (const timer of timers)
         clearTimeout(timer);
+      clearInterval(poll);
+      relayWatchLog();
       resolve(status);
     };
     child.on("error", (error) => {
@@ -259,8 +299,8 @@ function watchChild(argv, bounds, outFd, logsFd) {
       settle(execFailureStatus(spawnError));
     });
     child.on("close", (code, signal) => {
-      if (timedOut)
-        return settle(TIMED_OUT);
+      if (ending !== undefined)
+        return settle(ending);
       if (spawnError)
         return settle(execFailureStatus(spawnError));
       if (code === null && signal === "SIGTERM") {
@@ -268,9 +308,11 @@ function watchChild(argv, bounds, outFd, logsFd) {
       }
       settle(code ?? 1);
     });
-    timers.push(setTimeout(() => {
-      timedOut = true;
-      note(`atoma-launch: no exit within ${bounds.ceilingSecs}s, the ceiling above its own ` + `budget; stopping it here so the step ends with what it wrote rather than with nothing`);
+    const end = (status, why) => {
+      if (ending !== undefined || settled)
+        return;
+      ending = status;
+      why();
       bounds.stop(child, "SIGTERM");
       timers.push(setTimeout(() => {
         bounds.stop(child, "SIGKILL");
@@ -279,10 +321,28 @@ function watchChild(argv, bounds, outFd, logsFd) {
           child.stdout?.destroy();
           child.stderr?.destroy();
           child.unref();
-          settle(TIMED_OUT);
+          settle(status);
         }, 5000));
       }, bounds.killGraceSecs * 1000));
+    };
+    timers.push(setTimeout(() => {
+      end(stopSeen ? STOPPED : TIMED_OUT, () => note(`atoma-launch: no exit within ${bounds.ceilingSecs}s, the ceiling above its own ` + `budget; stopping it here so the step ends with what it wrote rather than with nothing`));
     }, bounds.ceilingSecs * 1000));
+    const stopRequest = bounds.stopRequest;
+    if (stopRequest === undefined)
+      return;
+    const say = (line) => bounds.mirror(Buffer.from(`${line}
+`));
+    poll = setInterval(() => {
+      relayWatchLog();
+      if (stopSeen || !existsSync(stopRequest.file))
+        return;
+      stopSeen = true;
+      say(`atoma-launch: stop request received; waiting up to ${stopRequest.graceSecs}s for atoma to end`);
+      timers.push(setTimeout(() => {
+        end(STOPPED, () => say("atoma-launch: atoma did not end after the stop request; stopping it here"));
+      }, stopRequest.graceSecs * 1000));
+    }, stopRequest.pollSecs * 1000);
   });
 }
 function execFailureStatus(error) {
@@ -324,7 +384,7 @@ function defineScript(importMetaUrl) {
 // src/entrypoints/machinery/ask-again.ts
 var ref = defineScript(import.meta.url);
 function beside(firstFile, again) {
-  const first = (existsSync(firstFile) ? readFileSync2(firstFile, "utf8") : "").replace(/\s+$/, "");
+  const first = (existsSync2(firstFile) ? readFileSync2(firstFile, "utf8") : "").replace(/\s+$/, "");
   return first.length > 0 ? `${first}
 
 ${again}` : again;
@@ -375,6 +435,7 @@ async function main() {
     toolsFile: values["tools-file"],
     credentialsFile: values["credentials-file"],
     stopFile,
+    stopWatchLog: join2(runDir, STOP_WATCH_LOG),
     session,
     logsFile: join2(runDir, "atomaton_logs.txt"),
     appendLogs: true,
@@ -385,7 +446,7 @@ async function main() {
     outFile: outputAgain,
     budgetSecs: Number(values["budget-secs"])
   });
-  if (secondExit === 0 && existsSync(outputAgain) && readFileSync2(outputAgain, "utf8").length > 0) {
+  if (secondExit === 0 && existsSync2(outputAgain) && readFileSync2(outputAgain, "utf8").length > 0) {
     const again = readFileSync2(outputAgain, "utf8");
     writeFileSync2(output, again);
     rmSync(outputAgain, { force: true });
@@ -396,9 +457,9 @@ async function main() {
       endingInvalid = true;
       writeFileSync2(routeFile, "asked-again-still-invalid");
     }
-  } else if (existsSync(stopFile)) {
-    exitCode = "2";
-    const stopped = existsSync(outputAgain) ? readFileSync2(outputAgain, "utf8") : "";
+  } else if (existsSync2(stopFile)) {
+    exitCode = secondExit === STOPPED ? String(STOPPED) : "2";
+    const stopped = existsSync2(outputAgain) ? readFileSync2(outputAgain, "utf8") : "";
     if (stopped.length > 0)
       writeFileSync2(output, beside(output, stopped));
     rmSync(outputAgain, { force: true });

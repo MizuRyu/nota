@@ -6601,10 +6601,10 @@ var require_dist = __commonJS(function(exports, module) {
 });
 
 // src/entrypoints/tools/mcp/delegate.ts
-import { mkdtempSync, readFileSync as readFileSync2, rmSync, writeFileSync as writeFileSync2 } from "fs";
+import { mkdtempSync, readFileSync as readFileSync3, rmSync, writeFileSync as writeFileSync2 } from "fs";
 import { tmpdir } from "os";
-import { join as join3 } from "path";
-import { existsSync as existsSync2 } from "fs";
+import { join as join4 } from "path";
+import { existsSync as existsSync3 } from "fs";
 import { parseArgs } from "util";
 
 // node_modules/zod/v3/helpers/util.js
@@ -17613,21 +17613,38 @@ function makeCompoundTag(key, valuePattern, parse, render, searchValue) {
   };
 }
 var STOP_TAG = stringTag("stop", "requested");
-var ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)`, (match) => {
+var AUTO_MERGE_TAG = stringTag("auto-merge", "[A-Za-z0-9_-]+");
+var ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)(?: to=(agent|person|subtree))?(?: when=checks@([0-9a-f]{7,64}))?`, (match) => {
   const verb = match[1];
   const answers = match[2];
   const run = match[3];
   if (verb === undefined || answers === undefined || run === undefined)
     return;
-  return { verb, answers: Number(answers), run: Number(run) };
-}, ({ verb, answers, run }) => `${verb} answers=${answers} run=${run}`, ({ verb }) => `atomaton:ended=${verb}`);
-var TOOK_TAG = makeCompoundTag("took", String.raw`(\d+) run=(\d+)`, (match) => {
+  const to = match[4];
+  const checksSha = match[5];
+  return {
+    verb,
+    answers: Number(answers),
+    run: Number(run),
+    ...to === undefined ? {} : { to },
+    ...checksSha === undefined ? {} : { checksSha }
+  };
+}, ({ verb, answers, run, to, checksSha }) => `${verb} answers=${answers} run=${run}${to === undefined ? "" : ` to=${to}`}${checksSha === undefined ? "" : ` when=checks@${checksSha}`}`, ({ verb }) => `atomaton:ended=${verb}`);
+var TOOK_TAG = makeCompoundTag("took", String.raw`(\d+) run=(\d+)(?: head=([0-9a-f]{7,64}))?`, (match) => {
   const ask = match[1];
   const run = match[2];
   if (ask === undefined || run === undefined)
     return;
-  return { ask: Number(ask), run: Number(run) };
-}, ({ ask, run }) => `${ask} run=${run}`, ({ ask }) => `atomaton:took=${ask}`);
+  const head = match[3];
+  return { ask: Number(ask), run: Number(run), ...head === undefined ? {} : { head } };
+}, ({ ask, run, head }) => `${ask} run=${run}${head === undefined ? "" : ` head=${head}`}`, ({ ask }) => `atomaton:took=${ask}`);
+var LEFT_FOR_PATROL_TAG = makeCompoundTag("left-for-patrol answers", String.raw`(\d+) run=(\d+)`, (match) => ({ answers: Number(match[1]), run: Number(match[2]) }), ({ answers, run }) => `${answers} run=${run}`, () => "atomaton:left-for-patrol");
+var QUEUE_TAG = makeCompoundTag("queue", String.raw`left|entered at=(\d+) head=([0-9a-f]{40}) base=(\S+)`, (match) => {
+  const [, at, head, base] = match;
+  if (at === undefined || head === undefined || base === undefined)
+    return { kind: "left" };
+  return { kind: "entered", approvedAt: Number(at), head, base };
+}, (r) => r.kind === "left" ? "left" : `entered at=${r.approvedAt} head=${r.head} base=${r.base}`, () => "atomaton:queue=");
 var HANDOVER_TAG = makeCompoundTag("handover", String.raw`(wrapped-up) ask=(\d+) run=(\d+)`, (match) => {
   const state = match[1];
   const ask = match[2];
@@ -17646,9 +17663,13 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 }, ({ supersede, by, run }) => by === undefined || run === undefined ? `${supersede}` : `${supersede} by=${by} run=${run}`, ({ supersede }) => `atomaton:supersede=${supersede}`);
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
+var AWAITS_TAG = numericTag("awaits");
+var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
+var UNFIXED_TAG = numericTag("unfixed");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
+var UPDATE_REPAIR_TAG = stringTag("update-repair", "requested");
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
 var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
 var DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
@@ -17661,20 +17682,37 @@ var LLM_CONTEXT_TAG = stringTag("llm-context", "include|exclude");
 var AGGREGATED_TAG = numericTag("aggregated");
 var LINK_INVALIDATED_TAG = stringTag("link-invalidated", "[A-Za-z0-9_:@.+-]+");
 var SUB_RESULT_TAG = numericTag("sub-result");
-var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?`, (match) => {
+var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: ask=(\d+) run=(\d+))?(?: next=([\w.-]+)(?: from=([\w.-]+))?)?`, (match) => {
   const head = match[1];
   const ask = match[2];
   const run = match[3];
+  const next = match[4];
+  const from = match[5];
   return {
     ...head !== undefined ? { head } : {},
     ...ask !== undefined ? { ask: Number(ask) } : {},
-    ...run !== undefined ? { run: Number(run) } : {}
+    ...run !== undefined ? { run: Number(run) } : {},
+    ...next !== undefined ? { next } : {},
+    ...from !== undefined ? { from } : {}
   };
 }, (hold) => [
   "validation",
   hold.head !== undefined ? `head=${hold.head}` : "",
-  hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : ""
+  hold.ask !== undefined && hold.run !== undefined ? `ask=${hold.ask} run=${hold.run}` : "",
+  hold.next !== undefined ? `next=${hold.next}` : "",
+  hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+  id: m[1],
+  sha: m[2],
+  by: m[3],
+  reds: Number(m[4]),
+  tasks: m[5].split(",").map((pair) => {
+    const [issue, agent] = pair.split(":");
+    return { issue: Number(issue), agent };
+  })
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
@@ -17684,6 +17722,44 @@ var QUOTES_TAG = numericTag("quotes");
 function proseOnly(text) {
   return fenceSegments(text).map((segment) => segment.code ? `
 ` : segment.text).join("");
+}
+
+// src/adapters/github/gh-call-file.ts
+import { AsyncLocalStorage } from "async_hooks";
+import { appendFileSync, existsSync, readFileSync } from "fs";
+
+// src/domain/record/gh-calls.ts
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+var GH_CALLS_FILE_ENV = "ATOMATON_GH_CALLS_FILE";
+function untrustedCallsFile(file) {
+  return `${file}.untrusted`;
+}
+function ghCallLine(line) {
+  return JSON.stringify(line);
+}
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
+
+// src/adapters/github/gh-call-file.ts
+function tryAppend(file, line) {
+  try {
+    appendFileSync(file, `${line}
+`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var toolCall = new AsyncLocalStorage;
+function runAsToolCall(tool, fn, env = process.env) {
+  const file = env[GH_CALLS_FILE_ENV];
+  const line = ghCallLine({ toolCall: tool });
+  if (file && !tryAppend(file, line))
+    tryAppend(untrustedCallsFile(file), line);
+  return toolCall.run(tool, fn);
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
@@ -17833,7 +17909,9 @@ async function serveMcpServer(options) {
       return { content: [{ type: "text", text: `Error: ${refusal}` }], isError: true };
     }
     try {
-      const { text, meta, images } = await options.dispatch(name, args);
+      const call = () => options.dispatch(name, args);
+      const known = options.tools.some((tool) => tool.name === name);
+      const { text, meta, images } = await (known ? runAsToolCall(`${options.name}/${name}`, call) : call());
       return {
         content: [{ type: "text", text }, ...images ?? []],
         isError: false,
@@ -17846,6 +17924,7 @@ async function serveMcpServer(options) {
     }
   });
   server.oninitialized = () => {
+    options.onInitialized?.();
     attachReportChannel((level, message) => {
       server.sendLoggingMessage({ level, data: message }).catch((error) => {
         options.log(`could not report (${error.message}): ${message}`);
@@ -17944,6 +18023,7 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 var MACHINERY_ROOT_VAR = "ATOMATON_MACHINERY_ROOT";
@@ -17958,7 +18038,8 @@ function machineryPath(relative) {
 }
 
 // src/adapters/runner/models.ts
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync as existsSync2, mkdirSync, readdirSync, readFileSync as readFileSync2, writeFileSync } from "fs";
+import { join } from "path";
 // src/domain/machinery/models-config.ts
 var PROVIDERS = [
   "openai",
@@ -18092,11 +18173,18 @@ ${Bun.YAML.stringify(composed, null, 2)}
 
 // src/adapters/runner/models.ts
 function readModelsConfig(path) {
-  return parseModelsConfig(readFileSync(path, "utf8"), path);
+  return parseModelsConfig(readFileSync2(path, "utf8"), path);
+}
+var MODELS_MISSING_MESSAGE = ".github/atomaton/models.yaml is missing. Atomaton reads it to choose the provider and model of every agent and delegate, and runs nothing without it. Copy .github/atomaton/models.yaml from the release archive (atomaton-delivery.zip) of the version you are installing, or write one; see .github/atomaton/README.md.";
+function readProjectModels(atomatonDir) {
+  const file = join(atomatonDir, "models.yaml");
+  if (!existsSync2(file))
+    throw new ModelsConfigError(file, [MODELS_MISSING_MESSAGE]);
+  return { config: readModelsConfig(file), file };
 }
 
 // src/domain/machinery/tools-file.ts
-import { isAbsolute as isAbsolute2, join as join2, resolve as resolve2 } from "path";
+import { isAbsolute as isAbsolute2, join as join3, resolve as resolve2 } from "path";
 
 // src/shared/tool-output.ts
 var TOOL_OUTPUT_BUDGET = 8000;
@@ -18126,7 +18214,7 @@ function capText(text, budget = TOOL_OUTPUT_BUDGET, keep = "head") {
 var PER_ITEM_BUDGET = Math.floor(TOOL_OUTPUT_BUDGET / 5);
 
 // src/domain/machinery/untrusted-servers.ts
-import { isAbsolute, join, resolve } from "path";
+import { isAbsolute, join as join2, resolve } from "path";
 var RUN_AS_UNTRUSTED = "run_as_untrusted.sh";
 var SHIPPED_UNTRUSTED = new Set(["shell"]);
 function asUntrustedServer(server, toolsDir) {
@@ -18141,7 +18229,7 @@ function asUntrustedServer(server, toolsDir) {
 }
 function wrapperPath(toolsDir) {
   const from = isAbsolute(toolsDir) ? toolsDir : resolve(toolsDir);
-  return join(from, RUN_AS_UNTRUSTED).split("\\").join("/");
+  return join2(from, RUN_AS_UNTRUSTED).split("\\").join("/");
 }
 
 // src/domain/machinery/tools-file.ts
@@ -18164,7 +18252,7 @@ function absolutePath(script, base) {
   if (isAbsolute2(script))
     return script;
   const from = isAbsolute2(base) ? base : resolve2(base);
-  return join2(from, script).split("\\").join("/");
+  return join3(from, script).split("\\").join("/");
 }
 
 // src/domain/machinery/delegates.ts
@@ -18315,6 +18403,7 @@ var AGENT_ENV_NAMES = [
   "PATH",
   "AGENT",
   "ATOMATON_UNTRUSTED_USER",
+  "ATOMATON_UNTRUSTED_BUN_CACHE",
   MACHINERY_ROOT_VAR,
   "GITHUB_REPOSITORY",
   "BRANCH",
@@ -18323,11 +18412,14 @@ var AGENT_ENV_NAMES = [
   "TYPE",
   "ATOMATON_RELOAD_COUNT",
   "ATOMATON_OPS_LOG",
+  "ATOMATON_GH_CALLS_FILE",
   "ATOMATON_RUN_DIR",
   "ATOMATON_RUN_URL",
   "ATOMATON_DISPATCHED_BY",
   "ATOMATON_ASK_ID",
   "GITHUB_RUN_ID",
+  "MCP_TOOL_TIMEOUT",
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
@@ -18408,10 +18500,10 @@ function callerServers() {
   if (!agent) {
     throw new Error("Cannot delegate: this run does not know which agent it is \u2014 `AGENT` is unset \u2014 so the servers " + "a sub-run would be handed cannot be checked against the ones this run holds. A sub-run's " + "servers must be a subset of its caller's, so no sub-run was started. Call the delegate from " + "an agent run rather than from outside one.");
   }
-  const path = join3(machineryPath(AGENT_DEFINITIONS_DIR), `${agent}.md`);
+  const path = join4(machineryPath(AGENT_DEFINITIONS_DIR), `${agent}.md`);
   let text;
   try {
-    text = readFileSync2(path, "utf8");
+    text = readFileSync3(path, "utf8");
   } catch (e) {
     throw new Error(`Cannot delegate: ${path} could not be read (${e.message}), so what this run may ` + "reach is unknown and a sub-run's servers cannot be checked against it. A sub-run's servers " + "must be a subset of its caller's, so no sub-run was started.");
   }
@@ -18420,7 +18512,7 @@ function callerServers() {
 function readToolsFile(path, toolsDir) {
   let parsed;
   try {
-    parsed = Bun.YAML.parse(readFileSync2(path, "utf8"));
+    parsed = Bun.YAML.parse(readFileSync3(path, "utf8"));
   } catch (e) {
     const message = e.message;
     console.error(`[atomaton-delegate] could not read ${path}: ${message}`);
@@ -18457,7 +18549,7 @@ if (!ROSTER_KEY) {
   console.error("[atomaton-delegate] no --roster given. Pass the roster key this server should offer, " + "which is its own name in `defaults.yaml`: `delegate` offers the writing folders " + "and `delegate_readonly` the read-only ones. There is no default, because which entry is " + "wanted is what tells the two apart.");
   process.exit(2);
 }
-var { defs, problems } = resolveRoster(join3(DELEGATES_ROOT, "delegates.yaml"), (path) => readFileSync2(path, "utf8"), (path) => existsSync2(path));
+var { defs, problems } = resolveRoster(join4(DELEGATES_ROOT, "delegates.yaml"), (path) => readFileSync3(path, "utf8"), (path) => existsSync3(path));
 if (problems.length > 0) {
   for (const problem of problems)
     console.error(`[atomaton-delegate] ${problem}`);
@@ -18473,7 +18565,7 @@ var DEFAULTS = MINE.map((def) => {
   const servers = serverNamesOf(tools);
   const canWrite = servers.includes("files");
   const hasShell = servers.includes("shell");
-  return { ...def, tools, servers, canWrite, hasShell, role: rolePrompt(readFileSync2(def.agentFile, "utf8")) };
+  return { ...def, tools, servers, canWrite, hasShell, role: rolePrompt(readFileSync3(def.agentFile, "utf8")) };
 });
 var SUB_RUN_MAX_RUNTIME_SECS = 600;
 var WRAPPER_TIMEOUT_MS = (SUB_RUN_MAX_RUNTIME_SECS + 60) * 1000;
@@ -18514,9 +18606,10 @@ function subRunEnv(env) {
   return out;
 }
 function delegateModels(name) {
-  const entry = readModelsConfig(machineryPath(MODELS_FILE)).agents[name];
+  const { config, file } = readProjectModels(machineryPath(USER_ROOT));
+  const entry = config.agents[name];
   if (entry === undefined)
-    throw new Error(`${MODELS_FILE} has no entry for delegate '${name}'.`);
+    throw new Error(`${file} has no entry for delegate '${name}'.`);
   return entry;
 }
 async function handleDelegateRun(def, args) {
@@ -18529,16 +18622,16 @@ async function handleDelegateRun(def, args) {
   if (Object.keys(credentials).length === 0) {
     throw new Error("Cannot delegate: this run holds no provider credential, so the sub-run could not call a model. " + "Do the work here instead.");
   }
-  const dir = mkdtempSync(join3(tmpdir(), "atomaton-delegate-"));
-  const toolsFile = join3(dir, "tools.yaml");
-  const credentialsFile = join3(dir, "credentials.json");
+  const dir = mkdtempSync(join4(tmpdir(), "atomaton-delegate-"));
+  const toolsFile = join4(dir, "tools.yaml");
+  const credentialsFile = join4(dir, "credentials.json");
   try {
     writeFileSync2(toolsFile, Bun.YAML.stringify(def.tools, null, 2));
     writeFileSync2(credentialsFile, JSON.stringify(credentials), { mode: 384 });
     const models = delegateModels(def.name);
     const row = selectRow(def.name, models, Object.keys(credentials));
-    const agentDef = join3(dir, "agent.md");
-    writeFileSync2(agentDef, composeDefinition({ name: def.name, path: def.agentFile, kind: "delegate", text: readFileSync2(def.agentFile, "utf8") }, models.vision, row));
+    const agentDef = join4(dir, "agent.md");
+    writeFileSync2(agentDef, composeDefinition({ name: def.name, path: def.agentFile, kind: "delegate", text: readFileSync3(def.agentFile, "utf8") }, models.vision, row));
     const prompt = buildPrompt(args.task, args.context);
     log(`delegating: ${args.task.slice(0, 120).replace(/\s+/g, " ")}`);
     const child = Bun.spawn([
@@ -18607,8 +18700,11 @@ async function handleDelegateRun(def, args) {
 function delegateDescription(def, shared) {
   return "Do one small piece of work in a separate run and return what it found. Use it for the " + "reading you will not use again \u2014 the transcript you do not want in this session. It is for " + "a large file, or several, opened for one thing you will not edit (a signature, a config " + "value, a line); for candidate files opened in turn to narrow down, when only the last one " + "is kept; for grep hits you would otherwise read one by one, when the few that match are " + "enough; and for a question whose answer is one line, such as whether something still " + "exists. What it saves is the transcript: what you read here is resent on every later turn, " + "and one report comes back. The file you are about to edit, and anything you will consult " + "again during this run, stay here. " + "It has its own `grep`, `glob` and `read`, and no memory of this conversation: put everything " + "it needs in `task` and `context`, name the files you know and the ground to cover, and say " + "what a useful answer looks like. " + "It CANNOT reach GitHub, dispatch an agent, or delegate again. " + (def.canWrite ? "It can also change files in the same tree, so what it writes is what you commit. " : "It CANNOT change anything: a change it was asked to make comes back as a description, " + "not an edit. ") + (def.hasShell ? "It can also run one command to answer a question \u2014 a measurement no reading can give you. " : "It CANNOT run commands: no shell, so a measurement \u2014 stdout, an exit code, a test run \u2014 " + "comes back as a reading. Ask a run with a shell, or a person, for that. ") + "Ten minutes, one report, no session: if the task is larger, or needs a decision, do it here." + shared;
 }
-function tierText(row) {
-  return isFree(row) ? " This one is FREE, and its request limit is shared with every other agent using that tier " + "\u2014 so the way to find out whether a task fits is to try it. A refusal before you get an " + "answer means the task was too large for the tier, not that the task was wrong: ask for " + "less, or do the work here instead. When the shared allowance itself is used up, the " + "refusal says so (a 402 that names the exhausted free allowance) and no task fits: send " + "the task to one of the paid delegates in your tool list instead, or do the work here." : " This one is PAID, so reach for the free delegate first and come here when it has said the " + "task is too large or its allowance is used up \u2014 or when the task is obviously big enough " + "that the refusal is certain.";
+function tierText(row, hasFreeInRoster) {
+  if (isFree(row)) {
+    return " This one is FREE, and its request limit is shared with every other agent using that tier " + "\u2014 so the way to find out whether a task fits is to try it. A refusal before you get an " + "answer means the task was too large for the tier, not that the task was wrong: ask for " + "less, or do the work here instead. When the shared allowance itself is used up, the " + "refusal says so (a 402 that names the exhausted free allowance) and no task fits: send " + "the task to one of the paid delegates in your tool list instead, or do the work here.";
+  }
+  return hasFreeInRoster ? " This one is PAID, so reach for the free delegate first and come here when it has said the " + "task is too large or its allowance is used up \u2014 or when the task is obviously big enough " + "that the refusal is certain." : " This one is PAID.";
 }
 function distinguishingText(role) {
   const firstParagraph = role.split(/\n\s*\n/)[0]?.trim() ?? "";
@@ -18627,10 +18723,12 @@ function listedRow(name) {
     process.exit(2);
   }
 }
+var listedRows = new Map(DEFAULTS.map((def) => [def.name, listedRow(def.name)]));
+var hasFreeInRoster = [...listedRows.values()].some(isFree);
 function definitionTool(def) {
   return defineMcpTool({
     name: def.name,
-    description: delegateDescription(def, distinguishingText(def.role) + tierText(listedRow(def.name))),
+    description: delegateDescription(def, distinguishingText(def.role) + tierText(listedRows.get(def.name), hasFreeInRoster)),
     schema: DELEGATE_RUN_SCHEMA,
     handler: (args) => handleDelegateRun(def, args)
   });

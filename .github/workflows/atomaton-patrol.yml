@@ -27,8 +27,13 @@ concurrency:
 jobs:
   patrol:
     runs-on: ${{ fromJSON(github.event.repository.private && (vars.ATOMATON_RUNS_ON_WATCH || vars.ATOMATON_RUNS_ON) || '["ubuntu-latest"]') }}
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
+      - name: Name the file this job's gh calls are counted in
+        shell: bash
+        run: |
+          echo "ATOMATON_GH_CALLS_FILE=${RUNNER_TEMP}/gh-calls.jsonl" >> "$GITHUB_ENV"
+          if mkdir -m 700 "${RUNNER_TEMP}/gh-etag"; then echo "ATOMATON_GH_ETAG_DIR=${RUNNER_TEMP}/gh-etag" >> "$GITHUB_ENV"; fi
       - name: Checkout the default branch, the tree the patrol reads
         uses: actions/checkout@v4
         with:
@@ -43,21 +48,30 @@ jobs:
           echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
       - name: Restore Bun
         id: bun-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
         with:
           path: ~/.bun/bin/bun
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/restore@v4
+      - name: Discard a partly restored Bun
+        shell: bash
+        run: |
+          rm -f ~/.bun/bin/bun
+        if: steps.bun-cache-restore.outcome != 'success'
       - name: Setup Bun
         with:
           bun-version: 1.4.2
           no-cache: true
         uses: oven-sh/setup-bun@v2
       - name: Save Bun
+        timeout-minutes: 1
+        continue-on-error: true
         with:
           path: ~/.bun/bin/bun
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
-        if: steps.bun-cache-restore.outputs.cache-hit != 'true'
+        if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
       - name: Log the API quota (start of job)
         shell: bash
         env:
@@ -71,14 +85,11 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/patrol-turns.ts" --repo "${REPO}"
-      - name: Warn about runner variables and runs stuck in the queue
+      - name: Report runs stuck in the queue
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          ATOMATON_RUNS_ON: ${{ vars.ATOMATON_RUNS_ON }}
-          ATOMATON_RUNS_ON_AGENT: ${{ vars.ATOMATON_RUNS_ON_AGENT }}
-          ATOMATON_RUNS_ON_WATCH: ${{ vars.ATOMATON_RUNS_ON_WATCH }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/patrol-runner-health.ts" --repo "${REPO}"
       - name: Log the API quota (end of job)
@@ -87,4 +98,272 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           bun run "./.github/atomaton-runtime/scripts/log-rate-limit.ts" --phase "end"
+        if: always()
+      - name: Total this job's gh calls
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
+        if: always()
+      - name: Keep this job's gh call record
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh-calls-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ runner.temp }}/gh-calls-${{ github.job }}.json
+          if-no-files-found: ignore
+          overwrite: true
+        if: always()
+  dashboard:
+    runs-on: ${{ fromJSON(github.event.repository.private && (vars.ATOMATON_RUNS_ON_WATCH || vars.ATOMATON_RUNS_ON) || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
+      checks: read
+    if: '!cancelled()'
+    needs:
+      - patrol
+    steps:
+      - name: Name the file this job's gh calls are counted in
+        shell: bash
+        run: |
+          echo "ATOMATON_GH_CALLS_FILE=${RUNNER_TEMP}/gh-calls.jsonl" >> "$GITHUB_ENV"
+          if mkdir -m 700 "${RUNNER_TEMP}/gh-etag"; then echo "ATOMATON_GH_ETAG_DIR=${RUNNER_TEMP}/gh-etag" >> "$GITHUB_ENV"; fi
+      - name: Checkout the default branch, the tree the dashboard script is in
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
+      - name: Discard a partly restored Bun
+        shell: bash
+        run: |
+          rm -f ~/.bun/bin/bun
+        if: steps.bun-cache-restore.outcome != 'success'
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+          no-cache: true
+        uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
+      - name: Log the API quota (start of job)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/log-rate-limit.ts" --phase "start"
+      - name: Rebuild the issue tree dashboard (when the last full read is old)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/write-issue-tree-dashboard.ts" --rebuild-if-stale
+      - name: Log the API quota (end of job)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/log-rate-limit.ts" --phase "end"
+        if: always()
+      - name: Total this job's gh calls
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+        if: always()
+      - name: Keep this job's gh call record
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh-calls-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ runner.temp }}/gh-calls-${{ github.job }}.json
+          if-no-files-found: ignore
+          overwrite: true
+        if: always()
+  collect:
+    runs-on: ${{ fromJSON(github.event.repository.private && (vars.ATOMATON_RUNS_ON_WATCH || vars.ATOMATON_RUNS_ON) || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Name the file this job's gh calls are counted in
+        shell: bash
+        run: |
+          echo "ATOMATON_GH_CALLS_FILE=${RUNNER_TEMP}/gh-calls.jsonl" >> "$GITHUB_ENV"
+          if mkdir -m 700 "${RUNNER_TEMP}/gh-etag"; then echo "ATOMATON_GH_ETAG_DIR=${RUNNER_TEMP}/gh-etag" >> "$GITHUB_ENV"; fi
+      - name: Checkout the default branch, which holds the machinery
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
+      - name: Discard a partly restored Bun
+        shell: bash
+        run: |
+          rm -f ~/.bun/bin/bun
+        if: steps.bun-cache-restore.outcome != 'success'
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+          no-cache: true
+        uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
+      - name: Log the API quota (start of job)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/log-rate-limit.ts" --phase "start"
+      - name: Collect the metrics records into the ledger
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/collect-metrics.ts"
+      - name: Log the API quota (end of job)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/log-rate-limit.ts" --phase "end"
+        if: always()
+      - name: Total this job's gh calls
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+        if: always()
+      - name: Keep this job's gh call record
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh-calls-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ runner.temp }}/gh-calls-${{ github.job }}.json
+          if-no-files-found: ignore
+          overwrite: true
+        if: always()
+  prune-rescue:
+    runs-on: ${{ fromJSON(github.event.repository.private && (vars.ATOMATON_RUNS_ON_WATCH || vars.ATOMATON_RUNS_ON) || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
+    steps:
+      - name: Name the file this job's gh calls are counted in
+        shell: bash
+        run: |
+          echo "ATOMATON_GH_CALLS_FILE=${RUNNER_TEMP}/gh-calls.jsonl" >> "$GITHUB_ENV"
+          if mkdir -m 700 "${RUNNER_TEMP}/gh-etag"; then echo "ATOMATON_GH_ETAG_DIR=${RUNNER_TEMP}/gh-etag" >> "$GITHUB_ENV"; fi
+      - name: Checkout the default branch, whose machinery this is
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
+      - name: Discard a partly restored Bun
+        shell: bash
+        run: |
+          rm -f ~/.bun/bin/bun
+        if: steps.bun-cache-restore.outcome != 'success'
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+          no-cache: true
+        uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
+      - name: Delete the rescue branches of closed issues
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/prune-rescue-branches.ts"
+      - name: Total this job's gh calls
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+        if: always()
+      - name: Keep this job's gh call record
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh-calls-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ runner.temp }}/gh-calls-${{ github.job }}.json
+          if-no-files-found: ignore
+          overwrite: true
         if: always()

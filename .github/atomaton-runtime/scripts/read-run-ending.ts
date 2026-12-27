@@ -54,6 +54,9 @@ var FENCED_NAME_RE = new RegExp("^`\\/(" + AGENT_NAME_PATTERN + ")`(.*)$");
 var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
 var MENTION = new RegExp(`(^|[^\\w@/-])@(${LOGIN_PATTERN})\\b(?!\\/)`, "g");
 
+// src/domain/work/ending-calls.ts
+var GLUED_CALL = new RegExp(`(?:(?:[^\\s./\\\\(\\[{"'\`=:]|[^\\s(\\[{=:]["'\`])\\.|[\u3002!?\uFF01\uFF1F])/(${AGENT_NAME_PATTERN})$`);
+
 // src/domain/work/run-record.ts
 function endedBecauseFromSession(session) {
   const runs = session?.atoma_runs;
@@ -62,19 +65,17 @@ function endedBecauseFromSession(session) {
   const last = runs[runs.length - 1];
   return typeof last?.ended_because === "string" && last.ended_because !== "" ? last.ended_because : undefined;
 }
-
-// src/entrypoints/machinery/lib/post-result/ending.ts
-function reachedLimit(endedBecause) {
-  return endedBecause === "runtime" || endedBecause === "iterations" || endedBecause === "loop" || endedBecause === "context_limit";
+var FAILURE_KINDS = ["transient", "quota", "auth", "request", "provider"];
+function asFailureKind(word) {
+  return FAILURE_KINDS.find((kind) => kind === word);
 }
-function promptTooLong(log) {
-  return log.split(`
-`).some((line) => line.includes("ATOMA_LLM_ERROR") && /prompt is too long/i.test(line));
+function failureKindFromSession(session, runsBefore) {
+  const runs = session?.atoma_runs;
+  if (!Array.isArray(runs) || runs.length <= runsBefore)
+    return;
+  const last = runs[runs.length - 1];
+  return last?.ended_because === "failed" ? asFailureKind(last.inference_failure?.kind) : undefined;
 }
-
-// src/entrypoints/machinery/lib/script-ref.ts
-import { basename } from "path";
-import { fileURLToPath } from "url";
 
 // src/domain/machinery/machinery-layout.ts
 var USER_ROOT = ".github/atomaton";
@@ -93,10 +94,21 @@ var TOOL_HOOKS_DIR = `${TOOLS_DIR}/hooks`;
 var TOOL_PACKAGES_FILE = `${TOOLS_DIR}/packages.json`;
 var RULESETS_DIR = `${USER_ROOT}/rulesets`;
 var SCRIPTS_DIR = `${RUNTIME_ROOT}/scripts`;
+var LOCAL_SCRIPTS_DIR = `${RUNTIME_ROOT}/local-scripts`;
 var RELEASE_VERIFY_ENTRY = `${SCRIPTS_DIR}/validate-deliverable.ts`;
 var CONFIG_DECLARATION = `${RUNTIME_ROOT}/config-declaration.json`;
 
+// src/entrypoints/machinery/lib/atoma-launch.ts
+var STOPPED = 130;
+
+// src/entrypoints/machinery/lib/post-result/ending.ts
+function reachedLimit(endedBecause) {
+  return endedBecause === "runtime" || endedBecause === "iterations" || endedBecause === "loop" || endedBecause === "context_limit";
+}
+
 // src/entrypoints/machinery/lib/script-ref.ts
+import { basename } from "path";
+import { fileURLToPath } from "url";
 function defineScript(importMetaUrl) {
   return { runtimePath: `${SCRIPTS_DIR}/${basename(fileURLToPath(importMetaUrl))}` };
 }
@@ -138,22 +150,29 @@ function main() {
       session: { type: "string" },
       "exit-code": { type: "string" },
       "stop-file": { type: "string" },
-      "logs-file": { type: "string" }
+      "runs-before": { type: "string" }
     }
   });
   const exitCode = values["exit-code"] ?? "";
+  if (exitCode === String(STOPPED)) {
+    writeStepOutput({ ended_because: "stopped", reported: false, limit_reached: false });
+    console.error(`read-run-ending: ended_because=stopped (exit ${exitCode})`);
+    return;
+  }
   const sessionPath = values.session ?? "";
   const session = parseSession(existsSync(sessionPath) ? readFileSync(sessionPath, "utf8") : undefined);
   const recorded = endedBecauseFromSession(session);
   const reported = leftClosingReport(session);
-  const logsFile = values["logs-file"] ?? "";
-  const tooLong = logsFile !== "" && existsSync(logsFile) && promptTooLong(readFileSync(logsFile, "utf8"));
-  if (!tooLong && exitCode !== "0" && exitCode !== SOFT_STOP)
+  if (exitCode !== "0" && exitCode !== SOFT_STOP) {
+    const runsBefore = values["runs-before"] ?? "";
+    const kind = /^\d+$/.test(runsBefore) ? failureKindFromSession(session, Number(runsBefore)) : undefined;
+    if (kind !== undefined)
+      writeStepOutput({ failure_kind: kind });
+    console.error(`read-run-ending: exit ${exitCode || "(none)"}, failure_kind=${kind ?? "(not recorded)"}`);
     return;
+  }
   let ending;
-  if (tooLong) {
-    ending = "context_limit";
-  } else if (recorded !== undefined) {
+  if (recorded !== undefined) {
     ending = recorded;
   } else if (exitCode === SOFT_STOP) {
     const stopFile = values["stop-file"] ?? "";
