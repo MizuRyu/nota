@@ -33,6 +33,11 @@ final class EditorController: NSObject {
         }
     }
     private weak var textView: PlatformTextView?
+    #if os(macOS)
+    /// why: ウインドウの UndoManager は記録の対象を保持せず、メモを切り替えて閉じた画面の記録を残すので、
+    /// 取り消しが解放済みの本文を呼び出す。記録を画面ごとに保持し、画面と同時に破棄する
+    let textUndoManager = UndoManager()
+    #endif
     private var seen: Set<NSTextAttachment> = []
     private var activeLines: NSRange?
     private var styling = false
