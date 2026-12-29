@@ -292,6 +292,24 @@ private final class ExportReader {
                         args: args, item: summary)
     }
 
+    func listTodos(args: [String: Any]) throws -> [String: Any] {
+        try page("""
+            SELECT id, body, created, revision, agent_status FROM note
+            WHERE folder = ? AND (agent_status IS NULL OR agent_status != 'done')
+            ORDER BY created DESC, id ASC
+            """, [.text(Note.todoFolder)], args: args) { stmt in
+            let fields = Note.todoFields(in: text(stmt, 1) ?? "")
+            return [
+                "id": text(stmt, 0) ?? "",
+                "title": String(fields.title),
+                "description": String(fields.description),
+                "created": text(stmt, 2) ?? "",
+                "revision": text(stmt, 3) ?? "",
+                "agent_status": text(stmt, 4) ?? NSNull(),
+            ]
+        }
+    }
+
     func searchNotes(args: [String: Any]) throws -> [String: Any] {
         guard let rawQuery = args["query"] as? String,
               !rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -309,7 +327,8 @@ private final class ExportReader {
         }
         return try page("""
             SELECT \(columns) FROM note n
-            WHERE instr(n.body, ?) > 0 OR instr(n.title, ?) > 0
+            JOIN note_fts f ON n.id = f.id
+            WHERE instr(f.body, ?) > 0 OR instr(f.title, ?) > 0
             ORDER BY n.modified DESC, n.id ASC
             """, [.text(rawQuery), .text(rawQuery)], args: args, item: summary)
     }
@@ -466,6 +485,20 @@ private let backlinkSchema: [String: Any] = {
     return schema
 }()
 
+private let todoSchema: [String: Any] = [
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id", "title", "description", "created", "revision", "agent_status"],
+    "properties": [
+        "id": uuidSchema,
+        "title": ["type": "string"],
+        "description": ["type": "string"],
+        "created": ["type": "string", "format": "date-time"],
+        "revision": uuidSchema,
+        "agent_status": nullableStringSchema,
+    ] as [String: Any],
+]
+
 private let folderSchema: [String: Any] = [
     "type": "object",
     "additionalProperties": false,
@@ -505,6 +538,19 @@ private let toolDefinitions: [[String: Any]] = [
             ],
         ],
         "outputSchema": pageSchema(of: noteSummarySchema),
+    ],
+    [
+        "name": "nota_list_todos",
+        "description": "未完了の ToDo を起票日の新しい順に取得する。題名は本文の 1 行目、説明は 2 行目以降。",
+        "inputSchema": [
+            "type": "object",
+            "additionalProperties": false,
+            "properties": [
+                "limit": ["type": "integer", "minimum": 1, "maximum": 100],
+                "offset": ["type": "integer", "minimum": 0],
+            ],
+        ],
+        "outputSchema": pageSchema(of: todoSchema),
     ],
     [
         "name": "nota_search_notes",
@@ -614,7 +660,7 @@ private let requestIDSchema: [String: Any] = [
 ]
 
 private let writeToolDefinitions: [[String: Any]] = [
-    writeTool("nota_create_note", "Nota に新しいメモを作成する。text は Markdown として解析せずに本文として保存する。⟦secret:N⟧ の伏せ字を含む text は INVALID_ARGUMENT になる。",
+    writeTool("nota_create_note", "Nota に新しいメモを作成する。ToDo の追加は folder: \"ToDo\" を指定し、text の 1 行目に題名、2 行目以降に説明を記載する。text は Markdown として解析せずに本文として保存する。⟦secret:N⟧ の伏せ字を含む text は INVALID_ARGUMENT になる。",
               required: ["request_id", "text"],
               properties: ["request_id": requestIDSchema, "text": ["type": "string"], "is_pinned": ["type": "boolean"],
                            "folder": labelSchema, "agent_flag": labelSchema]),
@@ -627,7 +673,7 @@ private let writeToolDefinitions: [[String: Any]] = [
                            "text": ["type": "string", "minLength": 1]]),
     [
         "name": "nota_set_status",
-        "description": "対応状況・セッションリンク・作業ログを更新する。base_revision は省略／null で最新版に適用し、指定時は一致を検査する。更新項目は省略で維持、空文字列／null で解除。log は全文置換、append_log は改行区切りの追記。併用不可。作業ログの上限は UTF-8 で 16,384 バイト。",
+        "description": "対応状況・セッションリンク・作業ログを更新する。ToDo の完了は status: \"done\" を指定する。base_revision は省略／null で最新版に適用し、指定時は一致を検査する。更新項目は省略で維持、空文字列／null で解除。log は全文置換、append_log は改行区切りの追記。併用不可。作業ログの上限は UTF-8 で 16,384 バイト。",
         "inputSchema": [
             "type": "object",
             "additionalProperties": false,
@@ -826,6 +872,8 @@ private func handleRequest(_ request: [String: Any], reader: ExportReader, allow
             switch name {
             case "nota_list_notes":
                 output = try reader.listNotes(args: args)
+            case "nota_list_todos":
+                output = try reader.listTodos(args: args)
             case "nota_search_notes":
                 output = try reader.searchNotes(args: args)
             case "nota_read_note":

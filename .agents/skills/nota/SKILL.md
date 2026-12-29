@@ -12,6 +12,7 @@ description: Nota のメモを nota-mcp 経由で検索・一覧・参照・作�
 | フォルダ・ピン・ラベルで一覧する | `nota_list_folders()`・`nota_list_notes(folder?, is_pinned?, agent_flag?, limit?, offset?)` |
 | 参照元・切り出し子メモを探す | `nota_list_backlinks(id, limit?, offset?)`（`relations` が `link`＝本文参照、`parent`＝切り出し子。自身の切り出し元は `parent_id`） |
 | ラベル付き未処理メモを確認する | `nota_list_agent_queue(agent_flag?)`（`done` は除外、省略時は全ラベル） |
+| ToDo を管理する | `nota_list_todos(limit?, offset?)` で未完了分を起票日時の降順に取得。`nota_create_note` に `folder: "ToDo"` を指定し、本文の 1 行目に題名、2 行目以降に説明を記載。`nota_set_status` の `status: "done"` で完了、`status: null` で解除 |
 | 新規作成する | `nota_create_note(request_id, text, is_pinned?, folder?, agent_flag?)` |
 | 末尾へ追記／本文全体を置換する | `nota_append_note`／`nota_update_note` に `(request_id, id, base_revision, text)`（全文置換は既存の画像・リンクも消すため追記で済む場合は追記を選ぶ） |
 | ピン・フォルダ・ラベルを変更する | `nota_set_metadata(request_id, id, base_revision, is_pinned?, folder?, agent_flag?)` |

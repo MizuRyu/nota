@@ -81,7 +81,7 @@ CREATE TABLE note (
   id          TEXT PRIMARY KEY,
   path        TEXT NOT NULL,      -- root からの相対パス。notes/<NoteID>.md
   title       TEXT NOT NULL,      -- Body.title
-  body        TEXT NOT NULL,      -- Body.searchText
+  body        TEXT NOT NULL,      -- ToDo は Body.plainText、それ以外は Body.searchText
   created     TEXT NOT NULL,      -- ISO 8601
   modified    TEXT NOT NULL,
   conflict_of TEXT,
@@ -107,7 +107,7 @@ CREATE TABLE edge (
 
 `edge` は `note` と同じトランザクションで全部を作り直す。削除済みメモは `note` にも `edge` にも無く、削除済みメモへの辺、自己リンクも作らない。同じリンクが本文に複数あっても 1 行にする。`meta.schema_version` は `"6"` である。
 
-FTS5 の `trigram` は 3 文字未満の検索語で 0 件を返す。読み取る側は、3 文字未満の検索語では `note` の `body` に対する `instr` を使用する。この規則を `index.sqlite` の中の表 `meta` の行 `search_hint` にも文字列で保存し、読み取る側が索引だけから規則を取得できるようにする。
+FTS5 の `trigram` は 3 文字未満の検索語で 0 件を返す。ToDo の `note.body` は説明に検索用の URL が混入しないよう表示文字列だけを保持する。`note_fts.body` は全メモでリンク先 URL を含むため、3 文字未満の検索語ではこの列に対する `instr` を使用する。この規則を `index.sqlite` の中の表 `meta` の行 `search_hint` にも文字列で保存し、読み取る側が索引だけから規則を取得できるようにする。
 
 ```sql
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;  -- schema_version、exported_at、search_hint

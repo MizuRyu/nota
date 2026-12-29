@@ -55,11 +55,13 @@ public actor NoteStore {
         self.temporary = temporary
     }
 
-    /// `parentID` は、メモを新規に作成する保存でだけ使う。既存のメモの親は変更しない
+    /// 親とフォルダは新規作成時のみ指定でき、本文の編集では変更しない。
     public func save(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, parentID: NoteID? = nil,
-                     at date: Date = .now) throws -> Saved {
+                     initialFolder: String? = nil, at date: Date = .now) throws -> Saved {
         guard body.json().count <= Body.maxEncodedBytes else { throw StoreError.bodyTooLarge }
-        return try database.transaction { try applySave(body, for: id, basedOn: revision, parentID: parentID, at: date) }
+        return try database.transaction {
+            try applySave(body, for: id, basedOn: revision, parentID: parentID, initialFolder: initialFolder, at: date)
+        }
     }
 
     /// 外側の nil は変更なし、.some(nil) は値を消去する。編集画面が版を照合できるよう更新前の版も返す。
@@ -184,12 +186,13 @@ public actor NoteStore {
     }
 
     /// 呼び出し元のトランザクションの内側で、save の判定に従って保存する
-    func applySave(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, parentID: NoteID? = nil, at date: Date) throws -> Saved {
+    func applySave(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, parentID: NoteID? = nil,
+                   initialFolder: String? = nil, at date: Date) throws -> Saved {
         let existing = try note(id)
         // 自動保存が送信待ちを増加させないように、同じ本文の保存は何も変更しない
         if let existing, existing.deletedAt == nil, existing.body == body { return .unchanged(existing.revision) }
         guard let existing, existing.revision != revision else {
-            return .saved(try replace(existing, id: id, with: body, parentID: parentID, at: date))
+            return .saved(try replace(existing, id: id, with: body, parentID: parentID, initialFolder: initialFolder, at: date))
         }
         // why: 同期の keepBoth は、端末の版を同じ版のままの複製に移し、元の ID をサーバーの版にする。
         // その版を読み込んだ編集画面への通知より先に届いた保存を、同じ衝突の 2 件目の複製にしない
@@ -227,10 +230,11 @@ public actor NoteStore {
     }
 
     /// 行の本文を置換して送信待ちにし、新しい版を返す。行が無ければ作成する
-    func replace(_ existing: Note?, id: NoteID, with body: Body, parentID: NoteID? = nil, at date: Date) throws -> RevisionID {
+    func replace(_ existing: Note?, id: NoteID, with body: Body, parentID: NoteID? = nil,
+                 initialFolder: String? = nil, at date: Date) throws -> RevisionID {
         let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
                         modifiedAt: date, conflict: existing?.conflict, isPinned: existing?.isPinned ?? false,
-                        folder: existing?.folder, agentFlag: existing?.agentFlag,
+                        folder: existing == nil ? initialFolder : existing?.folder, agentFlag: existing?.agentFlag,
                         agentStatus: existing?.agentStatus, sessionLink: existing?.sessionLink, agentLog: existing?.agentLog,
                         parentID: existing == nil ? parentID : existing?.parentID)
         try write(note)

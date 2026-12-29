@@ -23,6 +23,14 @@ public struct ConflictOrigin: Equatable, Sendable {
 }
 
 public struct Note: Equatable, Sendable, Identifiable {
+    public static let todoFolder = "ToDo"
+
+    /// 通常のメモと違い、先頭が空行でも説明を題名に繰り上げない。
+    public static func todoFields(in text: String) -> (title: Substring, description: Substring) {
+        let lines = text.split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        return (lines[0], lines.count > 1 ? lines[1] : "")
+    }
+
     public let id: NoteID
     public var body: Body
     public var revision: RevisionID
