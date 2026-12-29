@@ -100,6 +100,7 @@ targets:
       - Shared/Sync.swift
       - Shared/NoteEditor.swift
       - Shared/NoteList.swift
+      - Shared/TodoList.swift
       - Shared/NoteRow.swift
       - Shared/ParentLink.swift
       - Shared/AgentStatus+Display.swift

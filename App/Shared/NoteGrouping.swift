@@ -30,7 +30,7 @@ func groupNotes(_ notes: [Note], folder filter: FolderFilter = .all, now: Date =
     var buckets: [String: [Note]] = [:]
 
     var pinned: [Note] = []
-    for note in notes {
+    for note in notes where note.folder != Note.todoFolder {
         if case .folder(let name) = filter, name != note.folder { continue }
         if note.isPinned {
             pinned.append(note)

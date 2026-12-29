@@ -9,9 +9,14 @@ final class Library {
     /// Instruments の Points of Interest で、画像の貼り付けから保存までの区間を測る
     nonisolated static let signposter = OSSignposter(subsystem: "nota", category: .pointsOfInterest)
     private(set) var notes: [Note] = []
+    private var matchingNotes: [Note] = []
+    var sections: [NoteSection] { groupNotes(matchingNotes, folder: folderFilter) }
+    private(set) var todos: [Note] = []
+    var openTodos: [Note] { todos.filter { $0.agentStatus != .done } }
+    var showsTodos = false
     private(set) var folders: [String] = []
     /// 削除されていないメモの現在の本文。リンクの表示名、親の表示、一覧の「<親>から」を解決する。
-    /// 検索で `notes` が絞られても全件を持つ
+    /// 検索中もリンク先と ToDo の表示には全件を使う
     private(set) var linkTargets: [NoteID: Body] = [:]
     var folderFilter = FolderFilter.all
     var query = "" {
@@ -19,6 +24,9 @@ final class Library {
     }
     var selection: NoteID? {
         didSet {
+            if showsTodos, let selection, !todos.contains(where: { $0.id == selection }) {
+                showsTodos = false
+            }
             // 新規作成直後など、まだ編集画面を開いていないメモにも離脱の契機が必要。
             if let oldValue, oldValue != selection, sessions[oldValue] == nil {
                 discardIfEmpty(oldValue, leavingSelection: true)
@@ -71,6 +79,23 @@ final class Library {
             if case .folder(let name?) = filter { try await store.updateMetadata(for: id, folder: name) }
         }.value
         selection = id
+    }
+
+    func showTodos() {
+        selection = nil
+        showsTodos = true
+    }
+
+    func addTodo(_ title: String) async throws {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        try await enqueue { store in
+            _ = try await store.save(Body([.text(title)]), for: NoteID(), basedOn: nil, initialFolder: Note.todoFolder)
+        }.value
+    }
+
+    func setTodoDone(_ done: Bool, for id: NoteID) {
+        updateMetadata(for: id, agentStatus: .some(done ? .done : nil))
     }
 
     /// `parent` から切り出したメモを `body` で作成する。保存のコミットの完了を待ち、失敗を投げる。選択は変えない
@@ -480,8 +505,13 @@ final class Library {
         // why: 検索で絞った結果にはリンク先が含まれないので、検索中だけ全件を読み直す
         let everything = query.isEmpty ? found : (await attempt({ try await store.notes() }) ?? found)
         guard generation == reloads else { return }
-        notes = found
-        folders = names
+        notes = everything
+        matchingNotes = found
+        folders = names.filter { $0 != Note.todoFolder }
+        todos = everything.filter { $0.folder == Note.todoFolder }.sorted {
+            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+            return $0.id.description < $1.id.description
+        }
         linkTargets = Dictionary(everything.lazy.filter { $0.deletedAt == nil }.map { ($0.id, $0.body) }) { first, _ in first }
     }
 }

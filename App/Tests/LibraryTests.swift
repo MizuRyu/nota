@@ -44,6 +44,38 @@ struct LibraryTests {
         return server
     }
 
+    @Test func todosStaySeparateDuringSearchAndReopenWithNoStatus() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = Library(store: try NoteStore(directory: directory))
+        library.query = "検索対象外"
+        library.folderFilter = .folder("仕事")
+        library.showTodos()
+        try await library.addTodo("  ")
+        try await library.addTodo(" ゴミ袋を買う ")
+        await library.written()
+        #expect(library.selection == nil && library.showsTodos)
+        #expect(library.folders.isEmpty && library.sections.isEmpty)
+        #expect(library.openTodos.map(\.body.title) == ["ゴミ袋を買う"])
+        let note = try #require(library.openTodos.first)
+        #expect(note.folder == "ToDo")
+        library.selection = note.id
+        let session = library.openSession(for: note.id)
+        _ = await library.content(of: session)
+        library.edit(Body([.text("ゴミ袋を買う\n大きいサイズ")]), in: session)
+        library.showTodos()
+        library.close(session)
+        library.setTodoDone(true, for: note.id)
+        await library.written()
+        #expect(library.openTodos.isEmpty && library.todos.first?.agentStatus == .done)
+        library.setTodoDone(false, for: note.id)
+        await library.written()
+        let reopened = try #require(library.openTodos.first)
+        #expect(reopened.agentStatus == nil && reopened.createdAt == note.createdAt)
+        #expect(reopened.body.plainText == "ゴミ袋を買う\n大きいサイズ")
+        try await library.newNote()
+        #expect(!library.showsTodos)
+    }
+
     @Test func importedImageIsSavedWithoutWaitingForTheAutosaveDelay() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (library, store, note) = try await acceptedNote()

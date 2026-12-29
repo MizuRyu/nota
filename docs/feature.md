@@ -35,6 +35,7 @@ Nota が提供する macOS・iOS アプリおよびコア層の機能一覧で�
 | 機能 | 内容 | 対象 OS |
 |---|---|---|
 | フォルダとピン留め | フォルダ分類・フィルタリング、ピン留めセクション（折りたたみ対応）、日付バケット別グループ表示 | macOS / iOS |
+| ToDo | メモ一覧の最上部に未完了件数を常時表示。題名を入力して追加し、行を選択して説明を編集。チェックで完了し、完了済みの一覧で解除できる。既存の `ToDo` フォルダのメモも対象で、通常の一覧・フォルダ候補には表示しない | macOS / iOS |
 | 全文検索 | SQLite ベースの即時検索（`⌘F` でフォーカス） | macOS / iOS |
 | 日付表示書式 | 相対表示（今日・曜日・年月日）・`yyyy/MM/dd`・ISO・日時表示の切替 | macOS / iOS |
 | 汎用オートメーションラベル | 3 スロットのラベル（初期値 `label1` / `label2` / `label3`）。名前・`agent_flag` 識別子・SF Symbol・色を編集可能。編集画面ツールバーはアイコン表示 | macOS / iOS |
@@ -49,5 +50,6 @@ Nota が提供する macOS・iOS アプリおよびコア層の機能一覧で�
 | Apple メモ取り込み | macOS 純正「メモ」からロックされていないメモと添付画像を複製取り込み。最終取り込み日時と結果を表示（元データは無変更） | macOS |
 | iCloud 同期 | `CKSyncEngine` による本文・添付・メタデータの双方向同期と、`NSUbiquitousKeyValueStore` によるアプリ設定同期。版不一致時は複製で衝突保護 | macOS / iOS |
 | 自動エクスポート | 保存から 2 秒後に `~/.local/share/nota/export` へ Markdown（YAML front matter 付き）と SQLite FTS5 索引（`index.sqlite`）を出力 | macOS |
+| MCP で ToDo を管理 | `nota_list_todos` で未完了分を取得。`nota_create_note` の `folder: "ToDo"` で追加し、`nota_set_status` の `status: "done"` で完了 | macOS |
 | 秘密の伏せ字 | 秘密らしい文字列を、書き出しと MCP の応答でだけ `⟦secret:N⟧`（N は本文で現れた順の 1 始まり）に自動で伏せる。画面は平文のまま。MCP で書き戻すと元の値に戻り、伏せ字を消すとその値を削除する。版が一致しない更新、存在しない N、`nota_create_note` の伏せ字は拒否。常に有効でメモ単位の解除は無い | macOS |
 | MCP 設定画面 | 「MCP 書き込みを許可」トグル、バイナリ配置確認、手動書き出し、Claude Code / Codex / Gemini CLI / OpenCode 向け接続スニペットおよび接続プロンプトのコピー | macOS |
