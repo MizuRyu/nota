@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-29T18:13:00.027Z",
-  "fullReadAt": "2026-12-29T18:13:00.027Z",
+  "generatedAt": "2026-12-29T23:51:24.282Z",
+  "fullReadAt": "2026-12-29T23:51:24.282Z",
   "truncated": [],
   "issues": [
     {
@@ -1610,15 +1610,38 @@
   ],
   "unlinkedPrs": [
     {
+      "number": 88,
+      "title": "feat(app): メモ一覧の先頭に ToDo を追加する",
+      "url": "https://github.com/MizuRyu/nota/pull/88",
+      "state": "MERGED",
+      "turnState": "done",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-29T23:13:56Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "lastHumanComment": null,
+      "issues": []
+    },
+    {
       "number": 87,
       "title": "fix(app): メモを切り替えた後の取り消しで異常終了しないようにする",
       "url": "https://github.com/MizuRyu/nota/pull/87",
-      "state": "OPEN",
-      "turnState": "open",
+      "state": "MERGED",
+      "turnState": "done",
       "draft": false,
-      "checks": "FAILURE",
+      "checks": "SUCCESS",
       "labels": [],
-      "updatedAt": "2026-12-29T17:41:20Z",
+      "updatedAt": "2026-12-29T22:55:53Z",
       "author": {
         "login": "MizuRyu",
         "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
