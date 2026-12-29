@@ -51,6 +51,15 @@ struct SettingsAndGroupingTests {
         #expect(groupNotes(notes, folder: .folder("空")).isEmpty)
     }
 
+    @Test func todosNeverAppearInPinnedOrDateSections() {
+        let notes = [true, false].map {
+            Note(id: NoteID(), body: .empty, revision: RevisionID(), createdAt: .now, modifiedAt: .now,
+                 isPinned: $0, folder: "ToDo")
+        }
+        #expect(groupNotes(notes).isEmpty)
+        #expect(groupNotes(notes, folder: .folder("ToDo")).isEmpty)
+    }
+
     @Test func groupNotesSplitsIntoCalendarBuckets() {
         let now = date(2026, 11, 30, 16, 0)
         func makeNote(_ title: String, at modifiedAt: Date) -> Note {

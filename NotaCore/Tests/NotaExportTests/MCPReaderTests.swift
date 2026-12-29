@@ -70,7 +70,8 @@ struct MCPReaderTests {
 
         let list = try #require(try exchange([["jsonrpc": "2.0", "id": 1, "method": "tools/list"]]).first)
         let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.count == 6 && tools.allSatisfy { $0["outputSchema"] is [String: Any] })
+        #expect(tools.count == 7 && tools.allSatisfy { $0["outputSchema"] is [String: Any] })
+        #expect(tools.contains { $0["name"] as? String == "nota_list_todos" })
     }
 
     @Test func stdioStatusRequiresOnlyIDsAndOneChange() throws {
@@ -164,6 +165,55 @@ struct MCPReaderTests {
         let list = try #require(try call("nota_list_notes", [:])["structuredContent"] as? [String: Any])
         let items = try #require(list["items"] as? [[String: Any]])
         #expect(items.first?["agent_status"] as? String == "needs_answer")
+    }
+
+    @Test func todoDescriptionExcludesURLsAddedForSearch() async throws {
+        let store = try workspace.open()
+        let body = Body([.link(text: "資料を確認する", url: URL(string: "https://example.com/qz")!)])
+        _ = try await store.save(body, for: NoteID(), basedOn: nil, initialFolder: "ToDo")
+        _ = try await workspace.export(from: store)
+        let page = try content(call("nota_list_todos", [:]))
+        let item = try #require((page["items"] as? [[String: Any]])?.first)
+        #expect(item["title"] as? String == "資料を確認する")
+        #expect(item["description"] as? String == "")
+        for term in ["qz", "example"] {
+            let results = try content(call("nota_search_notes", ["query": term]))
+            #expect((results["items"] as? [[String: Any]])?.count == 1)
+        }
+    }
+
+    @Test func todosPageOnlyOpenItemsByCreationDate() async throws {
+        let store = try workspace.open()
+        let first = NoteID(), second = NoteID(), done = NoteID(), other = NoteID()
+        let date = Date(timeIntervalSince1970: 0)
+        for (i, id) in [second, first, done, other].enumerated() {
+            _ = try await store.save(text("買い物"), for: id, basedOn: nil, initialFolder: id == other ? "todo" : "ToDo",
+                                     at: date + Double(i))
+        }
+        let change = try #require(try await store.updateMetadata(for: first, agentStatus: .working))
+        _ = try await store.save(text("買い物\r\n牛乳\n\n卵"), for: first, basedOn: change.note.revision, at: date + 4)
+        let older = try #require(try await store.note(second))
+        _ = try await store.save(text("ゴミ袋を買う"), for: second, basedOn: older.revision, initialFolder: "別", at: date + 5)
+        try await store.updateMetadata(for: done, agentStatus: .done)
+        _ = try await workspace.export(from: store)
+
+        let page = try content(call("nota_list_todos", ["limit": 1]))
+        let items = try #require(page["items"] as? [[String: Any]])
+        #expect(items.count == 1)
+        let item = try #require(items.first)
+        #expect(item["id"] as? String == first.description)
+        #expect(item["title"] as? String == "買い物")
+        #expect(item["description"] as? String == "牛乳\n\n卵")
+        #expect(item["created"] as? String == "1970-01-01T00:00:01.000Z")
+        #expect(item["revision"] as? String == (try await store.note(first))?.revision.description)
+        #expect(item["agent_status"] as? String == "working")
+        let next = try #require(page["next_offset"] as? Int)
+        let last = try content(call("nota_list_todos", ["offset": next]))
+        #expect(last["exported_at"] as? String == page["exported_at"] as? String)
+        #expect(last["next_offset"] is NSNull)
+        let rest = try #require(last["items"] as? [[String: Any]])
+        #expect(rest.compactMap { $0["id"] as? String } == [second.description])
+        #expect(rest.first?["description"] as? String == "" && rest.first?["agent_status"] is NSNull)
     }
 
     @Test func logIsInDetailsAndDoneIsExcludedFromBothQueues() async throws {

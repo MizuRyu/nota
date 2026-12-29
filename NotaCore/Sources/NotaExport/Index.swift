@@ -6,7 +6,7 @@ import SQLite3
 /// 読み取る側が索引だけから検索の規則を取得できるように、`meta` の `search_hint` に保存する
 private let searchHint = """
     検索語が 3 文字以上なら note_fts を MATCH で検索する。検索語は二重引用符で囲み、内側の二重引用符は 2 個にする。\
-    FTS5 の trigram は 3 文字未満の検索語で 0 件を返すので、3 文字未満なら note を instr(body, 検索語) > 0 で検索する。\
+    FTS5 の trigram は 3 文字未満の検索語で 0 件を返すので、3 文字未満なら note_fts を instr(body, 検索語) > 0 で検索する。\
     note の path は、index.sqlite のディレクトリからの Markdown のファイルのパスである。
     """
 
@@ -17,7 +17,7 @@ private let schema = """
       id          TEXT PRIMARY KEY,
       path        TEXT NOT NULL,      -- root からの相対パス。notes/<NoteID>.md
       title       TEXT NOT NULL,      -- Body.title
-      body        TEXT NOT NULL,      -- Body.searchText
+      body        TEXT NOT NULL,      -- ToDo は Body.plainText、それ以外は Body.searchText
       created     TEXT NOT NULL,      -- ISO 8601
       modified    TEXT NOT NULL,
       conflict_of TEXT,
@@ -55,18 +55,21 @@ func writeIndex(of notes: [Note], to root: URL) throws {
     let exported = Set(notes.map(\.id))
     for note in notes {
         let id = note.id.description
+        // 検索用に末尾へ追加したリンク先 URL を ToDo の説明として返さない。
+        let searchText = note.body.searchText
+        let body = note.folder == Note.todoFolder ? note.body.plainText : searchText
         try database.run("""
             INSERT INTO note (id, path, title, body, created, modified, conflict_of, is_pinned, folder, agent_flag, agent_status, session_link, agent_log, revision, parent_id)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
-            id, "notes/\(id).md", note.body.title, note.body.searchText,
+            id, "notes/\(id).md", note.body.title, body,
             iso8601(note.createdAt), iso8601(note.modifiedAt), note.conflict?.originalID.description,
             note.isPinned ? "1" : "0", note.folder, note.agentFlag,
             note.agentStatus?.rawValue, note.sessionLink, note.agentLog, note.revision.description,
             note.parentID?.description,
         ])
         try database.run("INSERT INTO note_fts (id, title, body) VALUES (?, ?, ?)",
-                         [id, note.body.title, note.body.searchText])
+                         [id, note.body.title, searchText])
         // 出力に含まれないメモ（削除済みなど）への辺は作らない。自己リンクも作らない
         var edges = note.body.runs.compactMap { run -> (NoteID, String)? in
             if case .link(_, let url) = run, let target = NoteLink.noteID(from: url) { (target, "link") } else { nil }

@@ -41,7 +41,7 @@ private struct LibraryView: View {
     @FocusState private var searching: Bool
 
     var body: some View {
-        let sections = groupNotes(library.notes, folder: library.folderFilter)
+        let sections = library.sections
         let totalCount = sections.reduce(0) { $0 + $1.notes.count }
         NavigationStack(path: path) {
             List {
@@ -67,9 +67,13 @@ private struct LibraryView: View {
             .listSectionSpacing(.compact)
             .accountMismatchNotice(library)
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: NoteID.self) { id in
-                NoteEditor(library: library, id: id)
-                    .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .todos:
+                    TodoList(library: library).navigationTitle("ToDo").navigationBarTitleDisplayMode(.inline)
+                case .note(let id):
+                    NoteEditor(library: library, id: id).navigationBarTitleDisplayMode(.inline)
+                }
             }
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 12) {
@@ -133,8 +137,19 @@ private struct LibraryView: View {
         .failureAlert(library)
     }
 
-    // why: 編集画面への遷移は選択中のメモの ID だけで決まるので、遷移の経路を Library の selection から作る
-    private var path: Binding<[NoteID]> {
-        Binding(get: { library.selection.map { [$0] } ?? [] }, set: { library.selection = $0.last })
+    private enum Destination: Hashable {
+        case todos, note(NoteID)
+    }
+
+    private var path: Binding<[Destination]> {
+        Binding(get: {
+            var path: [Destination] = library.showsTodos ? [.todos] : []
+            if let id = library.selection { path.append(.note(id)) }
+            return path
+        }, set: { path in
+            library.showsTodos = path.first == .todos
+            if case .note(let id) = path.last { library.selection = id }
+            else { library.selection = nil }
+        })
     }
 }

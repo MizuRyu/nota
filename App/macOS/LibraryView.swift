@@ -28,7 +28,7 @@ struct LibraryView: View {
     @State private var quickCommandRequest = 0
 
     var body: some View {
-        let sections = groupNotes(library.notes, folder: library.folderFilter)
+        let sections = library.sections
         let noteCount = sections.reduce(0) { $0 + $1.notes.count }
         HStack(spacing: 0) {
             if showsSidebar {
@@ -76,6 +76,8 @@ struct LibraryView: View {
             Group {
                 if let id = library.selection {
                     NoteEditor(library: library, id: id, quickCommandRequest: quickCommandRequest).id(id)
+                } else if library.showsTodos {
+                    TodoList(library: library)
                 } else {
                     Text("メモを選択してください")
                         .foregroundStyle(.secondary)
@@ -97,6 +99,12 @@ struct LibraryView: View {
             }
             ToolbarItem(placement: .navigation) {
                 FolderMenu(library: library)
+            }
+            if library.showsTodos, library.selection != nil {
+                ToolbarItem(placement: .navigation) {
+                    Button("ToDo に戻る", systemImage: "chevron.left", action: library.showTodos)
+                        .help("ToDo に戻る")
+                }
             }
         }
         .focusedSceneValue(\.sidebarActions, SidebarActions.Value(toggle: {

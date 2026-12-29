@@ -51,6 +51,24 @@ struct NoteSections: View {
     @State private var moving: Note?
 
     var body: some View {
+        Button(action: library.showTodos) {
+            HStack {
+                Image(systemName: "checklist").foregroundStyle(Color.notaAmber)
+                Text("ToDo").font(.headline)
+                Spacer()
+                Text("\(library.openTodos.count)").monospacedDigit().foregroundStyle(.secondary)
+            }
+            #if os(macOS)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.notaAmber.opacity(library.showsTodos ? 0.2 : 0), in: RoundedRectangle(cornerRadius: 8))
+            #endif
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        #if os(macOS)
+        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+        #endif
         ForEach(sections) { section in
             Section {
                 if section.id != "pinned" || expanded {
@@ -291,7 +309,7 @@ private struct MoveFolder: View {
                 Button("キャンセル") { dismiss() }
                 Spacer()
                 Button("作成して移動") { move(to: trimmed) }
-                    .disabled(trimmed.isEmpty || trimmed == "メモ")
+                    .disabled(trimmed.isEmpty || trimmed == "メモ" || trimmed == Note.todoFolder)
             }
         }
         .padding()

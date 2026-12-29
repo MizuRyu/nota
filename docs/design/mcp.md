@@ -58,15 +58,18 @@
 | ツール | 入力プロパティ | 成功出力 | 処理 |
 |---|---|---|---|
 | `nota_list_notes` | `folder?:string/null, is_pinned?:boolean, agent_flag?:string/null, limit?, offset?` | `Page<Summary>` | 指定条件の AND。省略は全件、null は未設定、文字列は完全一致 |
+| `nota_list_todos` | `limit?, offset?` | `Page<{id:UUID,title:string,description:string,created:time,revision:UUID,agent_status:string/null}>` | フォルダ名が `ToDo` で、対応状況が未設定／`done` 以外のメモ。起票日時の降順、同時刻は ID 昇順 |
 | `nota_search_notes` | `query:string, limit?, offset?` | `Page<Summary>` | 空文字と空白だけの検索語を拒否。下記の部分一致検索 |
 | `nota_read_note` | `id:UUID` | `{note:Summary & {agent_log:string/null}, markdown:string, exported_at:time}` | front matter を含むファイル全体を UTF-8 で返す |
 | `nota_list_folders` | `limit?, offset?` | `Page<{folder:string,count:integer}>` | `folder IS NOT NULL` を集計し、フォルダ名のバイナリ昇順で返す |
 | `nota_list_backlinks` | `id:UUID, limit?, offset?` | `Page<Summary & {relations:("link"\|"parent")[]}>` | 索引の `edge` 表だけを引き、`dst_id = id` の辺を持つメモを返す。`link` は本文の `nota://notes/<id>` のリンク、`parent` は `parent_id`。同じメモからの複数の種別は 1 件にまとめて `relations` に両方を昇順で並べる。`id` が索引に無ければ `NOT_FOUND`。切り出されたメモ（子）は `relations` に `parent` を含む項目として探す。専用の子取得ツールは無い |
 | `nota_list_agent_queue` | `agent_flag?:string, limit?, offset?` | `Page<Summary>` | ラベル付きで `agent_status` が未設定／`done` 以外のメモが未処理。指定時はその値だけを返す。取得時に確保・消費しない |
 
-`Summary` は `{id, revision, title:string, created:time, modified:time, conflict_of:UUID/null, is_pinned:boolean, folder:string/null, agent_flag:string/null, agent_status:string/null, session_link:string/null, parent_id:UUID/null, uri:string}`。一覧は削除済みを除外し、`modified DESC, id ASC` の順とする。`Page<T>` は `{items:T[], next_offset:integer/null, exported_at:time}`。`limit` は整数 1〜100、既定 50。`offset` は非負整数、既定 0。ページ間でエクスポートが変化した場合は先頭から再取得する。全読み取り操作は副作用がなく、同じエクスポートを参照する限り冪等である。
+`Summary` は `{id, revision, title:string, created:time, modified:time, conflict_of:UUID/null, is_pinned:boolean, folder:string/null, agent_flag:string/null, agent_status:string/null, session_link:string/null, parent_id:UUID/null, uri:string}`。一覧は削除済みを除外し、`Summary` の一覧は `modified DESC, id ASC` の順とする。`Page<T>` は `{items:T[], next_offset:integer/null, exported_at:time}`。`limit` は整数 1〜100、既定 50。`offset` は非負整数、既定 0。ページ間でエクスポートが変化した場合は先頭から再取得する。全読み取り操作は副作用がなく、同じエクスポートを参照する限り冪等である。
 
-検索語は単一のリテラルとする。Unicode スカラー値で 3 文字以上なら SQLite FTS5 `trigram` の `note_fts MATCH ?` を使用し、`id` で `note` と結合する。語を二重引用符で囲み、内部の二重引用符を二重化して FTS 演算子の解釈を防止する。1〜2 文字では `instr(note.body, ?) > 0` を使用する。全クエリで値をバインドする。短語の照合は `instr` の仕様に従い、大文字小文字や全角半角の同一視を保証しない。
+ToDo は `nota_create_note` に `folder: "ToDo"` を指定し、`text` の 1 行目に題名、2 行目以降に説明を記載する。`nota_list_todos` は索引の本文を最初の改行で分割する。説明がなければ空文字列を返す。リンクは表示名を使用し、検索用のリンク先 URL は説明に追加しない。`nota_set_status` に `status: "done"` を指定すると完了し、`status: null` で未完了に戻る。
+
+検索語は単一のリテラルとする。Unicode スカラー値で 3 文字以上なら SQLite FTS5 `trigram` の `note_fts MATCH ?` を使用し、`id` で `note` と結合する。語を二重引用符で囲み、内部の二重引用符を二重化して FTS 演算子の解釈を防止する。1〜2 文字では `instr(note_fts.body, ?) > 0` を使用する。全クエリで値をバインドする。短語の照合は `instr` の仕様に従い、大文字小文字や全角半角の同一視を保証しない。
 
 ### 書き込み
 
