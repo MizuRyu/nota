@@ -338,7 +338,7 @@ final class EditorController: NSObject {
             guard canExtractSelection(in: textView) else { return false }
             Task { await extractSelection() }
             return true
-        case .newNote, .searchNotes, .toggleSidebar, .togglePin, .quickCommand, .label1, .label2, .label3, .clearLabel:
+        case .newNote, .searchNotes, .toggleSidebar, .togglePin, .quickCommand, .backToTodos, .label1, .label2, .label3, .clearLabel:
             return false
         }
         if !edit.patches.isEmpty { applyEdit(edit, to: textView) }

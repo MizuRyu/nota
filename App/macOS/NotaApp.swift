@@ -157,6 +157,9 @@ private struct LibraryCommands: Commands {
             Button("サイドバーの表示／非表示") { actions?.toggle() }
                 .optionalKeyboardShortcut(settings.binding(for: .toggleSidebar))
                 .disabled(actions == nil)
+            Button("ToDo に戻る") { actions?.library.showTodos() }
+                .optionalKeyboardShortcut(settings.binding(for: .backToTodos))
+                .disabled(actions?.library.showsTodos != true || actions?.library.selection == nil)
         }
         CommandGroup(after: .textEditing) {
             Button("メモを検索") { actions?.search() }
