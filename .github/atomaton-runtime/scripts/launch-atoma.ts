@@ -50,6 +50,7 @@ function buildAgentEnv(source, paths) {
     ["AGENT", source.AGENT ?? ""],
     [MACHINERY_ROOT_VAR, source[MACHINERY_ROOT_VAR] ?? ""],
     ["ATOMATON_UNTRUSTED_USER", source.ATOMATON_UNTRUSTED_USER ?? ""],
+    ["ATOMATON_UNTRUSTED_BUN_CACHE", source.ATOMATON_UNTRUSTED_BUN_CACHE ?? ""],
     ["GITHUB_REPOSITORY", source.GITHUB_REPOSITORY ?? ""],
     ["BRANCH", source.BRANCH ?? ""],
     ["NUMBER", source.NUMBER ?? ""],

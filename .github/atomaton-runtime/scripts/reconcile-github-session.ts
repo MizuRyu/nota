@@ -354,6 +354,8 @@ function mustKeep(events) {
   if (events.length === 0)
     return keep;
   keep.add(events[0]);
+  for (const e of events.filter((e) => e.pinned))
+    keep.add(e);
   const prs = events.filter((e) => e.event_type === "pr_opened");
   const current = events[0].event_type === "pr_opened" ? events[0] : [...prs].sort(byAge).at(-1);
   if (current)
@@ -641,7 +643,8 @@ function main() {
     new_event_count: changedCount,
     context_snapshot_hash: snapshotHash,
     context_event_count: eventCount,
-    messages_before: mergedSession.messages?.length ?? 0
+    messages_before: mergedSession.messages?.length ?? 0,
+    runs_before: Array.isArray(mergedSession.atoma_runs) ? mergedSession.atoma_runs.length : 0
   });
   console.error(`Context build complete: ${events.length} events fetched, ${eventCount} shared messages, changed=${changedCount}`);
 }

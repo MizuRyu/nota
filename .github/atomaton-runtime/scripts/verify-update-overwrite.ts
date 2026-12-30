@@ -834,16 +834,18 @@ function zipEntries(path) {
 // src/entrypoints/machinery/lib/release-files.ts
 var UPSTREAM_REPOSITORY = "yuma-seno/atomaton";
 var ASSET_NAME = "atomaton-delivery.zip";
+var NO_SUCH_ASSET = /release not found|no assets match|HTTP 404/i;
 function releaseFiles(tag) {
   const dir = mkdtempSync(join2(tmpdir(), "atomaton-release-"));
   try {
     const downloaded = ghRead("release", "download", tag, "-R", UPSTREAM_REPOSITORY, "-p", ASSET_NAME, "-D", dir);
     if (downloaded.code !== 0) {
-      return { why: `could not download ${tag}'s ${ASSET_NAME}: ${downloaded.stderr.trim() || `gh exited ${downloaded.code}`}` };
+      const said = downloaded.stderr.trim() || `gh exited ${downloaded.code}`;
+      return { why: `could not download ${tag}'s ${ASSET_NAME}: ${said}`, unfetched: !NO_SUCH_ASSET.test(said) };
     }
     const asset = join2(dir, ASSET_NAME);
     if (!existsSync3(asset)) {
-      return { why: `${tag}'s download reported success but left no ${ASSET_NAME}` };
+      return { why: `${tag}'s download reported success but left no ${ASSET_NAME}`, unfetched: true };
     }
     const read = zipEntries(asset);
     if ("why" in read) {
@@ -966,6 +968,18 @@ function cutFromRelease(root, repo, number) {
   }
   return versionIn(shown.text, at);
 }
+function fetchHistory(root) {
+  const shallow = gitOrFail(root, ["rev-parse", "--is-shallow-repository"], "tell whether the pull request's clone is shallow");
+  if ("why" in shallow)
+    return shallow;
+  if (shallow.stdout.trim() !== "true")
+    return;
+  const head = gitOrFail(root, ["rev-parse", "HEAD"], "read the pull request's head");
+  if ("why" in head)
+    return head;
+  const fetched = gitOrFail(root, ["fetch", "--unshallow", "--no-tags", "origin", head.stdout.trim()], "fetch the pull request's history");
+  return "why" in fetched ? fetched : undefined;
+}
 function isNewerRelease(candidate, than) {
   const parse = (tag) => /^v?(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(tag.trim());
   const a = parse(candidate);
@@ -1026,6 +1040,9 @@ function verifyOverwrite(input) {
     return refused([claimed.why]);
   if (claimed.version === input.baseVersion)
     return { kind: "ordinary", version: claimed.version };
+  const history = fetchHistory(input.root);
+  if (history)
+    return { kind: "unfetched", why: history.why };
   const cutFrom = input.cutFrom ? input.cutFrom() : { why: "no pull request was named, so its base branch was not read" };
   if ("version" in cutFrom) {
     if (cutFrom.version === claimed.version)
@@ -1043,7 +1060,7 @@ function verifyOverwrite(input) {
   }
   const assets = release(tag);
   if ("why" in assets)
-    return refused([assets.why]);
+    return assets.unfetched ? { kind: "unfetched", why: assets.why } : refused([assets.why]);
   if (assets.manifest.version !== tag) {
     return refused([`${tag}'s release asset says it is ${assets.manifest.version}, so its files are not ${tag}'s`]);
   }
@@ -1123,11 +1140,14 @@ function exemptionSentence(verdict) {
   return `the machinery this pull request carries is ${verdict.tag}'s, byte for byte ` + `(${verdict.paths} path(s), at ${verdict.commit.slice(0, 12)})`;
 }
 function reportsFor(verdict) {
+  const none = { problems: [], exempt: [], unfetched: [] };
   if (verdict.kind === "refused")
-    return { problems: [...verdict.problems], exempt: [] };
+    return { ...none, problems: [...verdict.problems] };
+  if (verdict.kind === "unfetched")
+    return { ...none, unfetched: [verdict.why.replace(/\s+/g, " ")] };
   if (verdict.kind === "ordinary")
-    return { problems: [], exempt: [] };
-  return { problems: [], exempt: [exemptionSentence(verdict)] };
+    return none;
+  return { ...none, exempt: [exemptionSentence(verdict)] };
 }
 function main() {
   const { values } = parseArgs({
@@ -1138,7 +1158,8 @@ function main() {
       repo: { type: "string" },
       number: { type: "string" },
       report: { type: "string" },
-      exempt: { type: "string" }
+      exempt: { type: "string" },
+      unfetched: { type: "string" }
     }
   });
   const root = values.root?.trim() || ".";
@@ -1152,13 +1173,18 @@ function main() {
     baseVersion: base.manifest.version,
     ...repo && number ? { cutFrom: () => cutFromRelease(root, repo, number) } : {}
   });
-  const { problems, exempt } = reportsFor(verdict);
+  const { problems, exempt, unfetched } = reportsFor(verdict);
   writeReport(values.report, problems);
   writeReport(values.exempt, exempt);
+  writeReport(values.unfetched, unfetched);
   if (verdict.kind === "refused") {
     log(`refused (${verdict.problems.length} problem(s))`);
     for (const problem of verdict.problems)
       log(`  ${problem}`);
+    process.exit(1);
+  }
+  if (verdict.kind === "unfetched") {
+    log(`not judged, a fetch did not finish: ${verdict.why}`);
     process.exit(1);
   }
   if (verdict.kind === "ordinary") {

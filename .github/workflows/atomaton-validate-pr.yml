@@ -112,16 +112,25 @@ jobs:
         run: |
           STATUS=0
           bun run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" \
-            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" || STATUS=$?
-          if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
+            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --unfetched "${RUNNER_TEMP}/atomaton-update-unfetched.txt" || STATUS=$?
+          if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-unfetched.txt" ]; then
             echo "::error::the update overwrite check did not run and gave no reason; see the log above"
             exit 1
           fi
-          if [ -s "${RUNNER_TEMP}/atomaton-update-exempt.txt" ] || [ -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
+          if [ -s "${RUNNER_TEMP}/atomaton-update-unfetched.txt" ]; then
+            echo "unfetched=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -s "${RUNNER_TEMP}/atomaton-update-exempt.txt" ] || [ -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ] || [ -s "${RUNNER_TEMP}/atomaton-update-unfetched.txt" ]; then
             echo "deliverable=false" >> "$GITHUB_OUTPUT"
           else
             echo "deliverable=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Stop where the fetch for the update check did not finish
+        shell: bash
+        run: |
+          cat "${RUNNER_TEMP}/atomaton-update-unfetched.txt"
+          exit 1
+        if: steps.overwrite.outputs.unfetched == 'true'
       - name: Read which program the release names to judge these definitions
         id: entry
         shell: bash
@@ -225,13 +234,45 @@ jobs:
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
         if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
-      - name: Install Atoma CLI
+      - name: Key the Atoma CLI cache
+        id: atoma-cache-key
         shell: bash
         run: |
-          VERSION="v0.12.16"
+          VERSION="v0.12.17"
+          key=""
+          if [ "$VERSION" != "latest" ] && [ "$VERSION" != "source" ]; then
+            if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+            layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+            key="atoma-cli-$VERSION-$RUNNER_OS-$RUNNER_ARCH-$layout"
+          fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore Atoma CLI
+        id: atoma-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.atomaton/atoma-cli/atoma
+          key: ${{ steps.atoma-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
+        if: steps.atoma-cache-key.outputs.key != ''
+      - name: Discard a partly restored Atoma CLI
+        shell: bash
+        run: |
+          rm -f ~/.atomaton/atoma-cli/atoma
+        if: steps.atoma-cache-restore.outcome != 'success'
+      - name: Install Atoma CLI
+        shell: bash
+        env:
+          ATOMA_CACHE_HIT: ${{ steps.atoma-cache-restore.outputs.cache-hit }}
+        run: |
+          VERSION="v0.12.17"
+          CACHED=~/.atomaton/atoma-cli/atoma
           if [ "$VERSION" = "source" ]; then
             echo "Building Atoma from source (atoma-src/) ..."
             cargo install --path atoma-src --force --locked
+          elif [ "$ATOMA_CACHE_HIT" = "true" ] && [ -s "$CACHED" ]; then
+            echo "Installing Atoma ${VERSION} from the cache ..."
+            sudo install -m 0755 "$CACHED" /usr/local/bin/atoma
           else
             if [ "$VERSION" = "latest" ]; then
               URL="https://github.com/yuma-seno/atoma/releases/latest/download/atoma-linux-x86_64"
@@ -274,9 +315,22 @@ jobs:
             # install with mode 0755 rather than mv: mv keeps this user as owner and the 0600 mktemp
             # mode, and the tool servers run as other users that must be able to execute it.
             sudo install -m 0755 "$TMP_ATOMA" /usr/local/bin/atoma
-            rm -f "$TMP_ATOMA"
+            if [ "$VERSION" = "latest" ]; then
+              rm -f "$TMP_ATOMA"
+            else
+              mkdir -p "$(dirname "$CACHED")"
+              mv -f "$TMP_ATOMA" "$CACHED"
+            fi
           fi
           atoma --version
+      - name: Save Atoma CLI
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.atomaton/atoma-cli/atoma
+          key: ${{ steps.atoma-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: (steps.atoma-cache-restore.outcome == 'success') && (steps.atoma-cache-restore.outputs.cache-hit != 'true')
       - name: Judge this tree's definitions with the release's own verifier
         id: definitions
         shell: bash
@@ -284,9 +338,6 @@ jobs:
           STATUS=0
           bun run "./.github/atomaton-runtime/scripts/verify-followed-definitions.ts" --root "pr-head" --entry "${{ needs.machinery.outputs.entry }}" --release-dir "${RUNNER_TEMP}/atomaton-release-verifier" \
             --report "${RUNNER_TEMP}/atomaton-definitions-problems.txt" || STATUS=$?
-          if [ ! -s "${RUNNER_TEMP}/atomaton-definitions-problems.txt" ] && [ "$STATUS" -ne 0 ]; then
-            printf '%s\n' "the release's own check did not run: see the log above" > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
-          fi
           echo "problems=$(base64 -w0 < "${RUNNER_TEMP}/atomaton-definitions-problems.txt")" >> "$GITHUB_OUTPUT"
           exit $STATUS
       - name: Total this job's gh calls
@@ -339,7 +390,6 @@ jobs:
         with:
           ref: ${{ inputs.branch }}
           path: pr-head
-          fetch-depth: 0
       - name: Key the Bun cache to this runner
         id: bun-cache-key
         shell: bash
@@ -374,13 +424,45 @@ jobs:
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
         if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
-      - name: Install Atoma CLI
+      - name: Key the Atoma CLI cache
+        id: atoma-cache-key
         shell: bash
         run: |
-          VERSION="v0.12.16"
+          VERSION="v0.12.17"
+          key=""
+          if [ "$VERSION" != "latest" ] && [ "$VERSION" != "source" ]; then
+            if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+            layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+            key="atoma-cli-$VERSION-$RUNNER_OS-$RUNNER_ARCH-$layout"
+          fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore Atoma CLI
+        id: atoma-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.atomaton/atoma-cli/atoma
+          key: ${{ steps.atoma-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
+        if: steps.atoma-cache-key.outputs.key != ''
+      - name: Discard a partly restored Atoma CLI
+        shell: bash
+        run: |
+          rm -f ~/.atomaton/atoma-cli/atoma
+        if: steps.atoma-cache-restore.outcome != 'success'
+      - name: Install Atoma CLI
+        shell: bash
+        env:
+          ATOMA_CACHE_HIT: ${{ steps.atoma-cache-restore.outputs.cache-hit }}
+        run: |
+          VERSION="v0.12.17"
+          CACHED=~/.atomaton/atoma-cli/atoma
           if [ "$VERSION" = "source" ]; then
             echo "Building Atoma from source (atoma-src/) ..."
             cargo install --path atoma-src --force --locked
+          elif [ "$ATOMA_CACHE_HIT" = "true" ] && [ -s "$CACHED" ]; then
+            echo "Installing Atoma ${VERSION} from the cache ..."
+            sudo install -m 0755 "$CACHED" /usr/local/bin/atoma
           else
             if [ "$VERSION" = "latest" ]; then
               URL="https://github.com/yuma-seno/atoma/releases/latest/download/atoma-linux-x86_64"
@@ -423,9 +505,22 @@ jobs:
             # install with mode 0755 rather than mv: mv keeps this user as owner and the 0600 mktemp
             # mode, and the tool servers run as other users that must be able to execute it.
             sudo install -m 0755 "$TMP_ATOMA" /usr/local/bin/atoma
-            rm -f "$TMP_ATOMA"
+            if [ "$VERSION" = "latest" ]; then
+              rm -f "$TMP_ATOMA"
+            else
+              mkdir -p "$(dirname "$CACHED")"
+              mv -f "$TMP_ATOMA" "$CACHED"
+            fi
           fi
           atoma --version
+      - name: Save Atoma CLI
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.atomaton/atoma-cli/atoma
+          key: ${{ steps.atoma-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: (steps.atoma-cache-restore.outcome == 'success') && (steps.atoma-cache-restore.outputs.cache-hit != 'true')
       - name: Check an update pull request's machinery against the release it overwrote from
         id: overwrite
         shell: bash
@@ -434,12 +529,15 @@ jobs:
         run: |
           STATUS=0
           bun run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" \
-            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" || STATUS=$?
-          if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
+            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --unfetched "${RUNNER_TEMP}/atomaton-update-unfetched.txt" || STATUS=$?
+          if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-unfetched.txt" ]; then
             echo "::error::the update overwrite check did not run and gave no reason; see the log above"
             exit 1
           fi
-          if [ -s "${RUNNER_TEMP}/atomaton-update-exempt.txt" ] || [ -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ]; then
+          if [ -s "${RUNNER_TEMP}/atomaton-update-unfetched.txt" ]; then
+            echo "unfetched=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -s "${RUNNER_TEMP}/atomaton-update-exempt.txt" ] || [ -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ] || [ -s "${RUNNER_TEMP}/atomaton-update-unfetched.txt" ]; then
             echo "deliverable=false" >> "$GITHUB_OUTPUT"
           else
             echo "deliverable=true" >> "$GITHUB_OUTPUT"
@@ -470,22 +568,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          MACHINERY_RESULT: ${{ needs.machinery.result }}
-          DEFINITIONS_RESULT: ${{ needs.definitions.result }}
           DEFINITIONS_PROBLEMS: ${{ needs.definitions.outputs.problems }}
         run: |
-          if [ "$MACHINERY_RESULT" != "success" ]; then
-            printf '%s\n' "the release's definitions were not judged: the step that establishes which program judges them did not finish ($MACHINERY_RESULT)" > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
-          else
-            printf '%s' "$DEFINITIONS_PROBLEMS" | base64 -d > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
-            if [ ! -s "${RUNNER_TEMP}/atomaton-definitions-problems.txt" ] && [ "$DEFINITIONS_RESULT" != "success" ] && [ "$DEFINITIONS_RESULT" != "skipped" ]; then
-              printf '%s\n' "the release's own check did not complete ($DEFINITIONS_RESULT): see the run's log" > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
-            fi
-          fi
+          printf '%s' "$DEFINITIONS_PROBLEMS" | base64 -d > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
           bun run "./.github/atomaton-runtime/scripts/validate-pull-request.ts" --repo "${{ github.repository }}" --number "${{ inputs.number }}" --branch "${{ inputs.branch }}" --def-dir "./.github/atomaton/agent-definitions" \
-            --asked-by-person "${{ inputs.asked_by_person }}" --ask "${{ inputs.ask }}" --ci-run "${{ inputs.ci_run }}" --deliverable-report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" \
-            --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" --head-tree "pr-head" --definitions-report "${RUNNER_TEMP}/atomaton-definitions-problems.txt" --update-report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" \
-            --update-exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt"
+            --asked-by-person "${{ inputs.asked_by_person }}" --ask "${{ inputs.ask }}" --ci-run "${{ inputs.ci_run }}" --machinery-result "${{ needs.machinery.result }}" --definitions-result "${{ needs.definitions.result }}" \
+            --deliverable-report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" --head-tree "pr-head" --definitions-report "${RUNNER_TEMP}/atomaton-definitions-problems.txt" \
+            --update-report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" --update-exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --update-unfetched "${RUNNER_TEMP}/atomaton-update-unfetched.txt"
       - name: Dispatch the agent the result calls for
         shell: bash
         env:

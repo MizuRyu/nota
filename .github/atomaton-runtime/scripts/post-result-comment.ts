@@ -1003,6 +1003,7 @@ var TOOK_TAG = makeCompoundTag("took", String.raw`(\d+) run=(\d+)(?: head=([0-9a
   const head = match[3];
   return { ask: Number(ask), run: Number(run), ...head === undefined ? {} : { head } };
 }, ({ ask, run, head }) => `${ask} run=${run}${head === undefined ? "" : ` head=${head}`}`, ({ ask }) => `atomaton:took=${ask}`);
+var LEFT_FOR_PATROL_TAG = makeCompoundTag("left-for-patrol answers", String.raw`(\d+) run=(\d+)`, (match) => ({ answers: Number(match[1]), run: Number(match[2]) }), ({ answers, run }) => `${answers} run=${run}`, () => "atomaton:left-for-patrol");
 var QUEUE_TAG = makeCompoundTag("queue", String.raw`left|entered at=(\d+) head=([0-9a-f]{40}) base=(\S+)`, (match) => {
   const [, at, head, base] = match;
   if (at === undefined || head === undefined || base === undefined)
@@ -1034,6 +1035,7 @@ var UNFIXED_TAG = numericTag("unfixed");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var UPDATE_REPAIR_TAG = stringTag("update-repair", "requested");
+var UPDATE_ADOPT_TAG = stringTag("update-adopt", "requested");
 var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
 var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
 var DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
@@ -1080,6 +1082,8 @@ var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
 var DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
+var DEFINITION_DIFF_PART_TAG = numericTag("definition-diff-part");
+var DEFINITION_DIFF_TAG = stringTag("definition-diff", "incomplete");
 var SESSION_UNSAVED_TAG = stringTag("session", "unsaved");
 var PATROL_TAG = stringTag("patrol", "redispatched|escalated");
 var QUOTES_TAG = numericTag("quotes");
@@ -2020,6 +2024,7 @@ var AGENT_ENV_NAMES = [
   "PATH",
   "AGENT",
   "ATOMATON_UNTRUSTED_USER",
+  "ATOMATON_UNTRUSTED_BUN_CACHE",
   MACHINERY_ROOT_VAR,
   "GITHUB_REPOSITORY",
   "BRANCH",
@@ -2667,6 +2672,10 @@ function isMergePolicy(value) {
   return typeof value === "string" && MERGE_POLICIES.includes(value);
 }
 var PATROL_MODES = ["on", "off"];
+function isPatrolMode(value) {
+  return typeof value === "string" && PATROL_MODES.includes(value);
+}
+var PATROL_OFF = "off";
 var CHAIN_LABELS = ["in_progress", "waiting_for_person", "waiting_for_retry", "sub_issue", "launched"];
 
 // src/domain/delivery/deliverable-integrity.ts
@@ -2962,6 +2971,10 @@ function getMergePolicy(fallback = "auto") {
   if (policy === undefined)
     return fallback;
   return isMergePolicy(policy) ? policy : "manual";
+}
+function getPatrolMode(fallback = "on") {
+  const mode = loadConfig().patrol?.mode;
+  return isPatrolMode(mode) ? mode : fallback;
 }
 function getGovernedPaths() {
   return loadConfig().merge?.governed_paths ?? DEFAULT_GOVERNED_PATHS;
@@ -3492,43 +3505,12 @@ function logExcerpt(text) {
 `).trim();
 }
 var CAUSE_SENTENCE = {
-  auth: "the provider rejected the credentials (authentication)",
-  provider: "the provider answered with an error",
   transient: "the provider had a temporary outage",
-  tool: "a tool or MCP server failed",
-  cancelled: "the run was cancelled",
-  unknown: "the cause is not recorded"
+  quota: "the provider's usage limit is used up",
+  auth: "the provider rejected the credentials (authentication)",
+  request: "the provider rejected the request",
+  provider: "the provider answered with an error"
 };
-var AUTH = /\b(?:401|403)\b|unauthori[sz]ed|authentication|invalid[_ ]api[_ ]key|permission_denied|forbidden/i;
-var CANCELLED = /\bSIGTERM\b|\bSIGINT\b|cancell?ed/i;
-var TRANSIENT = /\bcode=(?:429|502|503|504|529)\b|\btype=(?:overloaded_error|rate_limit_error)\b/;
-var TOOL = /\bMCP\b|tool (?:call )?(?:failed|error)/i;
-function failureCause(text) {
-  const lines = text.split(`
-`);
-  const recorded = lines.filter((line) => LLM_ERROR_LINE.test(line)).at(-1);
-  if (recorded !== undefined) {
-    if (AUTH.test(recorded))
-      return "auth";
-    if (TRANSIENT.test(recorded))
-      return "transient";
-    return "provider";
-  }
-  if (lines.some((line) => CANCELLED.test(line)))
-    return "cancelled";
-  if (lines.some((line) => TOOL.test(line) && /error|fail|closed/i.test(line)))
-    return "tool";
-  return "unknown";
-}
-function failureCauseFrom(path) {
-  if (!path || !existsSync6(path))
-    return "unknown";
-  try {
-    return failureCause(readFileSync7(path, "utf8"));
-  } catch {
-    return "unknown";
-  }
-}
 function logExcerptFrom(path) {
   if (!path || !existsSync6(path))
     return "";
@@ -3540,13 +3522,13 @@ function logExcerptFrom(path) {
 }
 function failureLines(args) {
   const lines = [
-    `${mentionPrefix(args.notify)}Atomaton: \`${args.agent}\` did not finish: ${CAUSE_SENTENCE[args.cause ?? "unknown"]}.`,
+    `${mentionPrefix(args.notify)}Atomaton: \`${args.agent}\` did not finish: ${args.kind === undefined ? "the cause is not recorded" : CAUSE_SENTENCE[args.kind]}.`,
     "",
     "**The session was saved.** What this run worked out is still there.",
     "",
     ...recoveryLines(args.agent)
   ];
-  if (args.cause === "transient") {
+  if (args.patrolResumes === true) {
     lines.push("", "Because the failure is temporary, the patrol will resume this run.");
   }
   if (args.runUrl)
@@ -4145,27 +4127,22 @@ function makesCompletionMention(standing, word) {
     issueClosed: word.issueClosed ?? false
   });
 }
-function leavesForPatrol(endedBecause, cause) {
-  return endedBecause === "failed" && cause === "transient";
+function leavesForPatrol(endedBecause, kind, patrolOff) {
+  return endedBecause === "failed" && kind === "transient" && patrolOff !== true;
 }
 function buildCommentBody(args) {
   const ending = endingHere(args.standing, args);
   const failed = args.endedBecause === "failed";
+  const forPatrol = leavesForPatrol(args.endedBecause, args.failureKind, args.patrolOff);
+  const identity = { answers: Number(args.ask ?? 0) || 0, run: Number(args["run-id"] ?? 0) || 0 };
   const lines = [
     AGENT_TAG.write(args.agent),
     ...ending.ended === "parked" ? [] : [CHANGED_TAG.write(args.changed === true ? "yes" : "no")],
-    ...leavesForPatrol(args.endedBecause, args.cause) ? [] : [
-      ENDED_TAG.write({
-        verb: endedTag(ending),
-        answers: Number(args.ask ?? 0) || 0,
-        run: Number(args["run-id"] ?? 0) || 0,
-        ...requestTags(ending, headShaOf(args.standing))
-      })
-    ],
+    forPatrol ? LEFT_FOR_PATROL_TAG.write(identity) : ENDED_TAG.write({ verb: endedTag(ending), ...identity, ...requestTags(ending, headShaOf(args.standing)) }),
     ...ending.next === undefined ? [] : [NEXT_TAG.write(addresseeName(ending.next.agent))]
   ];
   if (failed) {
-    lines.push(...failureLines({ agent: args.agent, excerpt: args.excerpt ?? "", cause: args.cause }), "");
+    lines.push(...failureLines({ agent: args.agent, excerpt: args.excerpt ?? "", kind: args.failureKind, patrolResumes: forPatrol }), "");
   }
   if (args.loopAbort !== undefined) {
     lines.push(...loopAbortLines(args.loopAbort).map((line) => redact(line)), "");
@@ -4182,7 +4159,7 @@ function buildCommentBody(args) {
   const escapedNotice = escapedMentionNotice(args.escapedMentions ?? [], args.escapedMentionsReason ?? "unknown");
   if (escapedNotice !== undefined)
     lines.push("", escapedNotice, "");
-  if (!leavesForPatrol(args.endedBecause, args.cause) && makesCompletionMention(args.standing, args)) {
+  if (!forPatrol && makesCompletionMention(args.standing, args)) {
     lines.push(mentionLine(ending, args), "");
   }
   lines.push(buildFooter({
@@ -4924,6 +4901,12 @@ function siblingsOn(repo, parent) {
   };
 }
 
+// src/domain/work/run-record.ts
+var FAILURE_KINDS = ["transient", "quota", "auth", "request", "provider"];
+function asFailureKind(word) {
+  return FAILURE_KINDS.find((kind) => kind === word);
+}
+
 // src/entrypoints/machinery/post-result-comment.ts
 var ref = defineScript(import.meta.url);
 function readTrimmed(path) {
@@ -4956,6 +4939,7 @@ async function main() {
       session: { type: "string" },
       output: { type: "string" },
       "logs-file": { type: "string" },
+      "failure-kind": { type: "string" },
       "rescue-note": { type: "string" },
       "ending-comment": { type: "string" },
       "ending-invalid": { type: "string" },
@@ -5082,7 +5066,8 @@ async function main() {
       return;
     }
   }
-  const cause = failed ? failureCauseFrom(values["logs-file"]) : undefined;
+  const failureKind = failed ? asFailureKind(values["failure-kind"]) : undefined;
+  const patrolOff = failureKind === "transient" && getPatrolMode() === PATROL_OFF;
   const body = buildCommentBody({
     ...mentionSignals,
     ...advice,
@@ -5107,7 +5092,8 @@ async function main() {
     rescueNote: readTrimmed(values["rescue-note"]),
     spentOn: reachedLimit(endedBecause) ? toolCallTally(readSession(values.session)) : undefined,
     excerpt: failed ? logExcerptFrom(values["logs-file"]) : undefined,
-    cause,
+    failureKind,
+    patrolOff,
     loopAbort: endedBecause === "stopped" ? undefined : loopAbortFromSession(readSession(values.session))
   });
   const posted = await postCommentVerified({
@@ -5121,7 +5107,7 @@ async function main() {
   const commentId = posted.id;
   writeStepOutput({
     comment_id: commentId,
-    notified: !leavesForPatrol(endedBecause, cause) && makesCompletionMention(standing, mentionSignals)
+    notified: !leavesForPatrol(endedBecause, failureKind, patrolOff) && makesCompletionMention(standing, mentionSignals)
   });
   console.error(`Posted comment ID: ${commentId}`);
   colourForStepFailure(stepFailed, isTrue(values["atoma-failed"]));

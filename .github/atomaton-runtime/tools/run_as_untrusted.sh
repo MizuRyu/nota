@@ -41,6 +41,7 @@
 # and `newuidmap` refuses a range that belongs to another uid; it also needs a
 # runtime directory its own uid owns. The setup step creates
 # /run/user/<uid> for the untrusted user. HOME stays the runner's.
+# BUN_INSTALL_CACHE_DIR is replaced too, when the run names one for this user.
 #
 # ## Where there is no second user
 #
@@ -83,5 +84,10 @@ pass_env+=(
   "LOGNAME=$ATOMATON_UNTRUSTED_USER"
   "XDG_RUNTIME_DIR=/run/user/$(id -u "$ATOMATON_UNTRUSTED_USER")"
 )
+# Its own bun cache, for the same reason: the caller's is a directory only the
+# caller can write. Later entries win in `env`, so this replaces the one above.
+if [ -n "${ATOMATON_UNTRUSTED_BUN_CACHE:-}" ]; then
+  pass_env+=("BUN_INSTALL_CACHE_DIR=$ATOMATON_UNTRUSTED_BUN_CACHE")
+fi
 
 exec sudo -n -u "$ATOMATON_UNTRUSTED_USER" -- env "${pass_env[@]}" "$resolved" "$@"
