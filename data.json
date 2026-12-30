@@ -1,8 +1,9 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-30T12:31:03.099Z",
+  "generatedAt": "2026-12-30T19:22:46.613Z",
   "fullReadAt": "2026-12-30T12:31:03.099Z",
+  "runNumber": "140",
   "truncated": [],
   "issues": [
     {
@@ -1109,34 +1110,52 @@
       },
       "updatedAt": "2026-12-19T12:23:08Z",
       "prs": []
+    }
+  ],
+  "unlinkedPrs": [
+    {
+      "number": 91,
+      "title": "Take Atomaton v0.45.53 onto this tree",
+      "url": "https://github.com/MizuRyu/nota/pull/91",
+      "state": "OPEN",
+      "turnState": "running",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [
+        "atomaton/in-progress"
+      ],
+      "updatedAt": "2026-12-30T19:22:43Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "lastHumanComment": null,
+      "issues": []
     },
     {
-      "number": 54,
-      "title": "設計：トークンらしい文字列を、エージェントが読む経路で自動的に伏せる",
-      "url": "https://github.com/MizuRyu/nota/issues/54",
-      "state": "done",
-      "subtreeState": "done",
+      "number": 84,
+      "title": "Take Atomaton v0.45.51 onto this tree",
+      "url": "https://github.com/MizuRyu/nota/pull/84",
+      "state": "CLOSED",
+      "turnState": "done",
+      "draft": false,
+      "checks": "FAILURE",
       "labels": [],
+      "updatedAt": "2026-12-30T19:15:01Z",
       "author": {
         "login": "MizuRyu",
         "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
       },
-      "commenters": [],
-      "lastHumanComment": {
-        "login": "MizuRyu",
-        "at": "2026-12-16T14:21:26Z"
-      },
-      "parent": null,
-      "children": [],
-      "progress": {
-        "done": 0,
-        "total": 0
-      },
-      "updatedAt": "2026-12-16T14:21:27Z",
-      "prs": []
-    }
-  ],
-  "unlinkedPrs": [
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "lastHumanComment": null,
+      "issues": []
+    },
     {
       "number": 90,
       "title": "Take Atomaton v0.45.52 onto this tree",
@@ -1304,29 +1323,6 @@
       "checks": "FAILURE",
       "labels": [],
       "updatedAt": "2026-12-27T03:42:00Z",
-      "author": {
-        "login": "MizuRyu",
-        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
-      },
-      "commenters": [
-        {
-          "login": "github-actions",
-          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
-        }
-      ],
-      "lastHumanComment": null,
-      "issues": []
-    },
-    {
-      "number": 84,
-      "title": "Take Atomaton v0.45.51 onto this tree",
-      "url": "https://github.com/MizuRyu/nota/pull/84",
-      "state": "OPEN",
-      "turnState": "open",
-      "draft": false,
-      "checks": "FAILURE",
-      "labels": [],
-      "updatedAt": "2026-12-27T00:47:03Z",
       "author": {
         "login": "MizuRyu",
         "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
@@ -1634,29 +1630,6 @@
         "at": "2026-12-19T12:22:54Z"
       },
       "agent": "reviewer",
-      "issues": []
-    },
-    {
-      "number": 53,
-      "title": "fix(app): ラベルと対応状況のメニュー項目を項目ごとの色で表示する",
-      "url": "https://github.com/MizuRyu/nota/pull/53",
-      "state": "MERGED",
-      "turnState": "done",
-      "draft": false,
-      "checks": "SUCCESS",
-      "labels": [],
-      "updatedAt": "2026-12-16T12:42:52Z",
-      "author": {
-        "login": "MizuRyu",
-        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
-      },
-      "commenters": [
-        {
-          "login": "github-actions",
-          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
-        }
-      ],
-      "lastHumanComment": null,
       "issues": []
     }
   ]
