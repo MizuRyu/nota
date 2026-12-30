@@ -1593,13 +1593,45 @@ jobs:
           ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
           bun run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/run-environment-setup.ts"
-      - name: Install Atoma CLI
+      - name: Key the Atoma CLI cache
+        id: atoma-cache-key
         shell: bash
         run: |
-          VERSION="v0.12.16"
+          VERSION="v0.12.17"
+          key=""
+          if [ "$VERSION" != "latest" ] && [ "$VERSION" != "source" ]; then
+            if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+            layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+            key="atoma-cli-$VERSION-$RUNNER_OS-$RUNNER_ARCH-$layout"
+          fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore Atoma CLI
+        id: atoma-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.atomaton/atoma-cli/atoma
+          key: ${{ steps.atoma-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
+        if: steps.atoma-cache-key.outputs.key != ''
+      - name: Discard a partly restored Atoma CLI
+        shell: bash
+        run: |
+          rm -f ~/.atomaton/atoma-cli/atoma
+        if: steps.atoma-cache-restore.outcome != 'success'
+      - name: Install Atoma CLI
+        shell: bash
+        env:
+          ATOMA_CACHE_HIT: ${{ steps.atoma-cache-restore.outputs.cache-hit }}
+        run: |
+          VERSION="v0.12.17"
+          CACHED=~/.atomaton/atoma-cli/atoma
           if [ "$VERSION" = "source" ]; then
             echo "Building Atoma from source (atoma-src/) ..."
             cargo install --path atoma-src --force --locked
+          elif [ "$ATOMA_CACHE_HIT" = "true" ] && [ -s "$CACHED" ]; then
+            echo "Installing Atoma ${VERSION} from the cache ..."
+            sudo install -m 0755 "$CACHED" /usr/local/bin/atoma
           else
             if [ "$VERSION" = "latest" ]; then
               URL="https://github.com/yuma-seno/atoma/releases/latest/download/atoma-linux-x86_64"
@@ -1642,7 +1674,12 @@ jobs:
             # install with mode 0755 rather than mv: mv keeps this user as owner and the 0600 mktemp
             # mode, and the tool servers run as other users that must be able to execute it.
             sudo install -m 0755 "$TMP_ATOMA" /usr/local/bin/atoma
-            rm -f "$TMP_ATOMA"
+            if [ "$VERSION" = "latest" ]; then
+              rm -f "$TMP_ATOMA"
+            else
+              mkdir -p "$(dirname "$CACHED")"
+              mv -f "$TMP_ATOMA" "$CACHED"
+            fi
           fi
           atoma --version
       - name: Check the tool servers against their guards

@@ -1597,7 +1597,7 @@ function proseOnly(text) {
   return fenceSegments(text).map((segment) => segment.code ? `
 ` : segment.text).join("");
 }
-var TAG_PREFIX = `atomaton:`, EVERY_TAG_PATTERN, STOP_TAG, AUTO_MERGE_TAG, ENDED_TAG, TOOK_TAG, QUEUE_TAG, HANDOVER_TAG, SUPERSEDE_TAG, PARENT_ISSUE_TAG, WAITING_ISSUE_TAG, AWAITS_TAG, DEFECT_TAG, RESUMED_BY_TAG, UNFIXED_TAG, NOTIFY_TAG, ORIGIN_AGENT_TAG, UPDATE_REPAIR_TAG, DISPATCH_TAG, DISPATCHED_BY_TAG, DISPATCHES_TAG, NEXT_TAG, AGENT_TAG, EXPIRY_HEAD_TAG, REPORT_HEAD_TAG, CHANGED_TAG, LLM_CONTEXT_TAG, AGGREGATED_TAG, LINK_INVALIDATED_TAG, SUB_RESULT_TAG, HOLD_TAG, LAUNCH_GATE_TAG, LAUNCH_GATE_DONE_TAG, WORKFLOW_NOTICE_TAG, VALIDATION_REFUSED_TAG, DECLINED_UPDATE_TAG, SESSION_UNSAVED_TAG, PATROL_TAG, PATROL_REDISPATCHED = "redispatched", QUOTES_TAG;
+var TAG_PREFIX = `atomaton:`, EVERY_TAG_PATTERN, STOP_TAG, AUTO_MERGE_TAG, ENDED_TAG, TOOK_TAG, LEFT_FOR_PATROL_TAG, QUEUE_TAG, HANDOVER_TAG, SUPERSEDE_TAG, PARENT_ISSUE_TAG, WAITING_ISSUE_TAG, AWAITS_TAG, DEFECT_TAG, RESUMED_BY_TAG, UNFIXED_TAG, NOTIFY_TAG, ORIGIN_AGENT_TAG, UPDATE_REPAIR_TAG, UPDATE_ADOPT_TAG, DISPATCH_TAG, DISPATCHED_BY_TAG, DISPATCHES_TAG, NEXT_TAG, AGENT_TAG, EXPIRY_HEAD_TAG, REPORT_HEAD_TAG, CHANGED_TAG, LLM_CONTEXT_TAG, AGGREGATED_TAG, LINK_INVALIDATED_TAG, SUB_RESULT_TAG, HOLD_TAG, LAUNCH_GATE_TAG, LAUNCH_GATE_DONE_TAG, WORKFLOW_NOTICE_TAG, VALIDATION_REFUSED_TAG, DECLINED_UPDATE_TAG, DEFINITION_DIFF_PART_TAG, DEFINITION_DIFF_TAG, SESSION_UNSAVED_TAG, PATROL_TAG, PATROL_REDISPATCHED = "redispatched", QUOTES_TAG;
 var init_tags = __esm(() => {
   init_agent_name();
   init_mention();
@@ -1629,6 +1629,7 @@ var init_tags = __esm(() => {
     const head = match[3];
     return { ask: Number(ask), run: Number(run), ...head === undefined ? {} : { head } };
   }, ({ ask, run, head }) => `${ask} run=${run}${head === undefined ? "" : ` head=${head}`}`, ({ ask }) => `atomaton:took=${ask}`);
+  LEFT_FOR_PATROL_TAG = makeCompoundTag("left-for-patrol answers", String.raw`(\d+) run=(\d+)`, (match) => ({ answers: Number(match[1]), run: Number(match[2]) }), ({ answers, run }) => `${answers} run=${run}`, () => "atomaton:left-for-patrol");
   QUEUE_TAG = makeCompoundTag("queue", String.raw`left|entered at=(\d+) head=([0-9a-f]{40}) base=(\S+)`, (match) => {
     const [, at, head, base] = match;
     if (at === undefined || head === undefined || base === undefined)
@@ -1660,6 +1661,7 @@ var init_tags = __esm(() => {
   NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
   ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
   UPDATE_REPAIR_TAG = stringTag("update-repair", "requested");
+  UPDATE_ADOPT_TAG = stringTag("update-adopt", "requested");
   DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
   DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
   DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
@@ -1706,6 +1708,8 @@ var init_tags = __esm(() => {
   WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
   VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
   DECLINED_UPDATE_TAG = stringTag("update-declined", "[A-Za-z0-9][A-Za-z0-9._+-]*");
+  DEFINITION_DIFF_PART_TAG = numericTag("definition-diff-part");
+  DEFINITION_DIFF_TAG = stringTag("definition-diff", "incomplete");
   SESSION_UNSAVED_TAG = stringTag("session", "unsaved");
   PATROL_TAG = stringTag("patrol", "redispatched|escalated");
   QUOTES_TAG = numericTag("quotes");
@@ -2416,7 +2420,7 @@ function stoodDown(blocker) {
 function behindBlocker(lead) {
   return {
     kind: "behind",
-    detail: `${lead}; call merge_base_into_branch to bring it in, wait for CI on the result, then merge ` + "(sync_branch only fast-forwards this branch from its own remote branch)"
+    detail: `${lead}; do not bring the base in yourself. When nothing else blocks, call merge_pr: it queues ` + "the pull request, and the queue merges the base in, waits for CI and merges"
   };
 }
 function decideMergeReadiness(standing, declared, actor) {
@@ -2648,6 +2652,7 @@ var init_declared_secrets = __esm(() => {
     "PATH",
     "AGENT",
     "ATOMATON_UNTRUSTED_USER",
+    "ATOMATON_UNTRUSTED_BUN_CACHE",
     MACHINERY_ROOT_VAR,
     "GITHUB_REPOSITORY",
     "BRANCH",
@@ -3706,6 +3711,11 @@ function runVanishedAfter(ask) {
 function askFreshness(ask, nowMs) {
   if (ask.answered)
     return "fresh";
+  if (ask.leftForPatrol) {
+    if (!ask.run.read)
+      return "unknown";
+    return ask.run.live ? "fresh" : "stale";
+  }
   if (ask.claimed || ask.settled) {
     if (runVanishedAfter(ask))
       return "stale";
@@ -4057,6 +4067,13 @@ function claimOf(body) {
   if (ENDED_TAG.readProse(body) !== undefined)
     return;
   return TOOK_TAG.readProse(body);
+}
+function leftForPatrolBy(comments, runId) {
+  return comments.some((comment) => !isQuotation(comment.body) && LEFT_FOR_PATROL_TAG.readProse(comment.body)?.run === runId);
+}
+function askLeftForPatrol(comments, ask) {
+  const claim = comments.filter((comment) => !isQuotation(comment.body)).map((comment) => claimOf(comment.body)).findLast((found) => found?.ask === ask);
+  return claim !== undefined && leftForPatrolBy(comments, claim.run);
 }
 function isHumanComment(comment) {
   return actorOfUserType(comment.user?.type) === "person";
@@ -4905,6 +4922,7 @@ function standingAskOn(repo, number, presence, excludeCommentId, runListing) {
     claimed: status === "claimed",
     answered: comments.some((comment) => comment.quoted !== true && readers.answeredAsk(comment.body) === ask.id),
     settled: handoverOf(bodies, endingWalkReaders, ask.id).state === "wrapped-up",
+    leftForPatrol: askLeftForPatrol(comments, ask.id),
     run: presence
   };
 }

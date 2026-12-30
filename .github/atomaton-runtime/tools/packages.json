@@ -2,6 +2,7 @@
   "npm": [],
   "bun": [
     "@huggingface/transformers",
+    "playwright-core",
     "@ffmpeg-installer/ffmpeg"
   ],
   "pip": []

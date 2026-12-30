@@ -65,6 +65,17 @@ function endedBecauseFromSession(session) {
   const last = runs[runs.length - 1];
   return typeof last?.ended_because === "string" && last.ended_because !== "" ? last.ended_because : undefined;
 }
+var FAILURE_KINDS = ["transient", "quota", "auth", "request", "provider"];
+function asFailureKind(word) {
+  return FAILURE_KINDS.find((kind) => kind === word);
+}
+function failureKindFromSession(session, runsBefore) {
+  const runs = session?.atoma_runs;
+  if (!Array.isArray(runs) || runs.length <= runsBefore)
+    return;
+  const last = runs[runs.length - 1];
+  return last?.ended_because === "failed" ? asFailureKind(last.inference_failure?.kind) : undefined;
+}
 
 // src/domain/machinery/machinery-layout.ts
 var USER_ROOT = ".github/atomaton";
@@ -138,7 +149,8 @@ function main() {
     options: {
       session: { type: "string" },
       "exit-code": { type: "string" },
-      "stop-file": { type: "string" }
+      "stop-file": { type: "string" },
+      "runs-before": { type: "string" }
     }
   });
   const exitCode = values["exit-code"] ?? "";
@@ -151,8 +163,14 @@ function main() {
   const session = parseSession(existsSync(sessionPath) ? readFileSync(sessionPath, "utf8") : undefined);
   const recorded = endedBecauseFromSession(session);
   const reported = leftClosingReport(session);
-  if (exitCode !== "0" && exitCode !== SOFT_STOP)
+  if (exitCode !== "0" && exitCode !== SOFT_STOP) {
+    const runsBefore = values["runs-before"] ?? "";
+    const kind = /^\d+$/.test(runsBefore) ? failureKindFromSession(session, Number(runsBefore)) : undefined;
+    if (kind !== undefined)
+      writeStepOutput({ failure_kind: kind });
+    console.error(`read-run-ending: exit ${exitCode || "(none)"}, failure_kind=${kind ?? "(not recorded)"}`);
     return;
+  }
   let ending;
   if (recorded !== undefined) {
     ending = recorded;
