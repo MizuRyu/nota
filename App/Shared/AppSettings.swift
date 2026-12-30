@@ -259,6 +259,7 @@ enum AppShortcutAction: String, CaseIterable, Identifiable, Codable, Sendable {
     case toggleSidebar
     case togglePin
     case quickCommand
+    case backToTodos
     case label1
     case label2
     case label3
@@ -290,6 +291,7 @@ enum AppShortcutAction: String, CaseIterable, Identifiable, Codable, Sendable {
         case .toggleSidebar: "サイドバーの表示／非表示"
         case .togglePin: "ピン留め切替"
         case .quickCommand: "クイックコマンドを開く"
+        case .backToTodos: "ToDo に戻る"
         case .label1: "ラベル 1 を切替"
         case .label2: "ラベル 2 を切替"
         case .label3: "ラベル 3 を切替"
@@ -317,6 +319,7 @@ enum AppShortcutAction: String, CaseIterable, Identifiable, Codable, Sendable {
         case .toggleSidebar: ShortcutBinding(key: "b", command: true)
         case .togglePin: ShortcutBinding(key: "p", command: true, shift: true)
         case .quickCommand: ShortcutBinding(key: "k", command: true)
+        case .backToTodos: ShortcutBinding(key: "[", command: true)
         case .label1: ShortcutBinding(key: "1", command: true, option: true)
         case .label2: ShortcutBinding(key: "2", command: true, option: true)
         case .label3: ShortcutBinding(key: "3", command: true, option: true)
