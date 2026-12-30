@@ -753,6 +753,8 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
 var AWAITS_TAG = numericTag("awaits");
+var UNFINISHED_TAG = numericTag("unfinished");
+var UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
 var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
 var UNFIXED_TAG = numericTag("unfixed");
@@ -792,16 +794,20 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.next !== undefined ? `next=${hold.next}` : "",
   hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
   id: m[1],
   sha: m[2],
   by: m[3],
   reds: Number(m[4]),
   tasks: m[5].split(",").map((pair) => {
-    const [issue, agent] = pair.split(":");
-    return { issue: Number(issue), agent };
+    const [issue, agent, note] = pair.split(":");
+    return {
+      issue: Number(issue),
+      agent,
+      ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+    };
   })
-}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
 var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");

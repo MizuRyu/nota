@@ -207,7 +207,7 @@ function proseOnly(text) {
   return fenceSegments(text).map((segment) => segment.code ? `
 ` : segment.text).join("");
 }
-var TAG_PREFIX = `atomaton:`, EVERY_TAG_PATTERN, STOP_TAG, AUTO_MERGE_TAG, ENDED_TAG, TOOK_TAG, LEFT_FOR_PATROL_TAG, QUEUE_TAG, HANDOVER_TAG, SUPERSEDE_TAG, PARENT_ISSUE_TAG, WAITING_ISSUE_TAG, AWAITS_TAG, DEFECT_TAG, RESUMED_BY_TAG, UNFIXED_TAG, NOTIFY_TAG, ORIGIN_AGENT_TAG, UPDATE_REPAIR_TAG, UPDATE_ADOPT_TAG, DISPATCH_TAG, DISPATCHED_BY_TAG, DISPATCHES_TAG, NEXT_TAG, AGENT_TAG, EXPIRY_HEAD_TAG, REPORT_HEAD_TAG, CHANGED_TAG, LLM_CONTEXT_TAG, AGGREGATED_TAG, LINK_INVALIDATED_TAG, SUB_RESULT_TAG, HOLD_TAG, LAUNCH_GATE_TAG, LAUNCH_GATE_DONE_TAG, WORKFLOW_NOTICE_TAG, VALIDATION_REFUSED_TAG, DECLINED_UPDATE_TAG, DEFINITION_DIFF_PART_TAG, DEFINITION_DIFF_TAG, SESSION_UNSAVED_TAG, PATROL_TAG, QUOTES_TAG;
+var TAG_PREFIX = `atomaton:`, EVERY_TAG_PATTERN, STOP_TAG, AUTO_MERGE_TAG, ENDED_TAG, TOOK_TAG, LEFT_FOR_PATROL_TAG, QUEUE_TAG, HANDOVER_TAG, SUPERSEDE_TAG, PARENT_ISSUE_TAG, WAITING_ISSUE_TAG, AWAITS_TAG, UNFINISHED_TAG, UNFINISHED_LIFTED_TAG, DEFECT_TAG, RESUMED_BY_TAG, UNFIXED_TAG, NOTIFY_TAG, ORIGIN_AGENT_TAG, UPDATE_REPAIR_TAG, UPDATE_ADOPT_TAG, DISPATCH_TAG, DISPATCHED_BY_TAG, DISPATCHES_TAG, NEXT_TAG, AGENT_TAG, EXPIRY_HEAD_TAG, REPORT_HEAD_TAG, CHANGED_TAG, LLM_CONTEXT_TAG, AGGREGATED_TAG, LINK_INVALIDATED_TAG, SUB_RESULT_TAG, HOLD_TAG, LAUNCH_GATE_TAG, LAUNCH_GATE_DONE_TAG, WORKFLOW_NOTICE_TAG, VALIDATION_REFUSED_TAG, DECLINED_UPDATE_TAG, DEFINITION_DIFF_PART_TAG, DEFINITION_DIFF_TAG, SESSION_UNSAVED_TAG, PATROL_TAG, QUOTES_TAG;
 var init_tags = __esm(() => {
   init_agent_name();
   init_mention();
@@ -265,6 +265,8 @@ var init_tags = __esm(() => {
   PARENT_ISSUE_TAG = numericTag("parent-issue");
   WAITING_ISSUE_TAG = numericTag("waiting-issue");
   AWAITS_TAG = numericTag("awaits");
+  UNFINISHED_TAG = numericTag("unfinished");
+  UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
   DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
   RESUMED_BY_TAG = numericTag("resumed-by");
   UNFIXED_TAG = numericTag("unfixed");
@@ -304,16 +306,20 @@ var init_tags = __esm(() => {
     hold.next !== undefined ? `next=${hold.next}` : "",
     hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
   ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-  LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+  LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
     id: m[1],
     sha: m[2],
     by: m[3],
     reds: Number(m[4]),
     tasks: m[5].split(",").map((pair) => {
-      const [issue, agent] = pair.split(":");
-      return { issue: Number(issue), agent };
+      const [issue, agent, note] = pair.split(":");
+      return {
+        issue: Number(issue),
+        agent,
+        ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+      };
     })
-  }), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+  }), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
   LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
   WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
   VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
@@ -336,7 +342,7 @@ function turnHeader(h) {
   ];
 }
 function turnCommentBody(h) {
-  return [...turnHeader(h), withoutTags(h.body)].join(`
+  return [...turnHeader(h), ...h.mark === undefined ? [] : [h.mark], withoutTags(h.body)].join(`
 `);
 }
 var init_turn_comment = __esm(() => {
@@ -4083,7 +4089,7 @@ var init_start_chain = __esm(() => {
 });
 
 // src/adapters/github/sub-issue-report.ts
-var REPORT_FOLD_OPEN = "<details><summary>Report</summary>", REPORT_OPENING;
+var REPORT_FOLD_OPEN = "<details><summary>Report</summary>", REPORT_OPENING, UNFINISHED_OPENING;
 var init_sub_issue_report = __esm(() => {
   init_gh();
   init_issue_links2();
@@ -4095,6 +4101,10 @@ var init_sub_issue_report = __esm(() => {
 ${REPORT_FOLD_OPEN}
 
 **Sub-issue #`;
+  UNFINISHED_OPENING = `${LLM_CONTEXT_TAG.write("include")}
+${REPORT_FOLD_OPEN}
+
+**Unfinished sub-issue #`;
 });
 
 // src/adapters/github/launch-gate-thread.ts
@@ -4343,6 +4353,15 @@ var init_turn_labels = __esm(() => {
   init_handoff_validation();
 });
 
+// src/adapters/github/unfinished.ts
+var init_unfinished = __esm(() => {
+  init_actor();
+  init_comment_list();
+  init_issue_links2();
+  init_tags();
+  init_target_state();
+});
+
 // src/entrypoints/machinery/lib/script-ref.ts
 import { basename } from "path";
 import { fileURLToPath } from "url";
@@ -4394,6 +4413,7 @@ var init_aggregation = __esm(() => {
   init_tags();
   init_parent_issue();
   init_reopened();
+  init_unfinished();
   init_agent_on_issue();
   init_comment_list();
   init_thread2();
@@ -4467,6 +4487,7 @@ var init_resume_waiting_issue = __esm(() => {
   init_thread2();
   init_target_state();
   init_turn_comment();
+  init_unfinished();
   init_config();
   init_script_ref();
   init_turn_labels();
@@ -4750,6 +4771,22 @@ init_node_lock();
 init_tags();
 init_thread();
 init_shipped_workflows();
+
+// src/entrypoints/tools/lib/reopen-unfinished.ts
+init_branch_placement();
+init_comments();
+init_gh();
+
+// src/adapters/github/git-tags.ts
+init_gh();
+
+// src/entrypoints/tools/lib/reopen-unfinished.ts
+init_issue_links2();
+init_pull_request();
+init_tags();
+init_target_state();
+init_unfinished();
+init_config();
 
 // src/entrypoints/tools/lib/launch-readiness.ts
 init_thread_standing();

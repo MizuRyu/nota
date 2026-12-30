@@ -802,6 +802,8 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
 var AWAITS_TAG = numericTag("awaits");
+var UNFINISHED_TAG = numericTag("unfinished");
+var UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
 var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
 var UNFIXED_TAG = numericTag("unfixed");
@@ -841,16 +843,20 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.next !== undefined ? `next=${hold.next}` : "",
   hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
   id: m[1],
   sha: m[2],
   by: m[3],
   reds: Number(m[4]),
   tasks: m[5].split(",").map((pair) => {
-    const [issue, agent] = pair.split(":");
-    return { issue: Number(issue), agent };
+    const [issue, agent, note] = pair.split(":");
+    return {
+      issue: Number(issue),
+      agent,
+      ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+    };
   })
-}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
 var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
@@ -2527,6 +2533,10 @@ var REPORT_OPENING = `${LLM_CONTEXT_TAG.write("include")}
 ${REPORT_FOLD_OPEN}
 
 **Sub-issue #`;
+var UNFINISHED_OPENING = `${LLM_CONTEXT_TAG.write("include")}
+${REPORT_FOLD_OPEN}
+
+**Unfinished sub-issue #`;
 // src/adapters/actions/workflow-change-notice.ts
 function log(message) {
   console.error(`[atomaton-github] ${message}`);
@@ -7626,11 +7636,14 @@ function updateBody(report, diffComments = "unconfirmed") {
   if (differences > 0) {
     lines.push("## Machinery paths this overwrite replaced", "", "Each of these held something this repository had written, and holds the release's copy now. The " + "restoring commits go on this branch: the machinery opens one follow-up issue once the first-stage " + "check on this pull request is green, naming every path with the old content's own source, and this " + "pull request does not merge itself while that work is outstanding.", "", ...plan.localDifferences.slice(0, MAX_LISTED).map((entry) => `- \`${entry.path}\` (upstream ${entry.upstream})`), ...differences > MAX_LISTED ? [`- \u2026and ${differences - MAX_LISTED} more`] : [], "");
   }
-  lines.push(...definitionsSection(plan, report.definitionsDiff, diffComments));
+  const definitions = definitionsSection(plan, report.definitionsDiff, diffComments);
+  lines.push(...definitions);
   lines.push(...configProblemsSection(plan, report.configProblems));
-  lines.push("## What happens next", "", differences > 0 ? "The repository's checks run on this pull request. When the first-stage check passes, the machinery " + "opens the follow-up issue that names the paths above; the restoring commits land here, and the " + "merge is left to the ordinary review that follows them." + (report.instructionsChanged ? `
+  const diffMissing = definitions.includes(DEFINITION_DIFF_TAG.write("incomplete"));
+  const adoption = diffMissing ? MISSING_DIFF_NOTE : report.instructionsChanged ? ADOPT_NOTE : "";
+  lines.push("## What happens next", "", differences > 0 ? "The repository's checks run on this pull request. When the first-stage check passes, the machinery " + "opens the follow-up issue that names the paths above; the restoring commits land here, and the " + "merge is left to the ordinary review that follows them." + (adoption && `
 
-${ADOPT_NOTE}` : "") : report.instructionsChanged ? `The repository's checks run on this pull request. ${ADOPT_NOTE}` : report.checks.headDecides ? "The repository's checks run on this pull request; when they pass, the update merges it and closes " + "the notice." : "The repository's checks run on this pull request, and the machinery does not merge it on their " + "result: this one is a person's to read and merge.", "", "## What the verdict rests on", "", report.checks.basis);
+${adoption}`) : adoption ? `The repository's checks run on this pull request. ${adoption}` : report.checks.headDecides ? "The repository's checks run on this pull request; when they pass, the update merges it and closes " + "the notice." : "The repository's checks run on this pull request, and the machinery does not merge it on their " + "result: this one is a person's to read and merge.", "", "## What the verdict rests on", "", report.checks.basis);
   return `${lines.join(`
 `).trimEnd()}
 `;
@@ -7692,11 +7705,13 @@ function configProblemsOf(targetTag, target) {
   });
 }
 var ADOPT_NOTE = "This release changes what the agents are instructed by. `engineer` is started on it to take the changes into " + "this repository's definitions (a project with no `engineer` definition is told instead), and a person merges it.";
-function doneComment(plan, prNumber, merging, checks, instructionsChanged) {
+var MISSING_DIFF_NOTE = "The definitions' diff is not all on the pull request, so `engineer` is not started on it and the machinery " + "does not merge it: a person compares the two releases, takes in what this repository's definitions need, and merges it.";
+function doneComment(plan, prNumber, merging, checks, instructionsChanged, diffIncomplete) {
+  const adoption = diffIncomplete ? MISSING_DIFF_NOTE : instructionsChanged ? ADOPT_NOTE : "";
   const replaced = plan.localDifferences.length;
   return withLLMContext("exclude", [
     `Taking ${plan.target} onto ${plan.base} is applied on #${prNumber}.`,
-    merging ? "The repository's checks passed there, and the merge is made; the merge's push starts the deploy." : replaced > 0 ? `It replaced ${replaced} path(s) this repository had written, so it does not merge itself yet: one ` + `follow-up issue names each of them with where its old content still is, the commits that restore ` + `them go on #${prNumber}, and the merge follows those commits.` + (instructionsChanged ? ` ${ADOPT_NOTE}` : "") : instructionsChanged ? ADOPT_NOTE : checks.headDecides ? "The repository's checks run on it; once they pass, it can merge." : "The repository's checks run on it, and the machinery does not merge it on what they say \u2014 a " + "person reads this one and merges it.",
+    merging ? "The repository's checks passed there, and the merge is made; the merge's push starts the deploy." : replaced > 0 ? `It replaced ${replaced} path(s) this repository had written, so it does not merge itself yet: one ` + `follow-up issue names each of them with where its old content still is, the commits that restore ` + `them go on #${prNumber}, and the merge follows those commits.` + (adoption && ` ${adoption}`) : adoption ? adoption : checks.headDecides ? "The repository's checks run on it; once they pass, it can merge." : "The repository's checks run on it, and the machinery does not merge it on what they say \u2014 a " + "person reads this one and merges it.",
     "",
     checks.basis
   ].join(`
@@ -8078,7 +8093,7 @@ function main() {
       log8(`WARN could not dispatch validation for #${prNumber} \u2014 it waits for a validation to run.`);
     }
   }
-  const said = doneComment(plan, prNumber, merging, checks, instructionsChanged);
+  const said = doneComment(plan, prNumber, merging, checks, instructionsChanged, diffIncomplete);
   if (merging && notice !== null && notice !== 0) {
     const closed = gh("issue", "close", String(notice), "--repo", repo, "--comment", `${NOTICE_MARKER}
 ${LLM_CONTEXT_TAG.write("exclude")}

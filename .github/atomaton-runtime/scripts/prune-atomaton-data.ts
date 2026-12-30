@@ -986,6 +986,8 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
 var AWAITS_TAG = numericTag("awaits");
+var UNFINISHED_TAG = numericTag("unfinished");
+var UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
 var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
 var UNFIXED_TAG = numericTag("unfixed");
@@ -1025,16 +1027,20 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.next !== undefined ? `next=${hold.next}` : "",
   hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
   id: m[1],
   sha: m[2],
   by: m[3],
   reds: Number(m[4]),
   tasks: m[5].split(",").map((pair) => {
-    const [issue, agent] = pair.split(":");
-    return { issue: Number(issue), agent };
+    const [issue, agent, note] = pair.split(":");
+    return {
+      issue: Number(issue),
+      agent,
+      ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+    };
   })
-}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
 var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
@@ -1138,6 +1144,12 @@ function actorFrom(declaresMachinery) {
 // src/adapters/github/actor.ts
 function actorOfUserType(type) {
   return actorFrom((type ?? "").trim().toLowerCase() === "bot");
+}
+
+// src/adapters/github/outcome.ts
+function issueOutcome(reason) {
+  const said = (reason ?? "").toLowerCase();
+  return said === "not_planned" || said === "duplicate" ? "abandoned" : "done";
 }
 
 // src/adapters/github/link-history.ts
@@ -1771,6 +1783,19 @@ function defineScript(importMetaUrl) {
   return { runtimePath: `${SCRIPTS_DIR}/${basename(fileURLToPath(importMetaUrl))}` };
 }
 
+// src/adapters/github/unfinished.ts
+function standingUnfinishedMarker(repo, issue) {
+  let needs;
+  for (const { body = "", user } of listComments(repo, issue)) {
+    if (actorOfUserType(user?.type) === "person" || isQuotation(body))
+      continue;
+    if (UNFINISHED_LIFTED_TAG.readProse(body) !== undefined)
+      needs = undefined;
+    needs = UNFINISHED_TAG.readProse(body) ?? needs;
+  }
+  return needs;
+}
+
 // src/entrypoints/machinery/prune-atomaton-data.ts
 var ref = defineScript(import.meta.url);
 var BRANCH = "atomaton-data";
@@ -1787,25 +1812,31 @@ function issueStates(repo, stored) {
   const numbers = stored.filter((n) => n <= LARGEST_ISSUE_NUMBER);
   for (let i = 0;i < numbers.length; i += STATE_BATCH) {
     const chunk = numbers.slice(i, i + STATE_BATCH);
-    const aliases = chunk.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { state } }`).join(`
+    const aliases = chunk.map((n) => `n${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { state stateReason } }`).join(`
 `);
     const data = ghGraphqlReadLookups(`query($owner:String!, $name:String!) { repository(owner:$owner, name:$name) { ${aliases} } }`, { owner, name });
     for (const n of chunk) {
       const found = data.repository?.[`n${n}`];
       if (found?.__typename !== "Issue" || typeof found.state !== "string")
         continue;
-      byNumber.set(n, { number: n, state: found.state.toLowerCase() });
+      byNumber.set(n, {
+        number: n,
+        state: found.state.toLowerCase(),
+        abandoned: issueOutcome(found.stateReason) === "abandoned"
+      });
     }
   }
   return byNumber;
 }
-function isOver(states, isRunning, issue) {
+function isOver(states, isRunning, isUnfinished, issue) {
   const found = states.get(issue);
   if (found === undefined) {
     log(`#${issue} could not be read; leaving its files alone`);
     return false;
   }
   if (found.state !== "closed")
+    return false;
+  if (found.abandoned && isUnfinished(issue))
     return false;
   if (isRunning(issue)) {
     log(`#${issue} is closed but a run is still in flight on it; leaving its files alone`);
@@ -1847,7 +1878,15 @@ function main() {
       return true;
     }
   };
-  const decision = prunablePaths(paths, (issue) => isOver(states, isRunning, issue));
+  const isUnfinished = (issue) => {
+    try {
+      return standingUnfinishedMarker(repo, issue) !== undefined;
+    } catch (e) {
+      log(`could not read the thread on #${issue}; leaving its files alone: ${e.message}`);
+      return true;
+    }
+  };
+  const decision = prunablePaths(paths, (issue) => isOver(states, isRunning, isUnfinished, issue));
   log(`${paths.length} stored files, ${decision.paths.length} belong to closed issues`);
   if (decision.paths.length === 0)
     return;
