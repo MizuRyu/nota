@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-29T23:51:24.282Z",
-  "fullReadAt": "2026-12-29T23:51:24.282Z",
+  "generatedAt": "2026-12-30T04:39:28.470Z",
+  "fullReadAt": "2026-12-30T04:39:28.470Z",
   "truncated": [],
   "issues": [
     {
@@ -1609,6 +1609,29 @@
     }
   ],
   "unlinkedPrs": [
+    {
+      "number": 89,
+      "title": "feat(app): ⌘[ で ToDo の一覧に戻れるようにする",
+      "url": "https://github.com/MizuRyu/nota/pull/89",
+      "state": "OPEN",
+      "turnState": "open",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-30T01:32:59Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "lastHumanComment": null,
+      "issues": []
+    },
     {
       "number": 88,
       "title": "feat(app): メモ一覧の先頭に ToDo を追加する",
