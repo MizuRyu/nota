@@ -1,8 +1,9 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-30T04:39:28.470Z",
+  "generatedAt": "2026-12-30T11:59:12.289Z",
   "fullReadAt": "2026-12-30T04:39:28.470Z",
+  "runNumber": "139",
   "truncated": [],
   "issues": [
     {
@@ -1610,15 +1611,35 @@
   ],
   "unlinkedPrs": [
     {
+      "number": 90,
+      "title": "Take Atomaton v0.45.52 onto this tree",
+      "url": "https://github.com/MizuRyu/nota/pull/90",
+      "state": "OPEN",
+      "turnState": "running",
+      "draft": false,
+      "checks": "FAILURE",
+      "labels": [
+        "atomaton/in-progress"
+      ],
+      "updatedAt": "2026-12-30T11:58:55Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "lastHumanComment": null,
+      "issues": []
+    },
+    {
       "number": 89,
       "title": "feat(app): ⌘[ で ToDo の一覧に戻れるようにする",
       "url": "https://github.com/MizuRyu/nota/pull/89",
-      "state": "OPEN",
-      "turnState": "open",
+      "state": "MERGED",
+      "turnState": "done",
       "draft": false,
       "checks": "SUCCESS",
       "labels": [],
-      "updatedAt": "2026-12-30T01:32:59Z",
+      "updatedAt": "2026-12-30T05:26:16Z",
       "author": {
         "login": "MizuRyu",
         "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
