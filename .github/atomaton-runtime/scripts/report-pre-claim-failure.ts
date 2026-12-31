@@ -136,6 +136,9 @@ var init_mention = __esm(() => {
 });
 
 // src/domain/work/closed-target.ts
+function isMerged(target) {
+  return target.known && target.kind === "pr" && target.state === "done";
+}
 var init_closed_target = __esm(() => {
   init_mention();
 });
@@ -708,12 +711,12 @@ var init_gh = __esm(() => {
   READ_RETRY_DELAY_MS = [2000, 6000];
 });
 
-// src/adapters/github/comments.ts
+// src/adapters/github/ops/comment.ts
 function commentOnDetailed(repo, number, body) {
-  const result = gh("issue", "comment", String(number), "--repo", repo, "--body", body);
+  const result = gh("issue", "comment", String(number), ...repo ? ["--repo", repo] : [], "--body", body);
   return { ...result, ok: result.code === 0 };
 }
-var init_comments = __esm(() => {
+var init_comment = __esm(() => {
   init_gh();
 });
 
@@ -789,13 +792,24 @@ function proseOnly(text) {
   return fenceSegments(text).map((segment) => segment.code ? `
 ` : segment.text).join("");
 }
-var TAG_PREFIX = `atomaton:`, EVERY_TAG_PATTERN, STOP_TAG, AUTO_MERGE_TAG, ENDED_TAG, TOOK_TAG, LEFT_FOR_PATROL_TAG, QUEUE_TAG, HANDOVER_TAG, SUPERSEDE_TAG, PARENT_ISSUE_TAG, WAITING_ISSUE_TAG, AWAITS_TAG, DEFECT_TAG, RESUMED_BY_TAG, UNFIXED_TAG, NOTIFY_TAG, ORIGIN_AGENT_TAG, UPDATE_REPAIR_TAG, UPDATE_ADOPT_TAG, DISPATCH_TAG, DISPATCHED_BY_TAG, DISPATCHES_TAG, NEXT_TAG, AGENT_TAG, EXPIRY_HEAD_TAG, REPORT_HEAD_TAG, CHANGED_TAG, LLM_CONTEXT_TAG, AGGREGATED_TAG, LINK_INVALIDATED_TAG, SUB_RESULT_TAG, HOLD_TAG, LAUNCH_GATE_TAG, LAUNCH_GATE_DONE_TAG, WORKFLOW_NOTICE_TAG, VALIDATION_REFUSED_TAG, DECLINED_UPDATE_TAG, DEFINITION_DIFF_PART_TAG, DEFINITION_DIFF_TAG, SESSION_UNSAVED_TAG, PATROL_TAG, PATROL_REDISPATCHED = "redispatched", PATROL_ESCALATED = "escalated", QUOTES_TAG;
+var TAG_PREFIX = `atomaton:`, EVERY_TAG_PATTERN, STOP_TAG, PERSON_ASKED_TAG, STOP_FROM_TAG, STOP_BY_MERGE_TAG, FREEZE_TAG, UNFREEZE_TAG, FREEZE_STOP_TAG, FROZEN_COMMAND_TAG, AUTO_MERGE_TAG, ENDED_TAG, TOOK_TAG, LEFT_FOR_PATROL_TAG, QUEUE_TAG, HANDOVER_TAG, SUPERSEDE_TAG, PARENT_ISSUE_TAG, WAITING_ISSUE_TAG, AWAITS_TAG, UNFINISHED_TAG, UNFINISHED_LIFTED_TAG, DEFECT_TAG, RESUMED_BY_TAG, UNFIXED_TAG, NOTIFY_TAG, ORIGIN_AGENT_TAG, UPDATE_REPAIR_TAG, UPDATE_ADOPT_TAG, DISPATCH_TAG, DISPATCHED_BY_TAG, DISPATCHES_TAG, NEXT_TAG, AGENT_TAG, EXPIRY_HEAD_TAG, REPORT_HEAD_TAG, CHANGED_TAG, LLM_CONTEXT_TAG, AGGREGATED_TAG, LINK_INVALIDATED_TAG, SUB_RESULT_TAG, HOLD_TAG, LAUNCH_GATE_TAG, LAUNCH_GATE_DONE_TAG, WORKFLOW_NOTICE_TAG, VALIDATION_REFUSED_TAG, DECLINED_UPDATE_TAG, DEFINITION_DIFF_PART_TAG, DEFINITION_DIFF_TAG, SESSION_UNSAVED_TAG, PATROL_TAG, PATROL_REDISPATCHED = "redispatched", PATROL_ESCALATED = "escalated", QUOTES_TAG;
 var init_tags = __esm(() => {
   init_agent_name();
   init_mention();
   init_fence();
   EVERY_TAG_PATTERN = [];
   STOP_TAG = stringTag("stop", "requested");
+  PERSON_ASKED_TAG = numericTag("person-asked");
+  STOP_FROM_TAG = numericTag("stop-from");
+  STOP_BY_MERGE_TAG = stringTag("stop-by", "merged");
+  FREEZE_TAG = stringTag("freeze", "requested");
+  UNFREEZE_TAG = stringTag("unfreeze", "requested");
+  FREEZE_STOP_TAG = makeCompoundTag("freeze-stop", String.raw`(\d+) agent=([A-Za-z0-9_-]+)`, (match) => {
+    const freeze = match[1];
+    const agent = match[2];
+    return freeze === undefined || agent === undefined ? undefined : { freeze: Number(freeze), agent };
+  }, ({ freeze, agent }) => `${freeze} agent=${agent}`, () => "atomaton:freeze-stop");
+  FROZEN_COMMAND_TAG = numericTag("frozen-command");
   AUTO_MERGE_TAG = stringTag("auto-merge", "[A-Za-z0-9_-]+");
   ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)(?: to=(agent|person|subtree))?(?: when=checks@([0-9a-f]{7,64}))?`, (match) => {
     const verb = match[1];
@@ -847,6 +861,8 @@ var init_tags = __esm(() => {
   PARENT_ISSUE_TAG = numericTag("parent-issue");
   WAITING_ISSUE_TAG = numericTag("waiting-issue");
   AWAITS_TAG = numericTag("awaits");
+  UNFINISHED_TAG = numericTag("unfinished");
+  UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
   DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
   RESUMED_BY_TAG = numericTag("resumed-by");
   UNFIXED_TAG = numericTag("unfixed");
@@ -886,16 +902,20 @@ var init_tags = __esm(() => {
     hold.next !== undefined ? `next=${hold.next}` : "",
     hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
   ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-  LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+  LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
     id: m[1],
     sha: m[2],
     by: m[3],
     reds: Number(m[4]),
     tasks: m[5].split(",").map((pair) => {
-      const [issue, agent] = pair.split(":");
-      return { issue: Number(issue), agent };
+      const [issue, agent, note] = pair.split(":");
+      return {
+        issue: Number(issue),
+        agent,
+        ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+      };
     })
-  }), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+  }), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
   LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
   WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
   VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
@@ -1164,7 +1184,7 @@ function repositoryOwner(repo) {
   return owner;
 }
 function fetchIssueLookup(repo, number) {
-  const { code, stderr, stdout } = gh("api", `repos/${repo}/issues/${number}`, "--jq", "{body: .body, login: .user.login, type: .user.type, is_pr: (.pull_request != null)}");
+  const { code, stderr, stdout } = ghRead("api", `repos/${repo}/issues/${number}`, "--jq", "{body: .body, login: .user.login, type: .user.type, is_pr: (.pull_request != null)}");
   if (code !== 0 || !stdout.trim()) {
     log2(`WARN could not read issue #${number} to resolve a mention: ${stderr.trim() || `gh exited ${code}`}`);
     return {};
@@ -1287,7 +1307,7 @@ function controlLabel(name) {
 }
 var CONTROL_COMMAND_NAMES;
 var init_control_commands = __esm(() => {
-  CONTROL_COMMAND_NAMES = ["stop", "resume", "upgrade", "close_with_remove_branch"];
+  CONTROL_COMMAND_NAMES = ["stop", "resume", "upgrade", "close_with_remove_branch", "freeze", "unfreeze"];
 });
 
 // src/domain/work/comment-command.ts
@@ -1502,6 +1522,7 @@ function requestFieldsOf(body, author = { isHuman: false }, repo = process.env.G
   const ended = ENDED_TAG.readProse(body);
   const dispatches = DISPATCHES_TAG.readProse(body);
   const took = TOOK_TAG.readProse(body);
+  const frozenCommand = FROZEN_COMMAND_TAG.readProse(body);
   const hold = HOLD_TAG.readProse(body);
   const handover = HANDOVER_TAG.readProse(body);
   const review = hold?.head !== undefined && hold.next !== undefined ? { verb: "waiting", answers: 0, to: "agent", checksSha: hold.head } : undefined;
@@ -1521,6 +1542,7 @@ function requestFieldsOf(body, author = { isHuman: false }, repo = process.env.G
     ...DISPATCH_TAG.readProse(body) === undefined ? {} : { dispatches: true },
     ...dispatches?.kind === "comment" ? { dispatchedFor: dispatches.id } : {},
     ...took === undefined ? {} : { tookAsk: took.ask },
+    ...frozenCommand === undefined ? {} : { frozenCommand },
     ...handover === undefined ? {} : { wrappedAsk: handover.ask }
   };
 }
@@ -2492,6 +2514,18 @@ var init_check_jobs = __esm(() => {
   NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 });
 
+// src/domain/work/label-names.ts
+var DEFAULT_LABELS;
+var init_label_names = __esm(() => {
+  DEFAULT_LABELS = {
+    in_progress: "atomaton/in-progress",
+    waiting_for_person: "atomaton/waiting-for-person",
+    waiting_for_retry: "atomaton/waiting-for-retry",
+    sub_issue: "atomaton/sub-issue",
+    launched: "atomaton/launched"
+  };
+});
+
 // src/domain/work/filed-issue.ts
 var AGENT_ISSUE_OFF = "off";
 var init_filed_issue = __esm(() => {
@@ -2787,11 +2821,12 @@ function isPatrolMode(value) {
 }
 var NEW_RELEASE_MODES, NEW_RELEASE_SCOPES, MERGE_POLICIES, PATROL_MODES, PATROL_OFF = "off", CHAIN_LABELS;
 var init_declared_config = __esm(() => {
+  init_label_names();
   NEW_RELEASE_MODES = ["issue", "pr"];
   NEW_RELEASE_SCOPES = ["all", "marked"];
   MERGE_POLICIES = ["auto", "manual"];
   PATROL_MODES = ["on", "off"];
-  CHAIN_LABELS = ["in_progress", "waiting_for_person", "waiting_for_retry", "sub_issue", "launched"];
+  CHAIN_LABELS = Object.keys(DEFAULT_LABELS);
 });
 
 // src/domain/delivery/deliverable-integrity.ts
@@ -3115,6 +3150,7 @@ var init_config = __esm(() => {
   init_merge_readiness();
   init_check_jobs();
   init_environment_extras();
+  init_label_names();
   init_wave_plan();
   init_deliverable_integrity();
   init_merge_gates();
@@ -3152,9 +3188,10 @@ var init_stale_lock = __esm(() => {
 
 // src/domain/work/request.ts
 function requestOf(entries) {
+  const notAccepted = new Set(entries.map((entry) => entry.frozenCommand));
   let index = -1;
   for (let i = entries.length - 1;i >= 0; i--) {
-    if (makesRequest(entries[i])) {
+    if (makesRequest(entries[i]) && !notAccepted.has(entries[i].id)) {
       index = i;
       break;
     }
@@ -3545,6 +3582,49 @@ var init_handover = __esm(() => {
   init_patrol_restart();
 });
 
+// src/domain/work/tree-hold.ts
+function treeHold(chain, requestedAt = Number.NEGATIVE_INFINITY) {
+  const frozen = chain.find(isFrozen);
+  if (frozen !== undefined)
+    return { kind: "frozen", node: frozen.number };
+  const stopped = chain.find((node, index) => (node.stops ?? []).some((stop) => {
+    const typed = chain.findIndex((other) => other.number === (stop.from ?? node.number));
+    const askers = chain.slice(0, Math.max(typed, index) + 1);
+    const liftedAt = Math.max(requestedAt, ...askers.map((asker) => asker.askedAt ?? Number.NEGATIVE_INFINITY));
+    return !(liftedAt >= stop.at);
+  }));
+  return stopped === undefined ? { kind: "none" } : { kind: "stopped", node: stopped.number };
+}
+function isFrozen(node) {
+  const at = node.frozenAt;
+  if (at === undefined)
+    return false;
+  return !(node.unfrozenAt !== undefined && node.unfrozenAt >= at) && !(node.stops ?? []).some((stop) => stop.at >= at);
+}
+function holdMarks(comments, reads) {
+  const stops = [];
+  const marks = {};
+  let stopId;
+  for (const comment of comments) {
+    const at = Date.parse(comment.createdAt ?? "");
+    const stop = reads.stop(comment.body);
+    if (stop !== undefined) {
+      stops.push({ at, ...stop });
+      stopId = comment.id;
+    }
+    const asked = reads.askedByPerson(comment.body);
+    if (asked !== undefined)
+      marks.askedAt = Math.max(asked, marks.askedAt ?? asked);
+    if (reads.freeze(comment.body))
+      marks.frozenAt = at;
+    if (reads.unfreeze(comment.body))
+      marks.unfrozenAt = at;
+  }
+  if (stops.length > 0)
+    marks.stops = stops;
+  return stopId === undefined ? { marks } : { marks, stopId };
+}
+
 // src/domain/work/thread-standing.ts
 function readThreadStanding(reads) {
   const thread = reads.thread();
@@ -3617,19 +3697,15 @@ function newestHold(comments, readers) {
   return;
 }
 function standingStop(comments, reads) {
-  const stop = reads.stopRequested;
-  if (stop === undefined)
+  if (reads.hold === undefined)
     return;
-  for (let index = comments.length - 1;index >= 0; index -= 1) {
-    const entry = comments[index];
-    if (eventOf(entry, reads.readers) !== undefined)
-      return;
-    if (reads.readers.claim(entry.body) !== undefined)
-      return;
-    if (stop(entry.body))
-      return { id: entry.id };
-  }
-  return;
+  const { marks, stopId } = holdMarks(comments, reads.hold.reads);
+  const own = { number: reads.hold.number, ...marks };
+  if (stopId === undefined || treeHold([own]).kind !== "stopped")
+    return;
+  if (treeHold([own, ...reads.hold.above()]).kind === "none")
+    return;
+  return { id: stopId };
 }
 function readOrFalse(read) {
   if (read === undefined)
@@ -3681,10 +3757,21 @@ var init_thread_standing = __esm(() => {
   init_thread();
 });
 
+// src/adapters/github/unfinished.ts
+var init_unfinished = __esm(() => {
+  init_actor();
+  init_comment_list();
+  init_issue_links2();
+  init_reopened();
+  init_tags();
+  init_target_state();
+});
+
 // src/adapters/github/sub-issue-report.ts
-var REPORT_FOLD_OPEN = "<details><summary>Report</summary>", REPORT_OPENING;
+var REPORT_FOLD_OPEN = "<details><summary>Report</summary>", REPORT_OPENING, UNFINISHED_OPENING;
 var init_sub_issue_report = __esm(() => {
-  init_gh();
+  init_unfinished();
+  init_comment();
   init_issue_links2();
   init_thread2();
   init_tags();
@@ -3694,6 +3781,10 @@ var init_sub_issue_report = __esm(() => {
 ${REPORT_FOLD_OPEN}
 
 **Sub-issue #`;
+  UNFINISHED_OPENING = `${LLM_CONTEXT_TAG.write("include")}
+${REPORT_FOLD_OPEN}
+
+**Unfinished sub-issue #`;
 });
 
 // src/adapters/github/launch-gate-thread.ts
@@ -3730,16 +3821,90 @@ var OPS_LOG_PATH;
 var init_ops_log = __esm(() => {
   OPS_LOG_PATH = process.env.ATOMATON_OPS_LOG ?? "/tmp/atomaton_ops.log";
 });
+// src/adapters/github/hold-reads.ts
+var holdReads;
+var init_hold_reads = __esm(() => {
+  init_tags();
+  holdReads = {
+    stop: (body) => {
+      if (!STOP_TAG.hasProse(body) || STOP_BY_MERGE_TAG.hasProse(body))
+        return;
+      const from = STOP_FROM_TAG.readProse(body);
+      return from === undefined ? {} : { from };
+    },
+    askedByPerson: (body) => PERSON_ASKED_TAG.readProse(body),
+    freeze: (body) => FREEZE_TAG.hasProse(body),
+    unfreeze: (body) => UNFREEZE_TAG.hasProse(body)
+  };
+});
+
 // src/adapters/github/start-chain.ts
+function readStartChain(repo, number) {
+  const chain = [];
+  const read = (current) => {
+    const state = readTargetState(current, repo);
+    if (!state.known) {
+      return { data: { number: current, read: false, of: "state", why: state.why }, parent: { known: true, parent: 0 } };
+    }
+    const parent = state.kind === "pr" ? tagParentOf(repo, current) : parentIssueOf(repo, current);
+    const nodeState = state.state === "open" ? "open" : isMerged(state) ? "merged" : "closed";
+    const marks = holdMarksOn(repo, current);
+    if (marks === "unreadable" && nodeState !== "open") {
+      return { data: { number: current, read: true, kind: state.kind, state: nodeState, threadUnread: true }, parent };
+    }
+    if (marks === "unreadable") {
+      return { data: { number: current, read: false, of: "thread", why: `could not read the thread on #${current}` }, parent };
+    }
+    return { data: { number: current, read: true, kind: state.kind, state: nodeState, ...marks }, parent };
+  };
+  let last;
+  for (const hop of parentChain(number, read)) {
+    chain.push(hop.data);
+    last = hop;
+  }
+  if (last !== undefined && !last.parent.known) {
+    chain.push({ number: 0, read: false, of: "parent", why: `the parent of #${last.number} could not be read: ${last.parent.why}` });
+  }
+  return chain;
+}
+function tagParentOf(repo, number) {
+  const { code, stdout, stderr } = ghRead("api", `repos/${repo}/issues/${number}`, "--jq", ".body");
+  if (code !== 0)
+    return { known: false, why: (stderr || stdout || `gh exited ${code}`).trim().split(`
+`)[0] ?? "" };
+  return { known: true, parent: PARENT_ISSUE_TAG.readProse(stdout) ?? 0 };
+}
+function holdSource(repo, number) {
+  return {
+    reads: holdReads,
+    number,
+    above: () => readStartChain(repo, number).slice(1).map((node) => node.read ? node : { number: node.number })
+  };
+}
+function holdMarksOn(repo, number) {
+  const entries = threadOrUnreadable(repo, number);
+  if (entries === undefined)
+    return "unreadable";
+  const standing = readThreadStanding({ readers, thread: () => entries });
+  if (!standing.readable)
+    return "unreadable";
+  const writtenAt = new Map(entries.map((entry) => [entry.id, entry.createdAt]));
+  return holdMarks(standing.comments.map((comment) => ({ ...comment, createdAt: writtenAt.get(comment.id) })), holdReads).marks;
+}
 var init_start_chain = __esm(() => {
   init_closed_target();
   init_thread_standing();
   init_gh();
   init_parent_issue();
+  init_hold_reads();
   init_tags();
   init_thread2();
   init_target_state();
 });
+
+// src/domain/work/start-blocker.ts
+var init_start_blocker = () => {};
+
 // src/adapters/github/busy-descendants.ts
 var init_busy_descendants = __esm(() => {
   init_thread_standing();
@@ -3748,8 +3913,8 @@ var init_busy_descendants = __esm(() => {
   init_node_lock();
   init_run_status();
   init_sibling_check();
+  init_start_chain();
   init_sub_issue_report();
-  init_tags();
   init_thread2();
 });
 
@@ -3761,8 +3926,8 @@ var init_repo_slug = __esm(() => {
 // src/adapters/github/removed-comment.ts
 var init_removed_comment = __esm(() => {
   init_gh();
+  init_comment();
   init_repo_slug();
-  init_comments();
   init_actor();
   init_tags();
   init_thread2();
@@ -3774,11 +3939,13 @@ var init_removed_comment = __esm(() => {
 // src/adapters/actions/dispatch.ts
 var init_dispatch = __esm(() => {
   init_gh();
+  init_comment();
   init_shipped_workflows();
   init_ops_log();
   init_start_chain();
   init_sibling_check();
   init_issue_links2();
+  init_start_blocker();
   init_busy_descendants();
   init_actor();
   init_thread2();
@@ -3866,10 +4033,20 @@ var init_validation_refusal = __esm(() => {
 // src/adapters/actions/workflow-change-notice.ts
 var init_workflow_change_notice = __esm(() => {
   init_gh();
-  init_comments();
+  init_comment();
   init_thread2();
   init_tags();
 });
+
+// src/adapters/github/ops/branch.ts
+var init_branch = __esm(() => {
+  init_gh();
+});
+// src/adapters/github/ops/pull-request.ts
+var init_pull_request = __esm(() => {
+  init_gh();
+});
+
 // src/adapters/github/branch-names.ts
 function ordinalOfBranch(name, issue) {
   const base = `${BRANCH_PREFIX}${issue}`;
@@ -3889,6 +4066,7 @@ var init_branch_names = __esm(() => {
 // src/adapters/github/issue-branches.ts
 var init_issue_branches = __esm(() => {
   init_gh();
+  init_pull_request();
   init_branch_names();
 });
 
@@ -3901,11 +4079,20 @@ var init_branch_reads = __esm(() => {
 // src/adapters/github/branch-placement.ts
 var init_branch_placement = __esm(() => {
   init_gh();
+  init_branch();
   init_parent_issue();
   init_issue_branches();
   init_branch_reads();
   init_branch_names();
   init_branch_names();
+});
+
+// src/adapters/github/freeze-gate.ts
+var init_freeze_gate = __esm(() => {
+  init_comment_list();
+  init_actor();
+  init_tags();
+  init_start_chain();
 });
 
 // src/adapters/actions/dispatch-targets.ts
@@ -3915,7 +4102,7 @@ var init_dispatch_targets = __esm(() => {
   init_run_status();
   init_thread2();
   init_tags();
-  init_comments();
+  init_comment();
   init_validation_refusal();
   init_config();
   init_dispatch();
@@ -3927,17 +4114,20 @@ var init_dispatch_targets = __esm(() => {
   init_deploy_jobs();
   init_shipped_workflows();
   init_awaited_issues();
+  init_start_chain();
+  init_start_blocker();
   init_target_state();
+  init_freeze_gate();
 });
 
-// src/entrypoints/machinery/lib/script-ref.ts
-import { basename } from "path";
-import { fileURLToPath } from "url";
-function defineScript(importMetaUrl) {
-  return { runtimePath: `${SCRIPTS_DIR}/${basename(fileURLToPath(importMetaUrl))}` };
-}
-var init_script_ref = __esm(() => {
-  init_machinery_layout();
+// src/adapters/github/ops/label.ts
+var init_label = __esm(() => {
+  init_gh();
+});
+
+// src/adapters/github/ops/issue.ts
+var init_issue = __esm(() => {
+  init_gh();
 });
 
 // src/adapters/github/pull-request.ts
@@ -3962,10 +4152,20 @@ function readPullRequest(repo, number, fields) {
   }
 }
 var NO_PATCH, UNREADABLE_ENTRY;
-var init_pull_request = __esm(() => {
+var init_pull_request2 = __esm(() => {
   init_gh();
   NO_PATCH = "[diff not shown: GitHub sent no patch for this file, which it does for a binary " + "and for a diff too large to render]";
   UNREADABLE_ENTRY = "[diff not shown: an entry of the file list could not be read, so at least one " + "file is missing from this diff]";
+});
+
+// src/entrypoints/machinery/lib/script-ref.ts
+import { basename } from "path";
+import { fileURLToPath } from "url";
+function defineScript(importMetaUrl) {
+  return { runtimePath: `${SCRIPTS_DIR}/${basename(fileURLToPath(importMetaUrl))}` };
+}
+var init_script_ref = __esm(() => {
+  init_machinery_layout();
 });
 
 // src/adapters/github/branch-rules.ts
@@ -4250,7 +4450,7 @@ var init_merge_signals = __esm(() => {
   init_gh();
   init_actor();
   init_thread2();
-  init_pull_request();
+  init_pull_request2();
   init_branch_rules();
   init_branch_names();
   init_parent_issue();
@@ -4294,7 +4494,7 @@ var init_turn_comment = __esm(() => {
 var init_pr_head_branch = __esm(() => {
   init_gh();
   init_branch_reads();
-  init_pull_request();
+  init_pull_request2();
 });
 
 // src/entrypoints/machinery/lib/handoff-validation.ts
@@ -4338,7 +4538,7 @@ var init_handoff_validation = __esm(() => {
   init_branch_rules();
   init_gh();
   init_standing_verdict();
-  init_pull_request();
+  init_pull_request2();
   init_pr_head_branch();
   COMMIT_IS_FINAL = new Set(["CLEAN", "UNSTABLE", "BLOCKED"]);
 });
@@ -4346,9 +4546,11 @@ var init_handoff_validation = __esm(() => {
 // src/entrypoints/machinery/lib/turn-labels.ts
 var init_turn_labels = __esm(() => {
   init_gh();
+  init_label();
   init_config();
   init_target_state();
   init_handoff_validation();
+  init_freeze_gate();
 });
 
 // src/domain/delivery/auto-merge.ts
@@ -4362,8 +4564,14 @@ var init_merge_queue_thread = __esm(() => {
   init_auto_merge();
   init_merge_queue();
   init_gh();
+  init_pull_request();
   init_tags();
   init_thread2();
+});
+
+// src/adapters/github/ops/commit-status.ts
+var init_commit_status = __esm(() => {
+  init_gh();
 });
 
 // src/adapters/github/merge-standing.ts
@@ -4376,11 +4584,15 @@ var init_merge_standing = __esm(() => {
 // src/adapters/github/merge-execution.ts
 var init_merge_execution = __esm(() => {
   init_gh();
+  init_branch();
+  init_commit_status();
+  init_pull_request();
   init_tags();
   init_merge_standing();
   init_dispatch_targets();
   init_auto_merge();
   init_merge_readiness();
+  init_freeze_gate();
 });
 // src/adapters/github/agent-on-issue.ts
 var init_agent_on_issue = __esm(() => {
@@ -4392,28 +4604,30 @@ var init_agent_on_issue = __esm(() => {
 
 // src/adapters/aggregation.ts
 var init_aggregation = __esm(() => {
-  init_gh();
+  init_comment();
   init_sibling_check();
   init_awaited_issues();
   init_dispatch();
   init_notify();
+  init_start_chain();
   init_tags();
   init_parent_issue();
   init_reopened();
+  init_unfinished();
   init_agent_on_issue();
   init_comment_list();
   init_thread2();
-  init_comments();
   init_sub_issue_report();
   init_thread_standing();
   init_closed_target();
   init_stale_lock();
   init_mention();
+  init_freeze_gate();
 });
 
 // src/adapters/github/merged-node.ts
 var init_merged_node = __esm(() => {
-  init_pull_request();
+  init_pull_request2();
   init_tags();
   init_actor();
   init_thread2();
@@ -4444,8 +4658,8 @@ var init_post_merge = __esm(() => {
   init_dispatch_targets();
   init_aggregation();
   init_actor();
-  init_comments();
-  init_gh();
+  init_comment();
+  init_issue();
   init_merged_node();
   init_notify();
   init_remaining_branches();
@@ -4463,7 +4677,8 @@ var ref2;
 var init_resume_waiting_issue = __esm(() => {
   init_dispatch_targets();
   init_awaited_issues();
-  init_comments();
+  init_freeze_gate();
+  init_comment();
   init_actor();
   init_busy_descendants();
   init_gh();
@@ -4473,6 +4688,7 @@ var init_resume_waiting_issue = __esm(() => {
   init_thread2();
   init_target_state();
   init_turn_comment();
+  init_unfinished();
   init_config();
   init_script_ref();
   init_turn_labels();
@@ -4484,12 +4700,14 @@ var init_resume_waiting_issue = __esm(() => {
 // src/entrypoints/machinery/lib/merge-queue-ports.ts
 var init_merge_queue_ports = __esm(() => {
   init_dispatch_targets();
-  init_comments();
+  init_comment();
+  init_freeze_gate();
   init_gh();
+  init_branch();
   init_merge_queue_thread();
   init_merge_execution();
   init_notify();
-  init_pull_request();
+  init_pull_request2();
   init_tags();
   init_turn_comment();
   init_post_merge();
@@ -4502,7 +4720,7 @@ var init_merge_queue_ports = __esm(() => {
 });
 
 // src/entrypoints/machinery/report-pre-claim-failure.ts
-init_comments();
+init_comment();
 init_handover_record();
 init_notify();
 import { parseArgs } from "util";
@@ -4547,6 +4765,11 @@ init_thread_standing();
 
 // src/entrypoints/machinery/patrol-turns.ts
 init_gh();
+
+// src/adapters/github/ops/workflow-run.ts
+init_gh();
+
+// src/entrypoints/machinery/patrol-turns.ts
 init_issue_links2();
 init_sibling_check();
 init_node_lock();
@@ -4555,7 +4778,7 @@ init_run_status();
 // src/entrypoints/machinery/launch-gate.ts
 init_gh();
 init_launch_gate_thread();
-init_comments();
+init_comment();
 init_thread2();
 init_actor();
 init_tags();
@@ -4576,7 +4799,7 @@ init_addressee();
 init_shipped_workflows();
 
 // src/entrypoints/tools/lib/dispatch-sub-agent.ts
-init_gh();
+init_label();
 init_addressee();
 init_agent_name();
 init_config();
@@ -4590,6 +4813,27 @@ init_tags();
 init_thread();
 init_shipped_workflows();
 
+// src/entrypoints/tools/lib/reopen-unfinished.ts
+init_branch_placement();
+
+// src/adapters/github/hold-gate.ts
+init_start_chain();
+
+// src/entrypoints/tools/lib/reopen-unfinished.ts
+init_comment();
+init_issue();
+
+// src/adapters/github/git-tags.ts
+init_gh();
+
+// src/entrypoints/tools/lib/reopen-unfinished.ts
+init_issue_links2();
+init_pull_request2();
+init_tags();
+init_target_state();
+init_unfinished();
+init_config();
+
 // src/entrypoints/tools/lib/launch-readiness.ts
 init_thread_standing();
 init_tags();
@@ -4598,6 +4842,7 @@ init_target_state();
 
 // src/entrypoints/machinery/launch-gate.ts
 init_script_ref();
+init_freeze_gate();
 var ref = defineScript(import.meta.url);
 var LAUNCH_GATE_STALE_MS = 30 * 60 * 1000;
 if (false)
@@ -4605,7 +4850,7 @@ if (false)
 
 // src/entrypoints/machinery/patrol-turns.ts
 init_merge_signals();
-init_comments();
+init_comment();
 
 // src/adapters/github/request-thread.ts
 init_actor();
@@ -4617,9 +4862,9 @@ init_notify();
 init_tags();
 
 // src/entrypoints/machinery/lib/validation-failure.ts
-init_comments();
+init_comment();
 init_notify();
-init_pull_request();
+init_pull_request2();
 init_tags();
 init_thread2();
 init_turn_comment();
@@ -4636,10 +4881,10 @@ init_awaited_issues();
 init_issue_links2();
 init_merge_signals();
 init_node_lock();
-init_pull_request();
+init_pull_request2();
 init_target_state();
 init_request_fields();
-init_tags();
+init_start_chain();
 init_thread2();
 
 // src/domain/machinery/data-layout.ts
@@ -4689,7 +4934,7 @@ function threadStandingOn(source) {
   return readThreadStanding({
     readers,
     thread: () => threadOrUnreadable(source.repo, number),
-    stopRequested: (body) => STOP_TAG.hasProse(body),
+    hold: holdSource(source.repo, Number(source.number)),
     ...source.nodeClosed === false ? {} : { nodeClosed: () => nodeIsClosed(source.repo, number) },
     ...source.checks === true ? { checks: () => checksHaveConclusion(source.repo, number) } : {},
     ...besideReads(source),
@@ -4768,7 +5013,7 @@ init_standing_verdict();
 init_gh();
 
 // src/entrypoints/machinery/patrol-turns.ts
-init_pull_request();
+init_pull_request2();
 init_shipped_workflows();
 
 // src/adapters/github/quota-gate.ts
@@ -4831,11 +5076,22 @@ init_turn_labels();
 // src/entrypoints/machinery/watch-for-stop.ts
 init_actor();
 init_gh();
+init_comment();
 init_tags();
 init_script_ref();
 var ref5 = defineScript(import.meta.url);
 if (false)
   ;
+
+// src/entrypoints/machinery/patrol-turns.ts
+init_freeze_gate();
+
+// src/entrypoints/machinery/lib/patrol-frozen.ts
+init_agent_on_issue();
+init_comment();
+init_freeze_gate();
+init_run_status();
+init_tags();
 
 // src/entrypoints/machinery/patrol-turns.ts
 var ref6 = defineScript(import.meta.url);
