@@ -1,9 +1,8 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-31T08:11:56.073Z",
-  "fullReadAt": "2026-12-31T07:38:49.309Z",
-  "runNumber": "145",
+  "generatedAt": "2026-12-31T15:56:37.365Z",
+  "fullReadAt": "2026-12-31T15:56:37.365Z",
   "truncated": [],
   "issues": [
     {
@@ -1118,13 +1117,13 @@
       "title": "Take Atomaton v0.45.54 onto this tree",
       "url": "https://github.com/MizuRyu/nota/pull/92",
       "state": "OPEN",
-      "turnState": "running",
+      "turnState": "needs",
       "draft": false,
       "checks": "SUCCESS",
       "labels": [
-        "atomaton/in-progress"
+        "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2026-12-31T08:11:29Z",
+      "updatedAt": "2026-12-31T15:56:14Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
@@ -1132,6 +1131,52 @@
       "commenters": [],
       "lastHumanComment": null,
       "agent": "reviewer",
+      "issues": []
+    },
+    {
+      "number": 94,
+      "title": "fix(export): ToDo の一覧にリンク先のメモの題名を含めないようにする",
+      "url": "https://github.com/MizuRyu/nota/pull/94",
+      "state": "MERGED",
+      "turnState": "done",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-31T11:58:27Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "lastHumanComment": null,
+      "issues": []
+    },
+    {
+      "number": 93,
+      "title": "feat(mcp): ToDo 専用の CLI を追加する",
+      "url": "https://github.com/MizuRyu/nota/pull/93",
+      "state": "MERGED",
+      "turnState": "done",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-31T11:33:11Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "lastHumanComment": null,
       "issues": []
     },
     {
