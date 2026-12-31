@@ -201,19 +201,45 @@ struct SyncStateTests {
         _ = try workspace.open()
         do {
             let database = try Database(path: workspace.database.path)
-            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 6)
+            #expect(try database.rows("PRAGMA user_version").first?.first?.integer == 7)
             let tables = try database.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
             #expect(tables.compactMap(\.first?.text) == ["agent_request", "attachment", "meta", "note", "sent_revision", "sync_record"])
-            try database.execute("PRAGMA user_version = 7")
+            try database.execute("PRAGMA user_version = 8")
         }
         let before = try Data(contentsOf: workspace.database)
 
         let error = #expect(throws: StoreError.self) { try workspace.open() }
-        guard case .newerSchema(found: 7)? = error else {
+        guard case .newerSchema(found: 8)? = error else {
             Issue.record("newerSchema にならない: \(String(describing: error))")
             return
         }
         #expect(try Data(contentsOf: workspace.database) == before)
+    }
+
+    @Test("旧スキーマ（user_version = 6）から移行した同期済みメモの初回編集でも base_snapshot が補完され直交マージできる")
+    func migratesVersion6AndCapturesBaseSnapshotOnFirstEdit() async throws {
+        let id = NoteID()
+        let baseRev = RevisionID()
+        try FileManager.default.createDirectory(at: workspace.directory, withIntermediateDirectories: true)
+        do {
+            let db = try Database(path: workspace.database.path)
+            try db.execute(migrations[0..<6].joined(separator: "\n") + " PRAGMA user_version = 6;")
+            try db.run("INSERT INTO note (id, body, search_text, revision, created_at, modified_at) VALUES (?, ?, '', ?, 0, 0)",
+                       [.text(id.description), .text(String(decoding: text("移行前の本文").json(), as: UTF8.self)),
+                        .text(baseRev.description)])
+            try db.run("INSERT INTO sync_record (record_name, kind, pending, server_revision) VALUES (?, 0, 0, ?)",
+                       [.text(id.description), .text(baseRev.description)])
+        }
+        let store = try workspace.open()
+        // 移行後にローカルで本文だけ編集し、サーバー側がメタデータだけ変更した版を受信する
+        _ = try await store.save(text("移行後の本文"), for: id, basedOn: baseRev, at: date)
+        let serverMetaOnly = Note(id: id, body: text("移行前の本文"), revision: RevisionID(),
+                                  createdAt: Date(timeIntervalSince1970: 0), modifiedAt: Date(timeIntervalSince1970: 0),
+                                  isPinned: true, agentStatus: .working)
+        #expect(try await store.applyServer(serverMetaOnly, systemFields: systemFields) == .merged)
+        let merged = try await savedNote(id, in: store)
+        #expect(merged.body == text("移行後の本文") && merged.isPinned && merged.agentStatus == .working)
+        #expect(try await store.notes().count == 1)
     }
 
     @Test("旧い DB に parent_id 列と索引が追加され、既存の行は parent_id が NULL のまま読める")

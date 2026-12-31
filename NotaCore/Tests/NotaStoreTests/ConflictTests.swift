@@ -257,4 +257,221 @@ struct ConflictTests {
 
         #expect(try await store.notes().count == 3)
     }
+
+    @Test("メタデータ差分のみの競合は 2 端末間で自動マージされ、複製もピンポンも発生しない")
+    func twoDevicesConvergeMetadataWithoutCopyOrPingPong() async throws {
+        let workspaceB = Workspace()
+        let storeA = try workspace.open()
+        let storeB = try workspaceB.open()
+
+        _ = try await storeA.save(text("共通本文"), for: id, basedOn: nil, at: date)
+        try await storeA.updateMetadata(for: id, folder: .some("案件"), agentFlag: .some("label1"),
+                                        agentStatus: .some(.investigating), agentLog: .some("開始"))
+        let base = try await acceptSend(of: id, in: storeA)
+        #expect(try await storeB.applyServer(base, systemFields: systemFields) == .tookServer)
+
+        // 両端末がオフラインで別々のメタデータとログを更新する
+        try await storeA.updateMetadata(for: id, isPinned: true, agentStatus: .some(.working),
+                                        agentLog: .some("開始\nMac作業"))
+        try await storeB.updateMetadata(for: id, agentStatus: .some(.done),
+                                        sessionLink: .some("https://example.com/s/2"),
+                                        agentLog: .some("開始\niPhone作業"))
+
+        // 端末 A が先にサーバーへ送信成功
+        let sentA = try await acceptSend(of: id, in: storeA)
+        // 端末 B がサーバー版（A）を受信すると、複製を作らず自動マージする
+        #expect(try await storeB.applyServer(sentA, systemFields: Data("sf-2".utf8)) == .merged)
+        #expect(try await storeB.notes().count == 1)
+
+        // 端末 B がマージ結果を送信し、端末 A が受信して収束する
+        let mergedFromB = try await acceptSend(of: id, in: storeB, systemFields: Data("sf-3".utf8))
+        #expect(try await storeA.applyServer(mergedFromB, systemFields: Data("sf-3".utf8)) == .tookServer)
+
+        let finalA = try await savedNote(id, in: storeA)
+        let finalB = try await savedNote(id, in: storeB)
+        #expect(finalA == finalB)
+        #expect(finalA.isPinned == true)
+        #expect(finalA.folder == "案件")
+        #expect(finalA.agentStatus == .done)
+        #expect(finalA.sessionLink == "https://example.com/s/2")
+        #expect(finalA.agentLog == "開始\nMac作業\niPhone作業")
+        #expect(try await storeA.pendingItems().isEmpty)
+        #expect(try await storeB.pendingItems().isEmpty)
+
+        try await storeA.updateMetadata(for: id, agentStatus: .some(.working))
+        try await storeB.updateMetadata(for: id, agentStatus: .some(.needsAnswer))
+        let sentB2 = try await acceptSend(of: id, in: storeB, systemFields: Data("sf-4".utf8))
+        #expect(try await storeA.applyServer(sentB2, systemFields: Data("sf-4".utf8)) == .tookServer)
+        #expect(try await storeA.pendingItems().isEmpty)
+        #expect(try await storeA.note(id)?.agentStatus == .needsAnswer)
+    }
+
+    @Test("片側が本文のみ、もう片側がメタデータのみを変更した直交変更は 3-way マージされる")
+    func orthogonalBodyAndMetadataChangesMergeCleanly() async throws {
+        let workspaceB = Workspace()
+        let storeA = try workspace.open()
+        let storeB = try workspaceB.open()
+
+        _ = try await storeA.save(text("初期本文"), for: id, basedOn: nil, at: date)
+        let base = try await acceptSend(of: id, in: storeA)
+        #expect(try await storeB.applyServer(base, systemFields: systemFields) == .tookServer)
+
+        // A は本文を編集、B は対応状況と作業ログを更新
+        _ = try await storeA.save(text("Aが書き換えた本文"), for: id, basedOn: base.revision, at: date.addingTimeInterval(30))
+        try await storeB.updateMetadata(for: id, agentStatus: .some(.working), agentLog: .some("処理開始"))
+
+        let sentB = try await acceptSend(of: id, in: storeB, systemFields: Data("sf-2".utf8))
+        #expect(try await storeA.applyServer(sentB, systemFields: Data("sf-2".utf8)) == .merged)
+        #expect(try await storeA.notes().count == 1)
+
+        let merged = try await savedNote(id, in: storeA)
+        #expect(merged.body == text("Aが書き換えた本文"))
+        #expect(merged.agentStatus == .working)
+        #expect(merged.agentLog == "処理開始")
+
+        // 本文変更を伴わないマージの直前に読み込んでいた版からの自動保存は、不要な複製を作らない
+        _ = try await acceptSend(of: id, in: storeA, systemFields: Data("sf-3".utf8))
+        let beforeMeta = try await savedNote(id, in: storeA)
+        var serverMeta = beforeMeta
+        serverMeta.revision = RevisionID()
+        serverMeta.isPinned = true
+        #expect(try await storeA.applyServer(serverMeta, systemFields: Data("sf-4".utf8)) == .tookServer)
+        let saved = try await storeA.save(text("続きの入力"), for: id, basedOn: beforeMeta.revision, at: date.addingTimeInterval(40))
+        guard case .saved = saved else {
+            Issue.record("本文同一の同期後の保存が複製になった: \(saved)")
+            return
+        }
+        #expect(try await storeA.notes().count == 1)
+        #expect(try await storeA.note(id)?.isPinned == true)
+    }
+
+    @Test("自動掃除は未編集・本文完全一致・原本生存の複製だけを対象にし、ログ統合のうえ論理削除する")
+    func pruneIdenticalConflictCopiesRespectsStrictSafetyConditions() async throws {
+        let store = try workspace.open()
+
+        // 1. 掃除対象：未編集・本文完全一致・原本生存（複製側に原本にない作業ログあり）
+        let orig1 = NoteID()
+        _ = try await store.save(text("同じ本文"), for: orig1, basedOn: nil, at: date)
+        try await store.updateMetadata(for: orig1, agentLog: .some("原本ログ"))
+        let savedOrig1 = try await savedNote(orig1, in: store)
+        let copy1Rev = RevisionID()
+        let copy1 = Note(
+            id: conflictCopyID(of: orig1, localRevision: copy1Rev), body: text("同じ本文"), revision: copy1Rev,
+            createdAt: date, modifiedAt: date,
+            conflict: ConflictOrigin(originalID: orig1, baseRevision: nil, serverRevision: savedOrig1.revision, localRevision: copy1Rev),
+            agentLog: "原本ログ\n複製だけのログ"
+        )
+        #expect(try await store.applyServer(copy1, systemFields: systemFields) == .tookServer)
+
+        // 2. 保護対象 A：生成後に編集済み（revision != conflict.localRevision）※本文は一致していても消さない
+        let orig2 = NoteID()
+        _ = try await store.save(text("編集済み本文"), for: orig2, basedOn: nil, at: date)
+        let savedOrig2 = try await savedNote(orig2, in: store)
+        let copy2LocalRev = RevisionID()
+        let copy2 = Note(
+            id: conflictCopyID(of: orig2, localRevision: copy2LocalRev), body: text("編集済み本文"), revision: RevisionID(),
+            createdAt: date, modifiedAt: date,
+            conflict: ConflictOrigin(originalID: orig2, baseRevision: nil, serverRevision: savedOrig2.revision, localRevision: copy2LocalRev)
+        )
+        #expect(try await store.applyServer(copy2, systemFields: systemFields) == .tookServer)
+
+        // 3. 保護対象 B：本文に差分あり（未編集でも消さない）
+        let orig3 = NoteID()
+        _ = try await store.save(text("原本の本文"), for: orig3, basedOn: nil, at: date)
+        let savedOrig3 = try await savedNote(orig3, in: store)
+        let copy3Rev = RevisionID()
+        let copy3 = Note(
+            id: conflictCopyID(of: orig3, localRevision: copy3Rev), body: text("複製の異なる本文"), revision: copy3Rev,
+            createdAt: date, modifiedAt: date,
+            conflict: ConflictOrigin(originalID: orig3, baseRevision: nil, serverRevision: savedOrig3.revision, localRevision: copy3Rev)
+        )
+        #expect(try await store.applyServer(copy3, systemFields: systemFields) == .tookServer)
+
+        // 4. 保護対象 C：原本が削除済み（本文が一致していても消さない）
+        let orig4 = NoteID()
+        _ = try await store.save(text("削除された原本"), for: orig4, basedOn: nil, at: date)
+        let savedOrig4 = try await savedNote(orig4, in: store)
+        try await store.delete(orig4, at: date.addingTimeInterval(5))
+        let copy4Rev = RevisionID()
+        let copy4 = Note(
+            id: conflictCopyID(of: orig4, localRevision: copy4Rev), body: text("削除された原本"), revision: copy4Rev,
+            createdAt: date, modifiedAt: date,
+            conflict: ConflictOrigin(originalID: orig4, baseRevision: nil, serverRevision: savedOrig4.revision, localRevision: copy4Rev)
+        )
+        #expect(try await store.applyServer(copy4, systemFields: systemFields) == .tookServer)
+
+        // 5. 保護対象 D：原本不在（ストアに存在しない）
+        let missingOrig = NoteID()
+        let copy5Rev = RevisionID()
+        let copy5 = Note(
+            id: conflictCopyID(of: missingOrig, localRevision: copy5Rev), body: text("孤立複製"), revision: copy5Rev,
+            createdAt: date, modifiedAt: date,
+            conflict: ConflictOrigin(originalID: missingOrig, baseRevision: nil, serverRevision: RevisionID(), localRevision: copy5Rev)
+        )
+        #expect(try await store.applyServer(copy5, systemFields: systemFields) == .tookServer)
+
+        // 6. excluding で編集中保護された複製は消さない
+        let orig6 = NoteID()
+        _ = try await store.save(text("編集中保護"), for: orig6, basedOn: nil, at: date)
+        let savedOrig6 = try await savedNote(orig6, in: store)
+        let copy6Rev = RevisionID()
+        let copy6 = Note(
+            id: conflictCopyID(of: orig6, localRevision: copy6Rev), body: text("編集中保護"), revision: copy6Rev,
+            createdAt: date, modifiedAt: date,
+            conflict: ConflictOrigin(originalID: orig6, baseRevision: nil, serverRevision: savedOrig6.revision, localRevision: copy6Rev)
+        )
+        #expect(try await store.applyServer(copy6, systemFields: systemFields) == .tookServer)
+
+        let pruned = try await store.pruneIdenticalConflictCopies(excluding: [copy6.id], at: date.addingTimeInterval(60))
+        #expect(pruned == [PrunedConflictCopy(copyID: copy1.id, originalID: orig1)])
+
+        let deletedCopy1 = try await savedNote(copy1.id, in: store)
+        #expect(deletedCopy1.deletedAt != nil)
+        #expect(deletedCopy1.revision != copy1Rev)
+        #expect(try await store.pendingItems().contains(.note(copy1.id)))
+        #expect(try await store.note(orig1)?.agentLog == "原本ログ\n複製だけのログ")
+
+        // 保護対象の複製はすべて生存している
+        for survived in [copy2.id, copy3.id, copy4.id, copy5.id, copy6.id] {
+            #expect(try await store.note(survived)?.deletedAt == nil)
+        }
+    }
+
+    @Test("clearConflict は複製を独立したメモにして同期待ちにし、deleteConflictCopy は不足ログを原本へ統合して削除する")
+    func clearConflictAndDeleteConflictCopy() async throws {
+        let store = try workspace.open()
+        let (base, local) = try await editedAfterSync(store)
+        try await store.updateMetadata(for: id, agentLog: .some("複製のログ"))
+        let server = serverEdit(of: base, "サーバーの本文")
+        guard case .keptBoth(let copyID) = try await store.applyServer(server, systemFields: systemFields) else {
+            Issue.record("keepBoth にならない")
+            return
+        }
+        let copy = try await savedNote(copyID, in: store)
+        #expect(copy.conflict != nil)
+        #expect(local.revision != copy.revision || copy.agentLog == "複製のログ")
+
+        let cleared = try #require(try await store.clearConflict(for: copyID, at: date.addingTimeInterval(30)))
+        #expect(cleared.previous == copy.revision)
+        #expect(cleared.note.conflict == nil)
+        #expect(cleared.note.revision != copy.revision)
+        #expect(cleared.note.modifiedAt == copy.modifiedAt)
+        #expect(try await store.note(copyID)?.conflict == nil)
+        #expect(try await store.pendingItems().contains(.note(copyID)))
+
+        #expect(try await store.clearConflict(for: copyID) == nil)
+
+        // 別の複製で deleteConflictCopy を呼ぶと、不足ログを原本へ統合してから複製を論理削除する
+        let secondCopyRev = RevisionID()
+        let secondCopy = Note(
+            id: conflictCopyID(of: id, localRevision: secondCopyRev), body: text("別の本文"), revision: secondCopyRev,
+            createdAt: date, modifiedAt: date,
+            conflict: ConflictOrigin(originalID: id, baseRevision: base.revision, serverRevision: server.revision, localRevision: secondCopyRev),
+            agentLog: "消える前の作業ログ"
+        )
+        #expect(try await store.applyServer(secondCopy, systemFields: systemFields) == .tookServer)
+        try await store.deleteConflictCopy(secondCopy.id, at: date.addingTimeInterval(40))
+        #expect(try await store.note(secondCopy.id)?.deletedAt != nil)
+        #expect(try await store.note(id)?.agentLog == "消える前の作業ログ")
+    }
 }

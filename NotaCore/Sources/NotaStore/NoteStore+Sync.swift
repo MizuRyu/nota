@@ -35,16 +35,46 @@ extension NoteStore {
         try database.transaction {
             let local = try localState(of: note.id)
             let resolution = resolve(local: local, server: note)
-            let keepsLocal = resolution == .keepLocal
-            if !keepsLocal { try write(note) }
+            let snapshotText = try encodeSnapshot(NoteSnapshot(of: note))
+            let keepsPending: Bool
+            switch resolution {
+            case .takeServer:
+                try write(note)
+                keepsPending = false
+                if let local, local.note.deletedAt == nil, note.deletedAt == nil, local.note.body == note.body {
+                    recordBodyEquivalentAdvance(for: note.id, from: local.note.revision, to: note.revision)
+                } else {
+                    clearBodyEquivalentAdvance(for: note.id)
+                }
+            case .keepLocal:
+                keepsPending = true
+            case .merge(let merged):
+                try write(merged)
+                keepsPending = true
+                if let local, local.note.body == merged.body {
+                    recordBodyEquivalentAdvance(for: note.id, from: local.note.revision, to: merged.revision)
+                } else {
+                    clearBodyEquivalentAdvance(for: note.id)
+                }
+            case .keepBoth(let copy):
+                try write(note)
+                keepsPending = false
+                clearBodyEquivalentAdvance(for: note.id)
+                // 削除済みの行を含めて既存の複製を残す。利用者が複製を編集した後の再処理で、編集を上書きしないため
+                if try self.note(copy.id) == nil {
+                    try write(copy)
+                    try markPending(copy)
+                }
+            }
             try database.run("""
-                INSERT INTO sync_record (record_name, kind, pending, system_fields, server_revision)
-                VALUES (?, 0, ?, ?, ?)
+                INSERT INTO sync_record (record_name, kind, pending, system_fields, server_revision, base_snapshot)
+                VALUES (?, 0, ?, ?, ?, ?)
                 ON CONFLICT (record_name) DO UPDATE SET pending = excluded.pending, unreadable = 0,
-                  system_fields = excluded.system_fields, server_revision = excluded.server_revision
-                """, [.text(note.id.description), .integer(keepsLocal ? 1 : 0), .blob(systemFields),
-                      .text(note.revision.description)])
-            if keepsLocal {
+                  system_fields = excluded.system_fields, server_revision = excluded.server_revision,
+                  base_snapshot = excluded.base_snapshot
+                """, [.text(note.id.description), .integer(keepsPending ? 1 : 0), .blob(systemFields),
+                      .text(note.revision.description), .text(snapshotText)])
+            if keepsPending {
                 // 結果が未確定の送信を残す。全行を消すと、その送信が後から戻った時点で他の端末の編集と誤認する
                 try database.run("DELETE FROM sent_revision WHERE record_name = ? AND revision = ?",
                                  [.text(note.id.description), .text(note.revision.description)])
@@ -57,12 +87,9 @@ extension NoteStore {
                 return .tookServer
             case .keepLocal:
                 return .keptLocal
+            case .merge:
+                return .merged
             case .keepBoth(let copy):
-                // 削除済みの行を含めて既存の複製を残す。利用者が複製を編集した後の再処理で、編集を上書きしないため
-                if try self.note(copy.id) == nil {
-                    try write(copy)
-                    try markPending(copy)
-                }
                 return .keptBoth(copy: copy.id)
             }
         }
@@ -140,20 +167,96 @@ extension NoteStore {
         }
     }
 
+    /// 旧スキーマからの移行直後など base_snapshot が未記録の同期済みメモを初めて編集する際、
+    /// 編集前の状態（= server_revision 時点の内容）を base_snapshot に記録して 3-way マージを可能にする
+    func captureBaseSnapshotIfNeeded(_ existing: Note) throws {
+        let rows = try database.rows(
+            "SELECT pending, server_revision, base_snapshot FROM sync_record WHERE record_name = ?",
+            [.text(existing.id.description)]
+        )
+        guard let row = rows.first,
+              row[0].integer == 0,
+              row[2].text == nil,
+              row[1].text == existing.revision.description
+        else { return }
+        try database.run("UPDATE sync_record SET base_snapshot = ? WHERE record_name = ?",
+                         [.text(try encodeSnapshot(NoteSnapshot(of: existing))), .text(existing.id.description)])
+    }
+
     private func localState(of id: NoteID) throws -> LocalState? {
         guard let note = try self.note(id) else { return nil }
         let record = try required(database.rows(
-            "SELECT pending, server_revision FROM sync_record WHERE record_name = ?", [.text(id.description)]).first)
+            "SELECT pending, server_revision, base_snapshot FROM sync_record WHERE record_name = ?",
+            [.text(id.description)]
+        ).first)
         let sent = try database.rows("SELECT revision FROM sent_revision WHERE record_name = ?", [.text(id.description)])
         return LocalState(note: note,
                           hasPendingChange: record[0].integer == 1,
                           baseRevision: record[1].text.flatMap(RevisionID.init),
+                          base: record[2].text.flatMap(decodeSnapshot),
                           sentRevisions: Set(try sent.map { try required($0[0].text.flatMap(RevisionID.init)) }))
     }
 
     private func meta(_ key: String) throws -> Data? {
         try database.rows("SELECT value FROM meta WHERE key = ?", [.text(key)]).first?.first?.blob
     }
+}
+
+private struct StoredSnapshot: Codable {
+    let body: String
+    let isPinned: Bool
+    let folder: String?
+    let agentFlag: String?
+    let agentStatus: String?
+    let sessionLink: String?
+    let agentLog: String?
+    let parentID: String?
+    let conflictOriginalID: String?
+    let conflictBaseRevision: String?
+    let conflictServerRevision: String?
+    let conflictLocalRevision: String?
+}
+
+private func encodeSnapshot(_ snapshot: NoteSnapshot) throws -> String {
+    let stored = StoredSnapshot(
+        body: String(decoding: snapshot.body.json(), as: UTF8.self),
+        isPinned: snapshot.isPinned,
+        folder: snapshot.folder,
+        agentFlag: snapshot.agentFlag,
+        agentStatus: snapshot.agentStatus?.rawValue,
+        sessionLink: snapshot.sessionLink,
+        agentLog: snapshot.agentLog,
+        parentID: snapshot.parentID?.description,
+        conflictOriginalID: snapshot.conflict?.originalID.description,
+        conflictBaseRevision: snapshot.conflict?.baseRevision?.description,
+        conflictServerRevision: snapshot.conflict?.serverRevision.description,
+        conflictLocalRevision: snapshot.conflict?.localRevision.description
+    )
+    return String(decoding: try JSONEncoder().encode(stored), as: UTF8.self)
+}
+
+private func decodeSnapshot(_ text: String) -> NoteSnapshot? {
+    guard let stored = try? JSONDecoder().decode(StoredSnapshot.self, from: Data(text.utf8)),
+          let body = try? Body(json: Data(stored.body.utf8), formatVersion: Body.formatVersion)
+    else { return nil }
+    let conflict: ConflictOrigin?
+    if let originalRaw = stored.conflictOriginalID {
+        guard let originalID = NoteID(originalRaw),
+              let serverRev = stored.conflictServerRevision.flatMap(RevisionID.init),
+              let localRev = stored.conflictLocalRevision.flatMap(RevisionID.init)
+        else { return nil }
+        conflict = ConflictOrigin(originalID: originalID,
+                                  baseRevision: stored.conflictBaseRevision.flatMap(RevisionID.init),
+                                  serverRevision: serverRev, localRevision: localRev)
+    } else {
+        conflict = nil
+    }
+    return NoteSnapshot(
+        body: body, isPinned: stored.isPinned, folder: stored.folder, agentFlag: stored.agentFlag,
+        agentStatus: stored.agentStatus.flatMap(AgentStatus.init(rawValue:)),
+        sessionLink: stored.sessionLink, agentLog: stored.agentLog,
+        parentID: stored.parentID.flatMap(NoteID.init), conflict: conflict
+    )
 }
 
 /// メモの送信待ちは pending の列が保持する。添付の送信待ちは保持せず、未受理の添付をメモが参照しているかどうかから求める。

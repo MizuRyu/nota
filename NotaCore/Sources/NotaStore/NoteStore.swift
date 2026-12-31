@@ -9,7 +9,18 @@ public enum Outgoing: Sendable {
 public enum Applied: Equatable, Sendable {
     case tookServer
     case keptLocal
+    case merged
     case keptBoth(copy: NoteID)
+}
+
+public struct PrunedConflictCopy: Equatable, Sendable {
+    public let copyID: NoteID
+    public let originalID: NoteID
+
+    public init(copyID: NoteID, originalID: NoteID) {
+        self.copyID = copyID
+        self.originalID = originalID
+    }
 }
 
 public enum Saved: Equatable, Sendable {
@@ -37,6 +48,9 @@ public actor NoteStore {
     let database: Database
     let blobs: URL
     let temporary: URL
+    /// 本文を変えない同期適用・マージ・メタデータ更新で進んだ版の連鎖を記憶する。
+    /// 編集中の画面が直前の版を基準に自動保存した際、本文が同一だった版からの保存を衝突複製にしないため
+    var bodyEquivalentAncestors: [NoteID: (current: RevisionID, ancestors: Set<RevisionID>)] = [:]
 
     public init(directory: URL) throws {
         let fileManager = FileManager.default
@@ -83,14 +97,71 @@ public actor NoteStore {
             .compactMap { $0[0].text }
     }
 
+    /// 衝突の複製を独立したメモにする。`conflict` を解除して新しい版を発行し、送信待ちにする
+    @discardableResult
+    public func clearConflict(for id: NoteID, at date: Date = .now) throws -> (previous: RevisionID, note: Note)? {
+        try database.transaction {
+            guard let previous = try note(id), previous.deletedAt == nil, previous.conflict != nil else { return nil }
+            try captureBaseSnapshotIfNeeded(previous)
+            let updated = Note(
+                id: previous.id, body: previous.body, revision: RevisionID(),
+                createdAt: previous.createdAt, modifiedAt: previous.modifiedAt,
+                deletedAt: nil, conflict: nil,
+                isPinned: previous.isPinned, folder: previous.folder, agentFlag: previous.agentFlag,
+                agentStatus: previous.agentStatus, sessionLink: previous.sessionLink, agentLog: previous.agentLog,
+                parentID: previous.parentID
+            )
+            try write(updated)
+            try markPending(updated)
+            recordBodyEquivalentAdvance(for: id, from: previous.revision, to: updated.revision)
+            return (previous.revision, updated)
+        }
+    }
+
+    /// 衝突の複製を論理削除する。原本が生存していて複製に不足分の作業ログがあれば、削除前に原本へ統合する
+    public func deleteConflictCopy(_ id: NoteID, at date: Date = .now) throws {
+        try database.transaction {
+            guard let copy = try note(id), copy.deletedAt == nil else { return }
+            if let originalID = copy.conflict?.originalID,
+               let original = try note(originalID), original.deletedAt == nil {
+                try mergeMissingLog(from: copy, into: original, at: date)
+            }
+            try softDelete(copy, at: date)
+        }
+    }
+
+    /// 同期適用後および起動時に、生成後に未編集かつ原本生存かつ本文完全一致の衝突複製だけを自動掃除する。
+    /// 不足している作業ログがあれば原本へ統合のうえ、複製を論理削除（deletedAt 設定・CloudKit 同期）する
+    @discardableResult
+    public func pruneIdenticalConflictCopies(excluding protectedIDs: Set<NoteID> = [],
+                                             at date: Date = .now) throws -> [PrunedConflictCopy] {
+        try database.transaction {
+            let rows = try database.rows(
+                "SELECT \(noteColumns) FROM note WHERE deleted_at IS NULL AND conflict_original_id IS NOT NULL ORDER BY id"
+            )
+            var pruned: [PrunedConflictCopy] = []
+            for row in rows {
+                let copy = try decodeNote(row)
+                guard !protectedIDs.contains(copy.id),
+                      let conflict = copy.conflict,
+                      copy.revision == conflict.localRevision,
+                      let original = try note(conflict.originalID),
+                      original.deletedAt == nil,
+                      copy.body == original.body
+                else { continue }
+                try mergeMissingLog(from: copy, into: original, at: date)
+                try softDelete(copy, at: date)
+                pruned.append(PrunedConflictCopy(copyID: copy.id, originalID: original.id))
+            }
+            return pruned
+        }
+    }
+
     /// 削除は deletedAt を設定した保存で、本文と添付の参照を保持する
     public func delete(_ id: NoteID, at date: Date = .now) throws {
         try database.transaction {
-            guard var note = try note(id), note.deletedAt == nil else { return }
-            note.revision = RevisionID()
-            note.deletedAt = date
-            try write(note)
-            try markPending(note)
+            guard let note = try note(id), note.deletedAt == nil else { return }
+            try softDelete(note, at: date)
         }
     }
 
@@ -191,7 +262,14 @@ public actor NoteStore {
         let existing = try note(id)
         // 自動保存が送信待ちを増加させないように、同じ本文の保存は何も変更しない
         if let existing, existing.deletedAt == nil, existing.body == body { return .unchanged(existing.revision) }
-        guard let existing, existing.revision != revision else {
+        let matchesRevision: Bool
+        if let existing {
+            matchesRevision = existing.revision == revision
+                || (existing.deletedAt == nil && revision.map { isBodyEquivalentAncestor($0, of: existing.revision, for: id) } == true)
+        } else {
+            matchesRevision = true
+        }
+        guard let existing, !matchesRevision else {
             return .saved(try replace(existing, id: id, with: body, parentID: parentID, initialFolder: initialFolder, at: date))
         }
         // why: 同期の keepBoth は、端末の版を同じ版のままの複製に移し、元の ID をサーバーの版にする。
@@ -217,21 +295,24 @@ public actor NoteStore {
         if let agentStatus { updated.agentStatus = agentStatus }
         if let sessionLink { updated.sessionLink = sessionLink == "" ? nil : sessionLink }
         if let agentLog {
-            if let agentLog, agentLog.utf8.count > 16_384 {
+            if let agentLog, agentLog.utf8.count > Note.maxAgentLogBytes {
                 throw AgentWriteError.invalidArgument("作業ログは追記後の全文を UTF-8 で 16,384 バイト以内にしてください")
             }
             updated.agentLog = agentLog == "" ? nil : agentLog
         }
         guard updated != previous else { return previous }
+        try captureBaseSnapshotIfNeeded(previous)
         updated.revision = RevisionID()
         try write(updated)
         try markPending(updated)
+        recordBodyEquivalentAdvance(for: previous.id, from: previous.revision, to: updated.revision)
         return updated
     }
 
     /// 行の本文を置換して送信待ちにし、新しい版を返す。行が無ければ作成する
     func replace(_ existing: Note?, id: NoteID, with body: Body, parentID: NoteID? = nil,
                  initialFolder: String? = nil, at date: Date) throws -> RevisionID {
+        if let existing { try captureBaseSnapshotIfNeeded(existing) }
         let note = Note(id: id, body: body, revision: RevisionID(), createdAt: existing?.createdAt ?? date,
                         modifiedAt: date, conflict: existing?.conflict, isPinned: existing?.isPinned ?? false,
                         folder: existing == nil ? initialFolder : existing?.folder, agentFlag: existing?.agentFlag,
@@ -239,7 +320,53 @@ public actor NoteStore {
                         parentID: existing == nil ? parentID : existing?.parentID)
         try write(note)
         try markPending(note)
+        clearBodyEquivalentAdvance(for: id)
         return note.revision
+    }
+
+    private func softDelete(_ existing: Note, at date: Date) throws {
+        try captureBaseSnapshotIfNeeded(existing)
+        var deleted = existing
+        deleted.revision = RevisionID()
+        deleted.deletedAt = date
+        try write(deleted)
+        try markPending(deleted)
+        clearBodyEquivalentAdvance(for: existing.id)
+    }
+
+    /// 複製に原本にない作業ログ行があれば、可換マージで原本へ統合する
+    private func mergeMissingLog(from copy: Note, into original: Note, at date: Date) throws {
+        guard let copyLog = copy.agentLog, !copyLog.isEmpty else { return }
+        let originalLines = Set((original.agentLog ?? "").split(whereSeparator: \.isNewline).map {
+            $0.hasSuffix("\r") ? String($0.dropLast()) : String($0)
+        }.filter { !$0.isEmpty })
+        let copyLines = copyLog.split(whereSeparator: \.isNewline).map {
+            $0.hasSuffix("\r") ? String($0.dropLast()) : String($0)
+        }.filter { !$0.isEmpty }
+        guard copyLines.contains(where: { !originalLines.contains($0) }) else { return }
+        let merged = mergeAgentLog(original.agentLog, copyLog)
+        guard merged != original.agentLog else { return }
+        _ = try applyMetadata(to: original, isPinned: nil, folder: nil, agentFlag: nil, agentLog: .some(merged), at: date)
+    }
+
+    func recordBodyEquivalentAdvance(for id: NoteID, from previous: RevisionID, to next: RevisionID) {
+        guard previous != next else { return }
+        if let existing = bodyEquivalentAncestors[id], existing.current == previous {
+            var ancestors = existing.ancestors
+            ancestors.insert(previous)
+            bodyEquivalentAncestors[id] = (current: next, ancestors: ancestors)
+        } else {
+            bodyEquivalentAncestors[id] = (current: next, ancestors: [previous])
+        }
+    }
+
+    func clearBodyEquivalentAdvance(for id: NoteID) {
+        bodyEquivalentAncestors[id] = nil
+    }
+
+    private func isBodyEquivalentAncestor(_ revision: RevisionID, of current: RevisionID, for id: NoteID) -> Bool {
+        guard let entry = bodyEquivalentAncestors[id], entry.current == current else { return false }
+        return entry.ancestors.contains(revision)
     }
 
     /// 本文を、元の行と同じ規則の ID と ConflictOrigin を持つ送信待ちの複製として書き込む
