@@ -81,7 +81,7 @@ CREATE TABLE note (
   id          TEXT PRIMARY KEY,
   path        TEXT NOT NULL,      -- root からの相対パス。notes/<NoteID>.md
   title       TEXT NOT NULL,      -- Body.title
-  body        TEXT NOT NULL,      -- ToDo は Body.plainText、それ以外は Body.searchText
+  body        TEXT NOT NULL,      -- ToDo は表示文字列（メモへのリンクは固定の表示名）、それ以外は Body.searchText
   created     TEXT NOT NULL,      -- ISO 8601
   modified    TEXT NOT NULL,
   conflict_of TEXT,

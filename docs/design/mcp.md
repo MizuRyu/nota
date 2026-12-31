@@ -79,7 +79,7 @@
 
 `Summary` は `{id, revision, title:string, created:time, modified:time, conflict_of:UUID/null, is_pinned:boolean, folder:string/null, agent_flag:string/null, agent_status:string/null, session_link:string/null, parent_id:UUID/null, uri:string}`。一覧は削除済みを除外し、`Summary` の一覧は `modified DESC, id ASC` の順とする。`Page<T>` は `{items:T[], next_offset:integer/null, exported_at:time}`。`limit` は整数 1〜100、既定 50。`offset` は非負整数、既定 0。ページ間でエクスポートが変化した場合は先頭から再取得する。全読み取り操作は副作用がなく、同じエクスポートを参照する限り冪等である。
 
-ToDo は `nota_create_note` に `folder: "ToDo"` を指定し、`text` の 1 行目に題名、2 行目以降に説明を記載する。`nota_list_todos` は索引の本文を最初の改行で分割する。説明がなければ空文字列を返す。リンクは表示名を使用し、検索用のリンク先 URL は説明に追加しない。`nota_set_status` に `status: "done"` を指定すると完了し、`status: null` で未完了に戻る。
+ToDo は `nota_create_note` に `folder: "ToDo"` を指定し、`text` の 1 行目に題名、2 行目以降に説明を記載する。`nota_list_todos` は索引の本文を最初の改行で分割する。説明がなければ空文字列を返す。リンクは表示名を使用し、検索用のリンク先 URL は説明に追加しない。メモへのリンクは、リンク先の題名を返さないよう固定の表示名「メモへのリンク」に置換する。`nota_set_status` に `status: "done"` を指定すると完了し、`status: null` で未完了に戻る。
 
 検索語は単一のリテラルとする。Unicode スカラー値で 3 文字以上なら SQLite FTS5 `trigram` の `note_fts MATCH ?` を使用し、`id` で `note` と結合する。語を二重引用符で囲み、内部の二重引用符を二重化して FTS 演算子の解釈を防止する。1〜2 文字では `instr(note_fts.body, ?) > 0` を使用する。全クエリで値をバインドする。短語の照合は `instr` の仕様に従い、大文字小文字や全角半角の同一視を保証しない。
 
