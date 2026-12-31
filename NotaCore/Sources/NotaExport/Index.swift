@@ -17,7 +17,7 @@ private let schema = """
       id          TEXT PRIMARY KEY,
       path        TEXT NOT NULL,      -- root からの相対パス。notes/<NoteID>.md
       title       TEXT NOT NULL,      -- Body.title
-      body        TEXT NOT NULL,      -- ToDo は Body.plainText、それ以外は Body.searchText
+      body        TEXT NOT NULL,      -- ToDo は表示文字列（メモへのリンクは固定の表示名）、それ以外は Body.searchText
       created     TEXT NOT NULL,      -- ISO 8601
       modified    TEXT NOT NULL,
       conflict_of TEXT,
@@ -46,6 +46,14 @@ private let schema = """
 
 /// 全部の行を 1 つのトランザクションで置換する。読み取るプロセスは、置換の前か後の索引だけを読む。
 /// ファイルを置換する方式は、開いたままの読み取りの接続が古いファイルを読み続けるので使用しない
+/// why: ToDo の一覧は、ToDo 以外のメモを読めない呼び出し元にも渡す。メモへのリンクの表示名はリンク先の題名なので、固定の文字列に置換する
+private func todoText(of body: Body) -> String {
+    Body(body.runs.map { run in
+        guard case .link(_, let url) = run, NoteLink.noteID(from: url) != nil else { return run }
+        return .link(text: "メモへのリンク", url: url)
+    }).plainText
+}
+
 func writeIndex(of notes: [Note], to root: URL) throws {
     let database = try IndexDatabase(path: root.appending(path: "index.sqlite").path)
     try database.execute("PRAGMA journal_mode = DELETE; BEGIN IMMEDIATE;")
@@ -57,7 +65,7 @@ func writeIndex(of notes: [Note], to root: URL) throws {
         let id = note.id.description
         // 検索用に末尾へ追加したリンク先 URL を ToDo の説明として返さない。
         let searchText = note.body.searchText
-        let body = note.folder == Note.todoFolder ? note.body.plainText : searchText
+        let body = note.folder == Note.todoFolder ? todoText(of: note.body) : searchText
         try database.run("""
             INSERT INTO note (id, path, title, body, created, modified, conflict_of, is_pinned, folder, agent_flag, agent_status, session_link, agent_log, revision, parent_id)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

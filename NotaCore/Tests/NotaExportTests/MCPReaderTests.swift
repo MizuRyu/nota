@@ -182,6 +182,19 @@ struct MCPReaderTests {
         }
     }
 
+    @Test func todoHidesTheTitleOfALinkedNote() async throws {
+        let store = try workspace.open()
+        let target = NoteID()
+        _ = try await store.save(text("別フォルダの題名"), for: target, basedOn: nil)
+        let body = Body([.text("資料を読む\n"), .link(text: "保存時の題名", url: NoteLink.url(for: target))])
+        _ = try await store.save(body, for: NoteID(), basedOn: nil, initialFolder: "ToDo")
+        _ = try await workspace.export(from: store)
+        let page = try content(call("nota_list_todos", [:]))
+        let item = try #require((page["items"] as? [[String: Any]])?.first)
+        #expect(item["title"] as? String == "資料を読む")
+        #expect(item["description"] as? String == "メモへのリンク")
+    }
+
     @Test func todosPageOnlyOpenItemsByCreationDate() async throws {
         let store = try workspace.open()
         let first = NoteID(), second = NoteID(), done = NoteID(), other = NoteID()
