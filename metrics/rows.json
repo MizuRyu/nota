@@ -4054,6 +4054,48 @@
           "loop_recoveries": 0
         }
       ]
+    },
+    {
+      "path": "sessions/pr-97/reviewer.json",
+      "agent": "reviewer",
+      "messages": 39,
+      "calls": 16,
+      "failed": 0,
+      "refused": 0,
+      "skills": [
+        "japanese"
+      ],
+      "reported": true,
+      "tools": {
+        "get_pr_diff": 1,
+        "grep": 9,
+        "read": 4,
+        "check_merge_readiness": 1,
+        "load_skill": 1
+      },
+      "acts": {},
+      "runs": [
+        {
+          "started": "2026-12-31T22:45:28Z",
+          "ended": "2026-12-31T22:46:05Z",
+          "seconds": 37,
+          "ended_because": "completed",
+          "messages": 39,
+          "compactions": 0,
+          "iterations": 13,
+          "server_calls": {
+            "files_readonly": {
+              "grep": 9,
+              "read": 4
+            },
+            "github": {
+              "check_merge_readiness": 1,
+              "get_pr_diff": 1
+            }
+          },
+          "loop_recoveries": 0
+        }
+      ]
     }
   ]
 }
