@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2026-12-31T15:56:37.365Z",
-  "fullReadAt": "2026-12-31T15:56:37.365Z",
+  "generatedAt": "2026-12-31T21:42:43.437Z",
+  "fullReadAt": "2026-12-31T21:42:43.437Z",
   "truncated": [],
   "issues": [
     {
@@ -1112,6 +1112,52 @@
     }
   ],
   "unlinkedPrs": [
+    {
+      "number": 96,
+      "title": "fix: 衝突の複製の発生抑止・解消 UI・自動掃除・MCP 除外を実装する",
+      "url": "https://github.com/MizuRyu/nota/pull/96",
+      "state": "MERGED",
+      "turnState": "done",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-31T17:36:14Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "lastHumanComment": null,
+      "issues": []
+    },
+    {
+      "number": 95,
+      "title": "feat(app): macOS サイドバーで ↑ / ↓ キーによるメモ選択移動に対応する",
+      "url": "https://github.com/MizuRyu/nota/pull/95",
+      "state": "MERGED",
+      "turnState": "done",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2026-12-31T17:31:53Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "lastHumanComment": null,
+      "issues": []
+    },
     {
       "number": 92,
       "title": "Take Atomaton v0.45.54 onto this tree",
