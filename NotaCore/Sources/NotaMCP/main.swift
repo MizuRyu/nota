@@ -237,22 +237,25 @@ private final class ExportReader {
         return num
     }
 
-    /// 1 件多く取得して、次のページの有無を判定する
-    private func page(_ sql: String, _ bindings: [Binding], args: [String: Any],
+    /// 1 件多く取得して、次のページの有無を判定する。args が nil の CLI は同じ索引から全件取得する
+    private func page(_ sql: String, _ bindings: [Binding], args: [String: Any]?,
                       precondition: ((OpaquePointer) throws -> Void)? = nil,
                       item: @escaping (OpaquePointer) -> [String: Any]?) throws -> [String: Any] {
-        let limit = try clampLimit(args["limit"])
-        let offset = try clampOffset(args["offset"])
+        let limit = try args.map { try clampLimit($0["limit"]) }
+        let offset = try clampOffset(args?["offset"])
         return try withIndex { db, exportedAt, _ in
             try precondition?(db)
             var items: [[String: Any]] = []
-            try query(db, sql + " LIMIT ? OFFSET ?", bindings + [.integer(limit + 1), .integer(offset)]) { stmt in
+            let count = limit.map { $0 + 1 } ?? -1
+            try query(db, sql + " LIMIT ? OFFSET ?", bindings + [.integer(count), .integer(offset)]) { stmt in
                 if let value = item(stmt) { items.append(value) }
             }
-            let hasMore = items.count > limit
-            if hasMore { items.removeLast() }
-            // 行が返るのは offset が行数より小さい場合だけなので、加算は桁あふれしない
-            let nextOffset: Any = hasMore ? offset + limit : NSNull()
+            var nextOffset: Any = NSNull()
+            if let limit, items.count > limit {
+                items.removeLast()
+                // 行が返るのは offset が行数より小さい場合だけなので、加算は桁あふれしない
+                nextOffset = offset + limit
+            }
             return ["items": items, "next_offset": nextOffset, "exported_at": exportedAt]
         }
     }
@@ -292,7 +295,7 @@ private final class ExportReader {
                         args: args, item: summary)
     }
 
-    func listTodos(args: [String: Any]) throws -> [String: Any] {
+    func listTodos(args: [String: Any]?) throws -> [String: Any] {
         try page("""
             SELECT id, body, created, revision, agent_status FROM note
             WHERE folder = ? AND (agent_status IS NULL OR agent_status != 'done')
@@ -774,7 +777,7 @@ private enum AppSocket {
     private static let unavailable = MCPErrorPayload(
         code: "APP_UNAVAILABLE", message: "Nota アプリが起動していません。アプリを起動してから同じ入力と request_id で再試行してください。",
         retryable: true)
-    private static let outcomeUnknown = MCPErrorPayload(
+    static let outcomeUnknown = MCPErrorPayload(
         code: "OUTCOME_UNKNOWN", message: "アプリからの応答を受け取れませんでした。同じ入力と request_id で再試行してください。",
         retryable: true)
 
@@ -1004,9 +1007,47 @@ private func setStatus(_ arguments: ArraySlice<String>) throws {
     writeLine(try AppSocket.call(tool: "nota_set_status", arguments: fields))
 }
 
-if CommandLine.arguments.dropFirst().first == "set-status" {
+private func todo(_ arguments: ArraySlice<String>) throws {
+    let usage = MCPErrorPayload(code: "INVALID_ARGUMENT", message:
+        "nota-mcp todo list | add <1 行の題名> [--description <説明>] | done <note-id>", retryable: false)
+    var args = arguments.makeIterator()
+    let result: [String: Any]
+    switch args.next() {
+    case "list":
+        guard args.next() == nil else { throw usage }
+        writeLine(try ExportReader().listTodos(args: nil))
+        return
+    case "add":
+        guard let title = args.next(), !title.hasPrefix("--"), !title.contains(where: \.isNewline),
+              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw usage }
+        var text = title
+        if let option = args.next() {
+            guard option == "--description", let description = args.next(), args.next() == nil else { throw usage }
+            text += "\n" + description
+        }
+        result = try AppSocket.call(tool: "nota_create_note", arguments: [
+            "request_id": UUID().uuidString.lowercased(), "folder": Note.todoFolder, "text": text,
+        ])
+    case "done":
+        guard let rawID = args.next(), let id = NoteID(rawID.lowercased()), args.next() == nil else { throw usage }
+        result = try AppSocket.call(tool: "nota_complete_todo", arguments: [
+            "request_id": UUID().uuidString.lowercased(), "id": id.description,
+        ])
+    default:
+        throw usage
+    }
+    guard let id = result["id"] as? String, NoteID(id) != nil else { throw AppSocket.outcomeUnknown }
+    writeLine(["id": id])
+}
+
+if let command = CommandLine.arguments.dropFirst().first, command == "set-status" || command == "todo" {
     do {
-        try setStatus(CommandLine.arguments.dropFirst(2))
+        let arguments = CommandLine.arguments.dropFirst(2)
+        if command == "todo" {
+            try todo(arguments)
+        } else {
+            try setStatus(arguments)
+        }
         exit(0)
     } catch {
         let failure = error as? MCPErrorPayload ?? MCPErrorPayload(code: "STORE_ERROR", message: error.localizedDescription, retryable: false)

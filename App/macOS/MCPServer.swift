@@ -220,6 +220,8 @@ enum MCPRequest {
             .update(id: try arguments.id(), baseRevision: try arguments.baseRevision(), text: try arguments.string("text"))
         case "nota_append_note":
             .append(id: try arguments.id(), baseRevision: try arguments.baseRevision(), text: try arguments.string("text"))
+        case "nota_complete_todo":
+            .completeTodo(id: try arguments.id())
         case "nota_set_status":
             .setStatus(id: try arguments.id(), baseRevision: try arguments.optionalBaseRevision(),
                        status: try arguments.status(), link: try arguments.nullableString("link"),
@@ -237,6 +239,7 @@ enum MCPRequest {
             "nota_create_note": (["request_id", "text", "is_pinned", "folder", "agent_flag"], ["request_id", "text"]),
             "nota_update_note": (["request_id", "id", "base_revision", "text"], ["request_id", "id", "base_revision", "text"]),
             "nota_append_note": (["request_id", "id", "base_revision", "text"], ["request_id", "id", "base_revision", "text"]),
+            "nota_complete_todo": (["request_id", "id"], ["request_id", "id"]),
             "nota_set_status": (["request_id", "id", "base_revision", "status", "link", "log", "append_log"],
                                 ["request_id", "id"]),
             "nota_set_metadata": (["request_id", "id", "base_revision", "is_pinned", "folder", "agent_flag"],

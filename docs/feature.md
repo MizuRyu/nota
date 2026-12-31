@@ -51,5 +51,6 @@ Nota が提供する macOS・iOS アプリおよびコア層の機能一覧で�
 | iCloud 同期 | `CKSyncEngine` による本文・添付・メタデータの双方向同期と、`NSUbiquitousKeyValueStore` によるアプリ設定同期。版不一致時は複製で衝突保護 | macOS / iOS |
 | 自動エクスポート | 保存から 2 秒後に `~/.local/share/nota/export` へ Markdown（YAML front matter 付き）と SQLite FTS5 索引（`index.sqlite`）を出力 | macOS |
 | MCP で ToDo を管理 | `nota_list_todos` で未完了分を取得。`nota_create_note` の `folder: "ToDo"` で追加し、`nota_set_status` の `status: "done"` で完了 | macOS |
+| [ToDo 専用 CLI](design/mcp.md#todo-専用-cli) | `nota-mcp todo list` で書き出し済みの未完了分を全件取得。`nota-mcp todo add <題名> [--description <説明>]` で追加、`nota-mcp todo done <id>` で完了。追加・完了には Nota の起動と「MCP 書き込みを許可」が必要 | macOS |
 | 秘密の伏せ字 | 秘密らしい文字列を、書き出しと MCP の応答でだけ `⟦secret:N⟧`（N は本文で現れた順の 1 始まり）に自動で伏せる。画面は平文のまま。MCP で書き戻すと元の値に戻り、伏せ字を消すとその値を削除する。版が一致しない更新、存在しない N、`nota_create_note` の伏せ字は拒否。常に有効でメモ単位の解除は無い | macOS |
 | MCP 設定画面 | 「MCP 書き込みを許可」トグル、バイナリ配置確認、手動書き出し、Claude Code / Codex / Gemini CLI / OpenCode 向け接続スニペットおよび接続プロンプトのコピー | macOS |
