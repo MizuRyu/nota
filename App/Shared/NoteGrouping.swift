@@ -18,6 +18,45 @@ struct NoteSection: Identifiable, Equatable, Sendable {
     let notes: [Note]
 }
 
+enum SidebarNavigationDirection: Equatable, Sendable {
+    case up
+    case down
+}
+
+/// サイドバーに表示されているメモを表示順（折りたたまれたセクションを除く）に並べる
+func visibleNotes(in sections: [NoteSection], collapsedSectionIDs: Set<String> = []) -> [Note] {
+    sections.flatMap { section in
+        collapsedSectionIDs.contains(section.id) ? [] : section.notes
+    }
+}
+
+/// サイドバーの上下キー移動で次に選択すべきメモの ID を返す。
+/// 先頭・末尾の境界にいる場合や表示中のメモが無い場合は nil を返す。
+func nextSelectedNoteID(
+    current: NoteID?,
+    in sections: [NoteSection],
+    collapsedSectionIDs: Set<String> = [],
+    direction: SidebarNavigationDirection,
+    fromTopAnchor: Bool = false
+) -> NoteID? {
+    let notes = visibleNotes(in: sections, collapsedSectionIDs: collapsedSectionIDs)
+    guard !notes.isEmpty else { return nil }
+    guard let current, let index = notes.firstIndex(where: { $0.id == current }) else {
+        switch direction {
+        case .down:
+            return notes.first?.id
+        case .up:
+            return fromTopAnchor ? nil : notes.last?.id
+        }
+    }
+    switch direction {
+    case .up:
+        return index > 0 ? notes[index - 1].id : nil
+    case .down:
+        return index + 1 < notes.count ? notes[index + 1].id : nil
+    }
+}
+
 /// 一覧のメモを更新日時の期間ごと（今日・昨日・過去 7 日間・過去 30 日間・年月）に分ける
 func groupNotes(_ notes: [Note], folder filter: FolderFilter = .all, now: Date = .now, calendar: Calendar = .current) -> [NoteSection] {
     let startOfToday = calendar.startOfDay(for: now)

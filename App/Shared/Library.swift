@@ -37,6 +37,8 @@ final class Library {
     var failure: String?
     /// エディタ本文にフォーカスが入っているか（macOS サイドバーの選択色切替に使用）
     var isEditorFocused = false
+    /// 本文画像のプレビューを重ねて表示しているか（macOS サイドバーのキー移動を抑止するために使用）
+    var isPreviewingImage = false
     /// iCloud のアカウントが最初に同期したアカウントと異なるため、同期を停止している
     var accountMismatch = false
 

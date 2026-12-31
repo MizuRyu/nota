@@ -38,6 +38,7 @@ private struct LibraryView: View {
     @Bindable var library: Library
     var settings: AppSettings
     @State private var showingSettings = false
+    @State private var pinnedExpanded = true
     @FocusState private var searching: Bool
 
     var body: some View {
@@ -61,7 +62,8 @@ private struct LibraryView: View {
                     .padding(.bottom, 4)
                     .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
                 }
-                NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
+                NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat,
+                             pinnedExpanded: $pinnedExpanded)
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(.compact)
