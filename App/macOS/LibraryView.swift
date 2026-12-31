@@ -22,6 +22,7 @@ struct LibraryView: View {
     var settings: AppSettings
     @AppStorage("nota.sidebarWidth") private var sidebarWidth: Double = 260
     @State private var showsSidebar = true
+    @State private var pinnedExpanded = true
     @State private var dragStartWidth: Double?
     @FocusState private var searching: Bool
     @State private var searchRequest = 0
@@ -51,13 +52,35 @@ struct LibraryView: View {
 
                     Divider()
 
-                    List {
-                        NoteSections(library: library, sections: sections, dateFormat: settings.dateFormat)
-                    }
-                    .listStyle(.sidebar)
-                    .scrollContentBackground(.hidden)
-                    .onDeleteCommand {
-                        if let id = library.selection { library.delete(id) }
+                    ScrollViewReader { proxy in
+                        List {
+                            NoteSections(
+                                library: library,
+                                sections: sections,
+                                dateFormat: settings.dateFormat,
+                                pinnedExpanded: $pinnedExpanded,
+                                onSelect: { searching = false }
+                            )
+                        }
+                        .listStyle(.sidebar)
+                        .scrollContentBackground(.hidden)
+                        .background(
+                            SidebarKeyMonitor(
+                                isEnabled: {
+                                    showsSidebar && !searching && !library.isEditorFocused && !library.isPreviewingImage
+                                },
+                                onMove: { direction in
+                                    moveSelection(direction, scrollProxy: proxy)
+                                }
+                            )
+                        )
+                        .onChange(of: library.selection) { _, selectedID in
+                            guard let selectedID else { return }
+                            proxy.scrollTo(selectedID)
+                        }
+                        .onDeleteCommand {
+                            if let id = library.selection { library.delete(id) }
+                        }
                     }
                 }
                 .background(Color(nsColor: .textBackgroundColor))
@@ -116,6 +139,132 @@ struct LibraryView: View {
             quickCommandRequest += 1
         }, library: library))
         .failureAlert(library)
+    }
+
+    private func moveSelection(_ direction: SidebarNavigationDirection, scrollProxy: ScrollViewProxy) {
+        let collapsed: Set<String> = pinnedExpanded ? [] : ["pinned"]
+        guard let nextID = nextSelectedNoteID(
+            current: library.selection,
+            in: library.sections,
+            collapsedSectionIDs: collapsed,
+            direction: direction,
+            fromTopAnchor: library.showsTodos
+        ) else { return }
+        library.selection = nextID
+        library.isEditorFocused = false
+        scrollProxy.scrollTo(nextID)
+    }
+}
+
+/// サイドバーの List に紐づけ、テキスト入力中でない場合だけ ↑ / ↓ キーをサイドバーのノート移動へ渡す。
+/// List に selection バインディングを持たせず独自選択描画を維持しているため、AppKit のローカルモニタで安全に捕捉する。
+struct SidebarKeyMonitor: NSViewRepresentable {
+    let isEnabled: () -> Bool
+    let onMove: (SidebarNavigationDirection) -> Void
+
+    func makeNSView(context: Context) -> MonitorNSView {
+        let view = MonitorNSView()
+        view.isEnabled = isEnabled
+        view.onMove = onMove
+        return view
+    }
+
+    func updateNSView(_ nsView: MonitorNSView, context: Context) {
+        nsView.isEnabled = isEnabled
+        nsView.onMove = onMove
+    }
+
+    static func dismantleNSView(_ nsView: MonitorNSView, coordinator: ()) {
+        nsView.uninstallMonitor()
+    }
+
+    final class MonitorNSView: NSView {
+        var isEnabled: () -> Bool = { false }
+        var onMove: (SidebarNavigationDirection) -> Void = { _ in }
+        nonisolated(unsafe) private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            uninstallMonitor()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self else { return event }
+                return self.handleKeyDown(event) ? nil : event
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { uninstallMonitor() }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+
+        func uninstallMonitor() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        func handleKeyDown(_ event: NSEvent) -> Bool {
+            guard event.type == .keyDown,
+                  let window,
+                  event.window === window,
+                  window.attachedSheet == nil,
+                  NSApp.modalWindow == nil,
+                  isEnabled()
+            else { return false }
+            if let mode = RunLoop.current.currentMode, mode != .default {
+                return false
+            }
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard modifiers.isEmpty else { return false }
+            guard let direction = Self.direction(for: event) else { return false }
+            guard canIntercept(firstResponder: window.firstResponder, in: window) else { return false }
+            onMove(direction)
+            return true
+        }
+
+        private static func direction(for event: NSEvent) -> SidebarNavigationDirection? {
+            if event.keyCode == 126 || event.specialKey == .upArrow {
+                return .up
+            }
+            if event.keyCode == 125 || event.specialKey == .downArrow {
+                return .down
+            }
+            return nil
+        }
+
+        private func canIntercept(firstResponder: NSResponder?, in window: NSWindow) -> Bool {
+            guard let firstResponder else { return true }
+            if firstResponder === window || firstResponder === window.contentView {
+                return true
+            }
+            if isTextInputResponder(firstResponder) {
+                return false
+            }
+            guard let view = firstResponder as? NSView else { return false }
+            var ancestor: NSView? = view
+            while let current = ancestor {
+                if isTextInputResponder(current) { return false }
+                ancestor = current.superview
+            }
+            let sidebarRect = convert(bounds, to: nil)
+            guard !sidebarRect.isEmpty else { return false }
+            let responderRect = view.convert(view.bounds, to: nil)
+            return responderRect.intersects(sidebarRect)
+        }
+
+        private func isTextInputResponder(_ responder: NSResponder) -> Bool {
+            responder is NSText || responder is NSTextField || responder is NSSearchField || responder is NSComboBox
+        }
     }
 }
 

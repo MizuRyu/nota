@@ -47,11 +47,19 @@ struct NoteSections: View {
     let library: Library
     let sections: [NoteSection]
     let dateFormat: DateDisplayFormat
-    @State private var expanded = true
+    @Binding var pinnedExpanded: Bool
+    var onSelect: () -> Void = {}
     @State private var moving: Note?
 
     var body: some View {
-        Button(action: library.showTodos) {
+        Button {
+            library.showTodos()
+            #if os(macOS)
+            library.isEditorFocused = false
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            #endif
+            onSelect()
+        } label: {
             HStack {
                 Image(systemName: "checklist").foregroundStyle(Color.notaAmber)
                 Text("ToDo").font(.headline)
@@ -71,9 +79,10 @@ struct NoteSections: View {
         #endif
         ForEach(sections) { section in
             Section {
-                if section.id != "pinned" || expanded {
+                if section.id != "pinned" || pinnedExpanded {
                     ForEach(section.notes) { note in
                         row(note)
+                            .id(note.id)
                             .draggable(NoteReference.copyText(for: note))
                             .contextMenu {
                                 copyReference(note)
@@ -95,7 +104,7 @@ struct NoteSections: View {
                 }
             } header: {
                 if section.id == "pinned" {
-                    Button { expanded.toggle() } label: {
+                    Button { pinnedExpanded.toggle() } label: {
                         HStack {
                             Text(section.title)
                                 #if os(iOS)
@@ -108,7 +117,7 @@ struct NoteSections: View {
                                 .background(LayoutProbe(.title))
                                 #endif
                             Spacer()
-                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            Image(systemName: pinnedExpanded ? "chevron.down" : "chevron.right")
                                 .font(.subheadline.weight(.semibold))
                                 #if NOTA_UI_TESTS
                                 .background(LayoutProbe(.chevron))
@@ -129,7 +138,7 @@ struct NoteSections: View {
                     .background(LayoutProbe(.button))
                     #endif
                     .textCase(nil)
-                    .accessibilityValue(expanded ? "展開中" : "折りたたみ中")
+                    .accessibilityValue(pinnedExpanded ? "展開中" : "折りたたみ中")
                 } else {
                     Text(section.title)
                         #if os(iOS)
@@ -178,6 +187,7 @@ struct NoteSections: View {
             library.selection = note.id
             library.isEditorFocused = false
             NSApp.keyWindow?.makeFirstResponder(nil)
+            onSelect()
         }
         .accessibilityAddTraits(.isButton)
         .listRowBackground(Color.clear)

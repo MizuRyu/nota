@@ -22,6 +22,12 @@ struct NoteText: View {
                     ImagePreviewOverlay(image: previewImage) { self.previewImage = nil }
                 }
             }
+            .onChange(of: previewImage != nil) { _, shown in
+                library.isPreviewingImage = shown
+            }
+            .onDisappear {
+                library.isPreviewingImage = false
+            }
     }
 }
 
