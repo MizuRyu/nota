@@ -279,11 +279,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -419,11 +421,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -559,11 +563,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -699,11 +705,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -839,11 +847,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"

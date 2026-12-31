@@ -190,7 +190,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.pr_head }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Checkout the delivery machinery from the default branch
         uses: actions/checkout@v4
@@ -239,6 +239,15 @@ jobs:
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
         if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
+      - name: Fetch the history the secret scan reads
+        continue-on-error: true
+        shell: bash
+        env:
+          ATOMATON_FETCH_TOKEN: ${{ github.token }}
+          ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          bun --config=/dev/null --no-env-file run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/scan-secrets.ts" --fetch-only
+        if: github.event.repository.private
       - name: Plan the environment extras
         id: environment-extras
         shell: bash
@@ -265,11 +274,13 @@ jobs:
           ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
           ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -408,11 +419,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -457,7 +470,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.pr_head }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Checkout the delivery machinery from the default branch
         uses: actions/checkout@v4
@@ -506,6 +519,15 @@ jobs:
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
         if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
+      - name: Fetch the history the secret scan reads
+        continue-on-error: true
+        shell: bash
+        env:
+          ATOMATON_FETCH_TOKEN: ${{ github.token }}
+          ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          bun --config=/dev/null --no-env-file run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/scan-secrets.ts" --fetch-only
+        if: github.event.repository.private
       - name: Plan the environment extras
         id: environment-extras
         shell: bash
@@ -532,11 +554,13 @@ jobs:
           ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
           ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -677,11 +701,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -726,7 +752,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.pr_head }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Checkout the delivery machinery from the default branch
         uses: actions/checkout@v4
@@ -775,6 +801,15 @@ jobs:
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
         if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
+      - name: Fetch the history the secret scan reads
+        continue-on-error: true
+        shell: bash
+        env:
+          ATOMATON_FETCH_TOKEN: ${{ github.token }}
+          ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          bun --config=/dev/null --no-env-file run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/scan-secrets.ts" --fetch-only
+        if: github.event.repository.private
       - name: Plan the environment extras
         id: environment-extras
         shell: bash
@@ -801,11 +836,13 @@ jobs:
           ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
           ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -946,11 +983,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -995,7 +1034,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.pr_head }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Checkout the delivery machinery from the default branch
         uses: actions/checkout@v4
@@ -1044,6 +1083,15 @@ jobs:
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
         if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
+      - name: Fetch the history the secret scan reads
+        continue-on-error: true
+        shell: bash
+        env:
+          ATOMATON_FETCH_TOKEN: ${{ github.token }}
+          ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          bun --config=/dev/null --no-env-file run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/scan-secrets.ts" --fetch-only
+        if: github.event.repository.private
       - name: Plan the environment extras
         id: environment-extras
         shell: bash
@@ -1070,11 +1118,13 @@ jobs:
           ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
           ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -1215,11 +1265,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -1264,7 +1316,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.pr_head }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
       - name: Checkout the delivery machinery from the default branch
         uses: actions/checkout@v4
@@ -1313,6 +1365,15 @@ jobs:
           key: ${{ steps.bun-cache-key.outputs.key }}
         uses: actions/cache/save@v4
         if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
+      - name: Fetch the history the secret scan reads
+        continue-on-error: true
+        shell: bash
+        env:
+          ATOMATON_FETCH_TOKEN: ${{ github.token }}
+          ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          bun --config=/dev/null --no-env-file run "${ATOMATON_MACHINERY_ROOT:?the machinery checkout step has not run}/.github/atomaton-runtime/scripts/scan-secrets.ts" --fetch-only
+        if: github.event.repository.private
       - name: Plan the environment extras
         id: environment-extras
         shell: bash
@@ -1339,11 +1400,13 @@ jobs:
           ATOMATON_COMMANDS: ${{ toJSON(matrix.commands) }}
           ATOMATON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -1484,11 +1547,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
