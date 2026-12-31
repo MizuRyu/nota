@@ -298,7 +298,7 @@ private final class ExportReader {
     func listTodos(args: [String: Any]?) throws -> [String: Any] {
         try page("""
             SELECT id, body, created, revision, agent_status FROM note
-            WHERE folder = ? AND (agent_status IS NULL OR agent_status != 'done')
+            WHERE folder = ? AND conflict_of IS NULL AND (agent_status IS NULL OR agent_status != 'done')
             ORDER BY created DESC, id ASC
             """, [.text(Note.todoFolder)], args: args) { stmt in
             let fields = Note.todoFields(in: text(stmt, 1) ?? "")
@@ -420,7 +420,7 @@ private final class ExportReader {
         let flag = specificFlag != nil ? "agent_flag = ?" : "agent_flag IS NOT NULL"
         return try page("""
                         SELECT \(summaryColumns) FROM note
-                        WHERE \(flag) AND (agent_status IS NULL OR agent_status != 'done')
+                        WHERE \(flag) AND conflict_of IS NULL AND (agent_status IS NULL OR agent_status != 'done')
                         ORDER BY modified DESC, id ASC
                         """,
                         specificFlag.map { [.text($0)] } ?? [], args: args, item: summary)
@@ -544,7 +544,7 @@ private let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "nota_list_todos",
-        "description": "未完了の ToDo を起票日の新しい順に取得する。題名は本文の 1 行目、説明は 2 行目以降。",
+        "description": "未完了の ToDo を起票日の新しい順に取得する（衝突の複製は既定除外）。題名は本文の 1 行目、説明は 2 行目以降。",
         "inputSchema": [
             "type": "object",
             "additionalProperties": false,
@@ -613,7 +613,7 @@ private let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "nota_list_agent_queue",
-        "description": "オートメーションラベル（agent_flag）が付いたメモのうち、対応状況が done 以外のメモと未設定のメモを取得する。",
+        "description": "オートメーションラベル（agent_flag）が付いたメモのうち、衝突の複製を除いた未完了（対応状況が done 以外または未設定）のメモを取得する。",
         "inputSchema": [
             "type": "object",
             "additionalProperties": false,

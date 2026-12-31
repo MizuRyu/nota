@@ -249,6 +249,52 @@ struct MCPReaderTests {
         }
     }
 
+    @Test func conflictCopiesAreExcludedFromAgentQueueAndTodosUntilCleared() async throws {
+        let store = try workspace.open()
+        let original = NoteID()
+        let todoOriginal = NoteID()
+        _ = try await store.save(text("元タスク"), for: original, basedOn: nil)
+        try await store.updateMetadata(for: original, agentFlag: .some("label1"))
+        _ = try await store.save(text("買う物"), for: todoOriginal, basedOn: nil, initialFolder: Note.todoFolder)
+
+        let queueCopyRev = RevisionID()
+        let queueCopy = Note(
+            id: conflictCopyID(of: original, localRevision: queueCopyRev),
+            body: text("衝突側のタスク"), revision: queueCopyRev, createdAt: .now, modifiedAt: .now,
+            conflict: ConflictOrigin(originalID: original, baseRevision: nil, serverRevision: RevisionID(), localRevision: queueCopyRev),
+            agentFlag: "label1"
+        )
+        let todoCopyRev = RevisionID()
+        let todoCopy = Note(
+            id: conflictCopyID(of: todoOriginal, localRevision: todoCopyRev),
+            body: text("衝突側の買う物"), revision: todoCopyRev, createdAt: .now, modifiedAt: .now,
+            conflict: ConflictOrigin(originalID: todoOriginal, baseRevision: nil, serverRevision: RevisionID(), localRevision: todoCopyRev),
+            folder: Note.todoFolder
+        )
+        _ = try await store.applyServer(queueCopy, systemFields: Data("sf".utf8))
+        _ = try await store.applyServer(todoCopy, systemFields: Data("sf".utf8))
+        _ = try await workspace.export(from: store)
+
+        let allNotes = try #require(try content(call("nota_list_notes", [:]))["items"] as? [[String: Any]])
+        #expect(Set(allNotes.compactMap { $0["id"] as? String }) == [original.description, todoOriginal.description, queueCopy.id.description, todoCopy.id.description])
+
+        // nota_list_agent_queue と nota_list_todos は衝突複製を既定除外する
+        for args in [[:], ["agent_flag": "label1"]] {
+            let queue = try #require(try content(call("nota_list_agent_queue", args))["items"] as? [[String: Any]])
+            #expect(queue.compactMap { $0["id"] as? String } == [original.description])
+        }
+        let todos = try #require(try content(call("nota_list_todos", [:]))["items"] as? [[String: Any]])
+        #expect(todos.compactMap { $0["id"] as? String } == [todoOriginal.description])
+
+        _ = try await store.clearConflict(for: queueCopy.id)
+        _ = try await store.clearConflict(for: todoCopy.id)
+        _ = try await workspace.export(from: store)
+        let queueAfter = try #require(try content(call("nota_list_agent_queue", [:]))["items"] as? [[String: Any]])
+        #expect(Set(queueAfter.compactMap { $0["id"] as? String }) == [original.description, queueCopy.id.description])
+        let todosAfter = try #require(try content(call("nota_list_todos", [:]))["items"] as? [[String: Any]])
+        #expect(Set(todosAfter.compactMap { $0["id"] as? String }) == [todoOriginal.description, todoCopy.id.description])
+    }
+
     /// 1 ページ目と 2 ページ目の間に書き出しを変える操作
     enum ChangeBetweenPages: CaseIterable, Sendable {
         case none, updateUnread, insert, deleteRead, processQueue
