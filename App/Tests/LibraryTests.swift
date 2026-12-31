@@ -512,6 +512,68 @@ struct LibraryTests {
         #expect(NoteReference.copyText(for: empty) == "Nota のメモ「新規メモ」(id: \(id), uri: nota://notes/\(id))")
     }
 
+    @Test func startupPrunesIdenticalConflictCopiesAndResolutionActionsSync() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory)
+        let originalID = NoteID()
+        _ = try await store.save(Body([.text("共通本文")]), for: originalID, basedOn: nil)
+        let original = try #require(try await store.note(originalID))
+
+        let identicalRev = RevisionID()
+        let identicalCopy = Note(
+            id: conflictCopyID(of: originalID, localRevision: identicalRev),
+            body: Body([.text("共通本文")]), revision: identicalRev, createdAt: original.createdAt, modifiedAt: original.modifiedAt,
+            conflict: ConflictOrigin(originalID: originalID, baseRevision: nil, serverRevision: original.revision, localRevision: identicalRev),
+            agentLog: "複製にだけ残ったログ"
+        )
+        let diffRev = RevisionID()
+        let diffCopy = Note(
+            id: conflictCopyID(of: originalID, localRevision: diffRev),
+            body: Body([.text("異なる本文")]), revision: diffRev, createdAt: original.createdAt, modifiedAt: original.modifiedAt,
+            conflict: ConflictOrigin(originalID: originalID, baseRevision: nil, serverRevision: original.revision, localRevision: diffRev)
+        )
+        _ = try await store.applyServer(identicalCopy, systemFields: Data("sf1".utf8))
+        _ = try await store.applyServer(diffCopy, systemFields: Data("sf2".utf8))
+
+        let library = Library(store: store)
+        for _ in 0..<20 where library.notes.count != 2 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(Set(library.notes.map(\.id)) == [originalID, diffCopy.id])
+        #expect(try await store.note(identicalCopy.id)?.deletedAt != nil)
+        #expect(try await store.note(originalID)?.agentLog == "複製にだけ残ったログ")
+
+        library.clearConflict(for: diffCopy.id)
+        await library.written()
+        #expect(try await store.note(diffCopy.id)?.conflict == nil)
+
+        let secondRev = RevisionID()
+        let secondCopy = Note(
+            id: conflictCopyID(of: originalID, localRevision: secondRev),
+            body: Body([.text("消す複製")]), revision: secondRev, createdAt: original.createdAt, modifiedAt: original.modifiedAt,
+            conflict: ConflictOrigin(originalID: originalID, baseRevision: nil, serverRevision: original.revision, localRevision: secondRev),
+            agentLog: "統合されるログ"
+        )
+        _ = try await store.applyServer(secondCopy, systemFields: Data("sf3".utf8))
+        library.selection = secondCopy.id
+        library.deleteConflictCopy(secondCopy.id, openOriginal: originalID)
+        await library.written()
+        #expect(library.selection == originalID)
+        #expect(try await store.note(secondCopy.id)?.deletedAt != nil)
+        #expect(try await store.note(originalID)?.agentLog == mergeAgentLog("複製にだけ残ったログ", "統合されるログ"))
+    }
+
+    @Test func conflictDiffComputesLineChangesForTextLinksAndImages() {
+        let img = AttachmentID(contentOf: SampleNote.image)
+        let original = Body([.text("共通行\n原本だけの行\n末尾")])
+        let copy = Body([.text("共通行\n複製だけの行\n"), .image(img), .text("\n末尾")])
+        let lines = ConflictDiff.lines(original: original, copy: copy)
+        #expect(lines.map(\.kind) == [.unchanged, .removed, .added, .added, .unchanged])
+        #expect(lines[1].text == "原本だけの行")
+        #expect(lines[2].text == "複製だけの行")
+        #expect(lines[3].text.hasPrefix("[画像: "))
+    }
+
     /// 保存の層の実行を止める。戻り値を呼ぶと再開し、停止の終了を待つ
     private func hold(_ store: NoteStore) async -> () async -> Void {
         let (started, signal) = AsyncStream<Void>.makeStream()

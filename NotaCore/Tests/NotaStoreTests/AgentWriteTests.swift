@@ -295,19 +295,19 @@ struct AgentWriteTests {
         #expect(try await store.note(id)?.revision == result.revision)
     }
 
-    @Test func metadataOnlyChangeIsNotLostWhenTheServerHasTheSameBody() async throws {
+    @Test func metadataOnlyChangeMergesDeterministicallyWithoutCreatingConflictCopy() async throws {
         let store = try workspace.open()
         let created = try await create("同じ本文", in: store, agentFlag: "label1")
         let accepted = try await acceptSend(of: created.id, in: store)
-        _ = try await store.perform(.setMetadata(id: created.id, baseRevision: accepted.revision, isPinned: nil, folder: nil,
-                                                 agentFlag: .some(nil)), requestID: UUID())
+        // ローカルはピン留めを追加し、サーバーは別ラベルへ更新（同じ本文・直交するメタデータ変更）
+        _ = try await store.perform(.setMetadata(id: created.id, baseRevision: accepted.revision, isPinned: true, folder: nil,
+                                                 agentFlag: nil), requestID: UUID())
         let server = Note(id: accepted.id, body: accepted.body, revision: RevisionID(), createdAt: accepted.createdAt,
-                          modifiedAt: accepted.modifiedAt, agentFlag: "label2")
-        guard case .keptBoth(let copy) = try await store.applyServer(server, systemFields: systemFields) else {
-            Issue.record("メタデータの変更が失われる")
-            return
-        }
-        #expect(try await store.note(copy)?.agentFlag == nil)
+                          modifiedAt: accepted.modifiedAt, isPinned: false, agentFlag: "label2")
+        #expect(try await store.applyServer(server, systemFields: systemFields) == .merged)
+        #expect(try await store.notes().count == 1)
+        let merged = try await savedNote(created.id, in: store)
+        #expect(merged.isPinned == true && merged.agentFlag == "label2")
     }
 
     // 作り物のトークン。秘密検出に掛からないよう、実行時に連結して組み立てる

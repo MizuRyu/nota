@@ -69,16 +69,30 @@ public struct Attachment: Equatable, Sendable, Identifiable {
     public let typeIdentifier: String       // UTType の識別子
 }
 public enum SyncItem: Hashable, Sendable { case note(NoteID), attachment(AttachmentID) }
+public struct NoteSnapshot: Equatable, Sendable {
+    public let body: Body
+    public let isPinned: Bool
+    public let folder: String?
+    public let agentFlag: String?
+    public let agentStatus: AgentStatus?
+    public let sessionLink: String?
+    public let agentLog: String?
+    public let parentID: NoteID?
+    public let conflict: ConflictOrigin?
+    public init(of note: Note)
+}
 public struct LocalState: Sendable {
     public let note: Note
     public let hasPendingChange: Bool
     public let baseRevision: RevisionID?
+    public let base: NoteSnapshot?
     public let sentRevisions: Set<RevisionID>
 }
 public enum Resolution: Equatable, Sendable {
-    case takeServer, keepLocal, keepBoth(copy: Note)
+    case takeServer, keepLocal, merge(Note), keepBoth(copy: Note)
 }
-public func resolve(local: LocalState?, server: Note) -> Resolution
+public func resolve(local: LocalState?, server: Note, mergedRevision: RevisionID = RevisionID()) -> Resolution
+public func mergeAgentLog(_ a: String?, _ b: String?) -> String?
 public func conflictCopyID(of original: NoteID, localRevision: RevisionID) -> NoteID
 
 // ---- NotaStore ----
@@ -86,7 +100,11 @@ public enum Outgoing: Sendable {
     case note(Note, systemFields: Data?)
     case attachment(Attachment, file: URL, systemFields: Data?)
 }
-public enum Applied: Equatable, Sendable { case tookServer, keptLocal, keptBoth(copy: NoteID) }
+public enum Applied: Equatable, Sendable { case tookServer, keptLocal, merged, keptBoth(copy: NoteID) }
+public struct PrunedConflictCopy: Equatable, Sendable {
+    public let copyID: NoteID
+    public let originalID: NoteID
+}
 public enum StoreError: Error {
     case newerSchema(found: Int), bodyTooLarge, attachmentHashMismatch, attachmentFileMissing
     case sqlite(code: Int32, message: String)
@@ -97,6 +115,9 @@ public actor NoteStore {
     // 編集と表示
     public func save(_ body: Body, for id: NoteID, basedOn revision: RevisionID?, at date: Date = .now) throws -> Saved
     public func delete(_ id: NoteID, at date: Date = .now) throws
+    public func clearConflict(for id: NoteID, at date: Date = .now) throws -> (previous: RevisionID, note: Note)?
+    public func deleteConflictCopy(_ id: NoteID, at date: Date = .now) throws
+    public func pruneIdenticalConflictCopies(excluding protectedIDs: Set<NoteID> = [], at date: Date = .now) throws -> [PrunedConflictCopy]
     public func note(_ id: NoteID) throws -> Note?
     public func notes(matching query: String = "") throws -> [Note]
     public func importAttachment(_ data: Data, typeIdentifier: String) throws -> Attachment
@@ -209,7 +230,8 @@ CREATE TABLE sync_record (                -- メモと添付の両方。行は n
   pending         INTEGER NOT NULL,       -- 1 は未送信の保存がある。メモだけ。添付は参照から求める
   unreadable      INTEGER NOT NULL DEFAULT 0, -- 1 は、このビルドが読めない版をサーバーが保持している
   system_fields   BLOB,                   -- 最後に受理された record。NULL は未受理
-  server_revision TEXT                    -- 最後に受理されたサーバーの版。メモだけ
+  server_revision TEXT,                   -- 最後に受理されたサーバーの版。メモだけ
+  base_snapshot   TEXT                    -- 最後に受理されたサーバーの版の内容（JSON）。3-way マージ専用の端末内データ
 ) STRICT;
 CREATE TABLE sent_revision (              -- 送信を開始し、結果が未確定の版
   record_name TEXT NOT NULL, revision TEXT NOT NULL,
@@ -282,10 +304,24 @@ P5 が核を呼ぶ箇所は次の表で全部である。
 | 5 | サーバーの版が `baseRevision` と等しい | `keepLocal` | サーバーは分岐の元から変化していない |
 | 6 | サーバーの版が削除済みで、端末内の版が削除済みでない | `keepLocal` | 編集が削除より優先する |
 | 7 | 端末内の版が削除済み | `takeServer` | 編集が削除より優先する。両方が削除済みの場合は結果が同じ |
-| 8 | 両方の本文が等しい | `takeServer` | 失う内容が無い |
-| 9 | 上のどれでもない | `keepBoth` | 両方が分岐の元から別々に変更された |
+| 8 | 両方の本文が等しい、またはローカル `base` により片側だけの本文変更とメタデータ変更の直交性が確認できる | `takeServer`・`keepLocal`・`merge` のいずれか | 3-way 判定と可換・決定論的タイブレークでメタデータを統合し、複製を作らない。統合結果がサーバー版と内容一致すれば `takeServer`（`pending = 0`・新版発行なし）で収束し、端末版と一致すれば `keepLocal`、両側の変更を含めば `merge`（新版発行・`pending = 1`）とする |
+| 9 | 上のどれでもない（両側が本文を変更した、または `base` が不明で本文が異なる） | `keepBoth` | 本文の競合を安全に保護する |
 
-どの結果でも、`system_fields` と `server_revision` をサーバーの版に更新する。`takeServer` は本文、時刻、版をサーバーの値にして `pending = 0` にする。`keepLocal` は本文を変更せず `pending = 1` を維持し、次の送信でサーバーを上書きする。`sent_revision` は、`keepLocal` ではサーバーの版と一致した行だけを削除し、それ以外ではそのメモの全行を削除する。`keepLocal` で全行を削除すると、結果が未確定の送信が後から戻った時点で、他の端末の編集と誤認して複製を作成する。時刻は判定に使用しない。端末の時計の誤差で古い版が優先される事象を防止するためである。
+どの結果でも、`system_fields`、`server_revision`、`base_snapshot` をサーバーの版に更新する。`takeServer` は本文、時刻、版をサーバーの値にして `pending = 0` にする。`keepLocal` は本文を変更せず `pending = 1` を維持し、次の送信でサーバーを上書きする。`merge` は統合したメモを新しい版で書き込み `pending = 1` にして送信する。`sent_revision` は、`pending = 1` を維持する `keepLocal` と `merge` ではサーバーの版と一致した行だけを削除し、それ以外ではそのメモの全行を削除する。`keepLocal` や `merge` で全行を削除すると、結果が未確定の送信が後から戻った時点で、他の端末の編集と誤認して複製を作成する。時刻は判定に使用しない。端末の時計の誤差で古い版が優先される事象を防止するためである。
+
+規則 8 のメタデータ統合は、2 端末が互いに受信しても無限同期ピンポンが起きないよう、すべての項目で可換かつ決定論的とする。`base` がある項目は「片側だけ `base` から変化していれば変化側を採用」を優先し、両側が変更した場合と `base` が不明な場合は次のタイブレークに従う。
+
+| 項目 | 両側変更／`base` 不明時の決定論的規則 |
+|---|---|
+| `agentLog` | 行の重複を除去し、共通接頭辞を保ったうえで残余行を辞書順で並べて統合する（UTF-8 16,384 バイト上限超過時は先頭の古い行から落とす） |
+| `agentStatus` | 進行度優先（`done` > `needs_answer` > `working` > `investigating` > 未設定） |
+| `isPinned` | `true` 優先（論理和） |
+| `folder`・`agentFlag`・`sessionLink`・`parentID` | 非 nil 優先。両方非 nil なら文字列表現の辞書順最大 |
+| `conflict` | 独立化（`clearConflict`）は一方向操作のため、どちらかが `nil` なら `nil` |
+
+本文を変えない同期適用・マージ・メタデータ更新・`clearConflict` で進んだ版の連鎖はストア内で保持し、編集画面が直前の版を基準に自動保存しても不必要な `forked` を発生させない。
+
+`clearConflict(for:)` は `conflict` を `nil` にして新しい版を発行し送信待ちにする。`deleteConflictCopy(_:)` は原本が生存していれば複製に不足分の `agentLog` を原本へ統合したうえで複製を論理削除する。`pruneIdenticalConflictCopies(excluding:)` は起動時と同期適用後に呼び、`conflict != nil`・`revision == conflict.localRevision`（生成後に未編集）・原本生存・`copy.body == original.body` の 4 条件をすべて満たす複製だけを対象に、不足分の `agentLog` を原本へ統合して論理削除する。
 
 `keepBoth` は 1 つのトランザクションで次を書き込む。元の ID の行は、サーバーの版で置換して `pending = 0` にする。複製の行は、ID が `conflictCopyID(of: 元の ID, localRevision: 端末内の版)`、本文、時刻、版が端末内の値、`conflict` が分岐の元、サーバーの版、端末内の版の 3 つを保持し、`pending = 1` で送信される。同じ ID の行が既に存在する場合は書き込まない。存在の判定は削除済みの行を含む。利用者が複製を編集した後の再処理で、編集を上書きしないためである。
 

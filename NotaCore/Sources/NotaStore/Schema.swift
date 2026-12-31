@@ -53,6 +53,7 @@ let migrations = [
     ALTER TABLE note ADD COLUMN session_link TEXT;
     """,
     "ALTER TABLE note ADD COLUMN agent_log TEXT;",
+    "ALTER TABLE sync_record ADD COLUMN base_snapshot TEXT;",
 ]
 
 /// コードより新しい版のファイルには何も書き込まずに拒否する

@@ -70,12 +70,12 @@
 | ツール | 入力プロパティ | 成功出力 | 処理 |
 |---|---|---|---|
 | `nota_list_notes` | `folder?:string/null, is_pinned?:boolean, agent_flag?:string/null, limit?, offset?` | `Page<Summary>` | 指定条件の AND。省略は全件、null は未設定、文字列は完全一致 |
-| `nota_list_todos` | `limit?, offset?` | `Page<{id:UUID,title:string,description:string,created:time,revision:UUID,agent_status:string/null}>` | フォルダ名が `ToDo` で、対応状況が未設定／`done` 以外のメモ。起票日時の降順、同時刻は ID 昇順 |
+| `nota_list_todos` | `limit?, offset?` | `Page<{id:UUID,title:string,description:string,created:time,revision:UUID,agent_status:string/null}>` | フォルダ名が `ToDo` で、衝突の複製を除いた対応状況が未設定／`done` 以外のメモ。起票日時の降順、同時刻は ID 昇順 |
 | `nota_search_notes` | `query:string, limit?, offset?` | `Page<Summary>` | 空文字と空白だけの検索語を拒否。下記の部分一致検索 |
 | `nota_read_note` | `id:UUID` | `{note:Summary & {agent_log:string/null}, markdown:string, exported_at:time}` | front matter を含むファイル全体を UTF-8 で返す |
 | `nota_list_folders` | `limit?, offset?` | `Page<{folder:string,count:integer}>` | `folder IS NOT NULL` を集計し、フォルダ名のバイナリ昇順で返す |
 | `nota_list_backlinks` | `id:UUID, limit?, offset?` | `Page<Summary & {relations:("link"\|"parent")[]}>` | 索引の `edge` 表だけを引き、`dst_id = id` の辺を持つメモを返す。`link` は本文の `nota://notes/<id>` のリンク、`parent` は `parent_id`。同じメモからの複数の種別は 1 件にまとめて `relations` に両方を昇順で並べる。`id` が索引に無ければ `NOT_FOUND`。切り出されたメモ（子）は `relations` に `parent` を含む項目として探す。専用の子取得ツールは無い |
-| `nota_list_agent_queue` | `agent_flag?:string, limit?, offset?` | `Page<Summary>` | ラベル付きで `agent_status` が未設定／`done` 以外のメモが未処理。指定時はその値だけを返す。取得時に確保・消費しない |
+| `nota_list_agent_queue` | `agent_flag?:string, limit?, offset?` | `Page<Summary>` | ラベル付きで衝突の複製を除いた、`agent_status` が未設定／`done` 以外のメモが未処理。指定時はその値だけを返す。取得時に確保・消費しない |
 
 `Summary` は `{id, revision, title:string, created:time, modified:time, conflict_of:UUID/null, is_pinned:boolean, folder:string/null, agent_flag:string/null, agent_status:string/null, session_link:string/null, parent_id:UUID/null, uri:string}`。一覧は削除済みを除外し、`Summary` の一覧は `modified DESC, id ASC` の順とする。`Page<T>` は `{items:T[], next_offset:integer/null, exported_at:time}`。`limit` は整数 1〜100、既定 50。`offset` は非負整数、既定 0。ページ間でエクスポートが変化した場合は先頭から再取得する。全読み取り操作は副作用がなく、同じエクスポートを参照する限り冪等である。
 
@@ -99,7 +99,7 @@ ToDo は `nota_create_note` に `folder: "ToDo"` を指定し、`text` の 1 行
 
 - 全文更新は `save(_:for:basedOn:)` の判定に従う。同一本文は `unchanged`、版一致の変更は `saved`。版不一致の変更は原本を保存したまま `forked` とし、既存の同期複製が基準版に一致する場合は `redirected` とする。どちらも成功で、複製の ID と版を返す。`conflict_of` は原本の ID とする。
 - 追記とメタデータ更新は、基準版の全文を入力しない。版不一致時は `REVISION_CONFLICT` で何も変更せず、再取得・再評価を要求する。キューの処理完了時は `nota_set_status` で `done` を保存する。ラベルは維持される。複数の利用者による外部作業の重複排除までは保証しない。
-- メタデータだけの変更でも新しい版を発行して送信待ちに登録する。本文の最終編集時刻（`modified`）は維持する。同一値の再設定は `unchanged`。同期の内容比較には作業ログを含むメタデータも使用する。
+- メタデータだけの変更でも新しい版を発行して送信待ちに登録する。本文の最終編集時刻（`modified`）は維持する。同一値の再設定は `unchanged`。同期時に本文が一致する場合やローカル `base` により本文変更とメタデータ変更の直交性が確認できる場合は、作業ログを含むメタデータを可換・決定論的に自動マージし、衝突の複製を作らない。
 - `request_id` は論理操作ごとにクライアントが発行する。アプリはツール名と正規化した引数のダイジェスト、確定結果をストア内のローカル専用表に永続化する。判定、変更、結果記録は一つのトランザクションとする。同一 ID・同一内容の再送は、後続の編集やアプリ再起動後も記録した結果を返す。異なる内容は `REQUEST_ID_REUSED`。初期版は記録を期限削除しない。JSON-RPC の `id` はこの用途に流用しない。
 
 ### 秘密の伏せ字

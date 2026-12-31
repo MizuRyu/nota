@@ -24,6 +24,7 @@ public struct ConflictOrigin: Equatable, Sendable {
 
 public struct Note: Equatable, Sendable, Identifiable {
     public static let todoFolder = "ToDo"
+    public static let maxAgentLogBytes = 16_384
 
     /// 通常のメモと違い、先頭が空行でも説明を題名に繰り上げない。
     public static func todoFields(in text: String) -> (title: Substring, description: Substring) {
@@ -86,16 +87,52 @@ public enum SyncItem: Hashable, Sendable {
     case attachment(AttachmentID)
 }
 
+/// 分岐の元（baseRevision）における内容のスナップショット。3-way マージの判定に使用する
+public struct NoteSnapshot: Equatable, Sendable {
+    public let body: Body
+    public let isPinned: Bool
+    public let folder: String?
+    public let agentFlag: String?
+    public let agentStatus: AgentStatus?
+    public let sessionLink: String?
+    public let agentLog: String?
+    public let parentID: NoteID?
+    public let conflict: ConflictOrigin?
+
+    public init(body: Body, isPinned: Bool = false, folder: String? = nil, agentFlag: String? = nil,
+                agentStatus: AgentStatus? = nil, sessionLink: String? = nil, agentLog: String? = nil,
+                parentID: NoteID? = nil, conflict: ConflictOrigin? = nil) {
+        self.body = body
+        self.isPinned = isPinned
+        self.folder = folder
+        self.agentFlag = agentFlag
+        self.agentStatus = agentStatus
+        self.sessionLink = sessionLink
+        self.agentLog = agentLog
+        self.parentID = parentID
+        self.conflict = conflict
+    }
+
+    public init(of note: Note) {
+        self.init(body: note.body, isPinned: note.isPinned, folder: note.folder, agentFlag: note.agentFlag,
+                  agentStatus: note.agentStatus, sessionLink: note.sessionLink, agentLog: note.agentLog,
+                  parentID: note.parentID, conflict: note.conflict)
+    }
+}
+
 public struct LocalState: Sendable {
     public let note: Note
     public let hasPendingChange: Bool
     public let baseRevision: RevisionID?
+    public let base: NoteSnapshot?
     public let sentRevisions: Set<RevisionID>
 
-    public init(note: Note, hasPendingChange: Bool, baseRevision: RevisionID?, sentRevisions: Set<RevisionID>) {
+    public init(note: Note, hasPendingChange: Bool, baseRevision: RevisionID?,
+                base: NoteSnapshot? = nil, sentRevisions: Set<RevisionID>) {
         self.note = note
         self.hasPendingChange = hasPendingChange
         self.baseRevision = baseRevision
+        self.base = base
         self.sentRevisions = sentRevisions
     }
 }

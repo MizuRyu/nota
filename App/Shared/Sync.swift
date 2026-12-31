@@ -115,6 +115,7 @@ actor Sync: CKSyncEngineDelegate {
         for record in records where record.recordID.zoneID == Self.zoneID { try await apply(record) }
         let items = deleted.filter { $0.zoneID == Self.zoneID }.compactMap(Self.item(of:))
         if !items.isEmpty { try await store.forgetServerVersions(of: items) }
+        try await pruneIdenticalCopies()
     }
 
     /// sentRecordZoneChanges。ゾーンが無いために失敗した保存があれば true を返す
@@ -135,6 +136,7 @@ actor Sync: CKSyncEngineDelegate {
                 Self.log.error("送信の失敗: \(String(describing: error), privacy: .public)")
             }
         }
+        try await pruneIdenticalCopies()
         return zoneMissing
     }
 
@@ -186,6 +188,14 @@ actor Sync: CKSyncEngineDelegate {
             try await store.applyServer(attachment, file: file, systemFields: systemFields(of: record))
         case nil:
             return
+        }
+    }
+
+    private func pruneIdenticalCopies() async throws {
+        let protected = await library?.draftNoteIDs() ?? []
+        let pruned = try await store.pruneIdenticalConflictCopies(excluding: protected)
+        if !pruned.isEmpty {
+            await library?.syncDidPruneConflictCopies(pruned)
         }
     }
 

@@ -91,6 +91,11 @@ struct TodoList: View {
                 library.selection = note.id
             } label: {
                 HStack {
+                    if note.conflict != nil {
+                        Text("衝突の複製")
+                            .font(.caption)
+                            .foregroundStyle(.orange) // ui-lint-allow:[raw-color] 衝突を示す警告色
+                    }
                     Text(label).lineLimit(1).strikethrough(done)
                     Spacer()
                     Text(note.createdAt, style: .date)
