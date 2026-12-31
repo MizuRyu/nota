@@ -70,6 +70,33 @@ struct MCPServerTests {
         #expect(code(response) == "PERMISSION_DENIED")
         #expect((response["error"] as? [String: Any])?["retryable"] as? Bool == false)
         #expect(try await store.notes().isEmpty)
+        #expect(code(try await call("nota_complete_todo", ["request_id": UUID().uuidString.lowercased(),
+                                                           "id": NoteID().description])) == "PERMISSION_DENIED")
+    }
+
+    @Test func completesOnlyCurrentTodosAndPreservesLogAndLink() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try NoteStore(directory: directory.appending(path: "store"))
+        let server = try start(Library(store: store))
+        defer { server.stop() }
+        let id = NoteID()
+        _ = try await store.save(Body([.text("確認")]), for: id, basedOn: nil, initialFolder: Note.todoFolder)
+        func complete(_ id: NoteID) async throws -> [String: Any] {
+            try await call("nota_complete_todo", ["request_id": UUID().uuidString.lowercased(), "id": id.description])
+        }
+        try await store.updateMetadata(for: id, folder: "todo", agentStatus: .working,
+                                       sessionLink: "example://session/1", agentLog: "記録")
+        let moved = try #require(try await store.note(id))
+        #expect(code(try await complete(id)) == "NOT_FOUND")
+        #expect(try await store.note(id) == moved)
+        #expect(code(try await complete(NoteID())) == "NOT_FOUND")
+        try await store.updateMetadata(for: id, folder: Note.todoFolder)
+        let response = try await complete(id)
+        #expect((response["result"] as? [String: Any])?["id"] as? String == id.description)
+        let saved = try #require(try await store.note(id))
+        #expect(saved.agentStatus == .done && saved.agentLog == moved.agentLog && saved.sessionLink == moved.sessionLink)
+        let repeated = try await complete(id)
+        #expect((repeated["result"] as? [String: Any])?["status"] as? String == "unchanged")
     }
 
     @Test func rejectsMalformedAndOversizedRequests() async throws {
@@ -79,6 +106,7 @@ struct MCPServerTests {
         defer { server.stop() }
         let requestID = UUID().uuidString.lowercased()
         let invalid: [(String, [String: Any])] = [
+            ("nota_complete_todo", ["request_id": requestID, "id": NoteID().description, "log": "上書き"]),
             ("nota_create_note", ["request_id": requestID, "text": "x", "extra": 1]),
             ("nota_create_note", ["request_id": requestID.uppercased(), "text": "x"]),
             ("nota_create_note", ["request_id": requestID, "text": "x", "is_pinned": 1]),

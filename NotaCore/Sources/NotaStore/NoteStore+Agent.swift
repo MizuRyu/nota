@@ -12,6 +12,7 @@ public enum AgentWrite: Equatable, Sendable {
     /// 基準版の省略時は現在の行に適用する。外側の nil は変更なし、.some(nil) は解除
     case setStatus(id: NoteID, baseRevision: RevisionID? = nil, status: AgentStatus?? = nil, link: String?? = nil,
                    log: String?? = nil, appendLog: String?? = nil)
+    case completeTodo(id: NoteID)
 }
 
 public struct AgentWriteResult: Equatable, Sendable {
@@ -90,6 +91,12 @@ extension NoteStore {
             let note = try live(id, at: base)
             let updated = try applyMetadata(to: note, isPinned: isPinned, folder: folder, agentFlag: agentFlag, at: date)
             return try result(updated.revision == note.revision ? .unchanged : .saved, of: id)
+        case .completeTodo(let id):
+            // 書き出し後に別のフォルダへ移動したメモを更新しないよう、保存と同じトランザクションで判定する
+            let note = try live(id)
+            guard note.folder == Note.todoFolder else { throw AgentWriteError.notFound }
+            let updated = try applyMetadata(to: note, isPinned: nil, folder: nil, agentFlag: nil, agentStatus: .done, at: date)
+            return try result(updated.revision == note.revision ? .unchanged : .saved, of: id)
         case .setStatus(let id, let base, let status, let link, let log, let appendLog):
             let note = try live(id, at: base)
             var nextLog = log
@@ -143,7 +150,7 @@ extension AgentWrite {
         case .create(_, _, let folder, let agentFlag):
             try Self.check(folder, "folder")
             try Self.check(agentFlag, "agent_flag")
-        case .update:
+        case .update, .completeTodo:
             break
         case .append(_, _, let text):
             guard !text.isEmpty else { throw .invalidArgument("text に空でない文字列を指定してください") }
@@ -199,6 +206,8 @@ extension AgentWrite {
             if let link { fields["link"] = link ?? NSNull() }
             if let log { fields["log"] = log ?? NSNull() }
             if let appendLog { fields["append_log"] = appendLog ?? NSNull() }
+        case .completeTodo(let id):
+            fields = ["tool": "nota_complete_todo", "id": id.description]
         }
         // 文字列、真偽値、null だけの辞書は、JSON に必ず直列化できる
         let canonical = try! JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])

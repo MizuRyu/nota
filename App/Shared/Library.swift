@@ -348,6 +348,7 @@ final class Library {
             let target: (id: NoteID, base: RevisionID?)? = switch operation {
             case .setMetadata(let id, let base, _, _, _): (id, base)
             case .setStatus(let id, let base, _, _, _, _): (id, base)
+            case .completeTodo(let id): (id, nil)
             default: nil
             }
             var priorRevision: RevisionID?
