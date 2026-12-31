@@ -4058,7 +4058,7 @@
     {
       "path": "sessions/pr-97/reviewer.json",
       "agent": "reviewer",
-      "messages": 39,
+      "messages": 41,
       "calls": 16,
       "failed": 0,
       "refused": 0,
@@ -4093,6 +4093,17 @@
               "get_pr_diff": 1
             }
           },
+          "loop_recoveries": 0
+        },
+        {
+          "started": "2026-12-31T22:49:47Z",
+          "ended": "2026-12-31T22:49:52Z",
+          "seconds": 5,
+          "ended_because": "completed",
+          "messages": 41,
+          "compactions": 0,
+          "iterations": 1,
+          "server_calls": {},
           "loop_recoveries": 0
         }
       ]
