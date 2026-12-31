@@ -26,6 +26,9 @@ struct NoteEditor: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(8)
                         }
+                        if let currentNote, currentNote.conflict != nil {
+                            ConflictBanner(library: library, note: currentNote, session: session)
+                        }
                         ParentBackButton(library: library, child: session.note)
                         let date = currentNote?.modifiedAt ?? session.modifiedAt
                         NoteText(library: library, session: session, timestamp: date?.formatted(

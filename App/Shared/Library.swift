@@ -52,7 +52,16 @@ final class Library {
 
     init(store: NoteStore) {
         self.store = store
-        Task { await reload() }
+        Task { await start() }
+    }
+
+    private func start() async {
+        let pruned = await attempt { try await store.pruneIdenticalConflictCopies() } ?? []
+        if !pruned.isEmpty {
+            await sync?.registerPending()
+            didWrite()
+        }
+        await reload()
     }
 
     static func open() throws -> Library {
@@ -191,6 +200,30 @@ final class Library {
         flush()
         if selection == id { selection = nil }
         write { try await $0.delete(id) }
+    }
+
+    func clearConflict(for id: NoteID) {
+        write { [self] store in
+            guard let change = try await store.clearConflict(for: id),
+                  let session = sessions[id], session.revision == change.previous else { return }
+            didLoad(change.note, in: session)
+        }
+    }
+
+    func deleteConflictCopy(_ id: NoteID, openOriginal: NoteID? = nil) {
+        flush()
+        if selection == id { selection = openOriginal }
+        write { try await $0.deleteConflictCopy(id) }
+    }
+
+    func draftNoteIDs() -> Set<NoteID> {
+        Set(sessions.values.compactMap { $0.draft != nil ? $0.note : nil })
+    }
+
+    func syncDidPruneConflictCopies(_ pruned: [PrunedConflictCopy]) {
+        guard let selected = selection,
+              let match = pruned.first(where: { $0.copyID == selected }) else { return }
+        selection = match.originalID
     }
 
     /// 編集画面を表示する時点で呼ぶ。前の編集画面の下書きを、この画面の読み込みより先に保存する。

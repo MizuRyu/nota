@@ -105,6 +105,7 @@ targets:
       - Shared/ParentLink.swift
       - Shared/AgentStatus+Display.swift
       - Shared/AgentActivityPanel.swift
+      - Shared/ConflictResolution.swift
       - macOS/LibraryView.swift
       - macOS/NoteText.swift
       - macOS/AppleNotesImporter.swift

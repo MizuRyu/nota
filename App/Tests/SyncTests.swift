@@ -159,6 +159,33 @@ final class SyncTests: Sendable {
         #expect(await !restored.admit(CKRecord.ID(recordName: "_other")))
     }
 
+    @Test func applyFetchedPrunesUneditedIdenticalConflictCopies() async throws {
+        let originalID = NoteID()
+        let original = serverNote(originalID, "同じ本文")
+        let copyRev = RevisionID()
+        let identicalCopy = Note(
+            id: conflictCopyID(of: originalID, localRevision: copyRev),
+            body: original.body, revision: copyRev, createdAt: original.createdAt, modifiedAt: original.modifiedAt,
+            conflict: ConflictOrigin(originalID: originalID, baseRevision: nil, serverRevision: original.revision, localRevision: copyRev),
+            agentLog: "複製ログ"
+        )
+        let diffRev = RevisionID()
+        let diffCopy = Note(
+            id: conflictCopyID(of: originalID, localRevision: diffRev),
+            body: Body([.text("別の本文")]), revision: diffRev, createdAt: original.createdAt, modifiedAt: original.modifiedAt,
+            conflict: ConflictOrigin(originalID: originalID, baseRevision: nil, serverRevision: original.revision, localRevision: diffRev)
+        )
+        let records = try [original, identicalCopy, diffCopy].map {
+            try NoteRecord.record(for: $0, systemFields: nil, zoneID: Sync.zoneID)
+        }
+
+        try await sync.applyFetched(records, deleted: [])
+
+        #expect(try await store.note(identicalCopy.id)?.deletedAt != nil)
+        #expect(try await store.note(originalID)?.agentLog == "複製ログ")
+        #expect(try await store.note(diffCopy.id)?.deletedAt == nil)
+    }
+
     private func serverNote(_ id: NoteID, _ text: String) -> Note {
         Note(id: id, body: Body([.text(text)]), revision: RevisionID(), createdAt: .now, modifiedAt: .now)
     }
