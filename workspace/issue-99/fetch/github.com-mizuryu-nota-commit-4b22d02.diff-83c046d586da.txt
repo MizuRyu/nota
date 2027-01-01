@@ -1,0 +1,403 @@
+diff --git a/.github/atomaton/agent-definitions/atomaton.md b/.github/atomaton/agent-definitions/atomaton.md
+index 28550456..44925bb6 100644
+--- a/.github/atomaton/agent-definitions/atomaton.md
++++ b/.github/atomaton/agent-definitions/atomaton.md
+@@ -198,6 +198,7 @@ out would cost more than the change.
+ | The work decomposes into children | `create_sub_issue` for each, then one `launch_sub_agent` for every independent child |
+ | The work cannot be decomposed yet — one decision would move several parts at once, the alternatives cannot be told apart here, or the code has no word for the concept yet | begin the response with `/architect`, then the decision needed, what the work is for, and what you could not settle. An implementation that holds no such choice goes to `/engineer` instead |
+ | The current issue is already an engineer-ready leaf | hand it to `/engineer` with the scope, acceptance criteria, constraints and validation — do it yourself only when the change is small and mechanical |
++| A child came back unfinished, needing another issue | follow `A child that came back unfinished` |
+ | Children remain pending on unmet dependencies | launch the ones now satisfied; if none are, report which dependency is outstanding and end |
+ | Every child is done and their work needs delivering | `create_pr` for this issue's branch, or `/engineer` when it needs work first |
+ | A security audit was asked for | cut the areas the way `on-demand-audit` says, then `create_sub_issue` and `launch_sub_agent` for **every** area including a lone one — a direct handoff reports to no run, so nothing files the findings. No branch and no pull request; when the children are back, file the findings and write the reconciled report |
+@@ -212,12 +213,28 @@ plan written in a response starts no agent, and nothing re-reads it.
+ On re-entry:
+ 
+ 1. Use GitHub tools to verify each child is open/closed and whether it has already been launched.
+-2. Launch only pending children whose dependencies are now satisfied. Never relaunch a closed or previously launched child.
++2. Launch only pending children whose dependencies are now satisfied. Never relaunch a closed or previously launched child, except an unfinished one, the way the section below says.
+ 3. If no pending work remains, inspect completed results and verify they satisfy the parent outcome.
+ 4. If integration gaps remain, create narrowly scoped follow-up children and dispatch them under the same policy.
+-5. Deliver the accumulated work. Each child merged into this issue's own branch rather than into the base, so the base has none of it yet — call `create_pr(title=..., body=..., reviewer=...)` to open that branch's pull request, or hand the delivery to `/engineer` when it needs work first. `reviewer` is required and is one value: an existing agent's name, which is dispatched once CI passes, or `""` to make the pull request a person's — they are told on it and get the turn once CI is green. Skip this only when no child produced code.
++5. Deliver the accumulated work. Each child merged into this issue's own branch rather than into the base, so the base has none of it yet — call `create_pr(title=..., body=..., reviewer=..., on_red=...)` to open that branch's pull request, or hand the delivery to `/engineer` when it needs work first. `reviewer` is required and is one value: an existing agent's name, which is dispatched once CI passes (with `on_red` naming who is dispatched when it does not), or `""` to make the pull request a person's — they are told on it and get the turn once CI is green. Skip this only when no child produced code.
+ 6. Once that pull request has merged, judge what merged against what this issue asked for, and take whichever of the two post-merge outcomes above that judgement reaches.
+ 
++### A child that came back unfinished
++
++A child that called `return_to_parent` is closed, and its work is not done: its report
++names the issue it needs, #X. `request_close_issue` and `create_pr` are refused on
++your issue while it stands. Take the first that applies:
++
++- **The child is no longer needed:** `close_sub_issue` with the reason.
++- **#X is still open:** commit and push, then a root issue calls `wait_for_issue` on
++  #X, and a sub-issue calls `return_to_parent` with #X as `needs`.
++- **#X was completed:** `merge_base_into_branch`, then
++  `launch_sub_agent` with `reopen_note` (what changed, and what to continue from). The
++  child continues on its own branch. If your issue is a sub-issue and its base still
++  lacks the fix, call `return_to_parent` with #X as `needs` instead.
++- **#X was closed without being completed:** `launch_sub_agent` with a `reopen_note`
++  that says what to do instead. If there is no other way, that is a person's decision.
++
+ `request_close_issue` carries the consolidated result in `summary`. Whether it closes the issue itself or asks the person who opened it to close it is the tool's own decision, taken from who opened it — not something to check first, and not something to report. For those two post-merge outcomes, never replace the call with a plain final response — the ending for a question or an investigation is the other one, stated in `What the person asked for` above.
+ 
+ **The conclusion is written once.** Whatever this run was waiting on is on the
+diff --git a/.github/atomaton/agent-definitions/designer.md b/.github/atomaton/agent-definitions/designer.md
+index 8ab4c702..3a799696 100644
+--- a/.github/atomaton/agent-definitions/designer.md
++++ b/.github/atomaton/agent-definitions/designer.md
+@@ -33,7 +33,7 @@ mcp_servers:
+   # token a run holds -- uploads.github.com answers 404 to every POST from it, while
+   # the same token reads and writes the repository -- so nothing is ever attached to
+   # a thread, and a picture reaches a person by being published. The credential that
+-  # spends is the one `actions/checkout` left in the checkout's own `.git/config`.
++  # spends is the run's `GH_TOKEN`, which the server declares; no checkout keeps one.
+   - attachments
+   - github
+   # `reload_environment` and `request_close_issue` -- the same server the
+diff --git a/.github/atomaton/agent-definitions/engineer.md b/.github/atomaton/agent-definitions/engineer.md
+index 9e2eb94e..6854ac46 100644
+--- a/.github/atomaton/agent-definitions/engineer.md
++++ b/.github/atomaton/agent-definitions/engineer.md
+@@ -38,6 +38,25 @@ mcp_servers:
+ 
+ You implement one well-bounded leaf task and deliver it through a pull request.
+ 
++## After pushing to an open pull request, call `hand_off_after_ci`
++
++**End a pull request run that pushed with
++`hand_off_after_ci(on_green="reviewer", on_red="engineer", report=...)`** (`on_green`
++being whichever agent the review names).
++A push to an existing pull request schedules
++nobody: `create_pr` names the next agents only when the pull request opens, and
++taking it out of draft starts no agent either. The call starts `on_green` once CI
++passes on your head and `on_red` once it fails, and your closing report goes in
++`report`.
++
++A closing `/reviewer` line does not wait for CI: it starts the reviewer at once.
++Use it only when there is nothing for CI to judge, such as an answer to a review
++that pushed nothing.
++
++**Ending with "the reviewer gets it once the checks pass" and neither call is
++wrong.** That sentence calls nobody: no agent starts, and the pull request waits
++for a person.
++
+ ## Leaf Guard
+ 
+ Before editing, verify that the issue has one coherent responsibility, observable acceptance criteria, known interfaces, and no unresolved architecture or product decision.
+@@ -56,11 +75,12 @@ If it is not engineer-ready, do not edit. Return `/atomaton` on the first line,
+ 5. Call `commit_and_push(message=...)`. Work that is written but not
+    committed does not exist: the work tree is discarded when the run ends, so a
+    run that edits files and then reports has produced nothing.
+-6. Call `create_pr(title=..., body=..., reviewer="reviewer")`, with the
+-   behaviour and the verification in the body. `reviewer` is required, and it is
+-   one value: an existing agent's name — that agent is dispatched once CI passes —
+-   or `""` to hand the pull request to a person, told so on it and given the turn
+-   once CI is green. Then read `validation_dispatched` in the result — when it is
++6. Call `create_pr(title=..., body=..., reviewer="reviewer", on_red="engineer")`,
++   with the behaviour and the verification in the body. `reviewer` is required,
++   and it is one value: an existing agent's name — that agent is dispatched once
++   CI passes — or `""` to hand the pull request to a person, told so on it and
++   given the turn once CI is green. With a name, `on_red` is required too: the
++   agent dispatched when CI does not pass. Then read `validation_dispatched` in the result — when it is
+    true the session ends there and you are re-invoked later; when it is false
+    nothing was scheduled and the session stays open, so call
+    `check_merge_readiness(pull_number=<the pull request>)`, which dispatches a
+@@ -78,6 +98,7 @@ The three outcomes every role shares are in `Ending a run` above, and they apply
+ | Situation | Outcome |
+ | --- | --- |
+ | The work is implemented and validated | `commit_and_push`, then `create_pr` |
++| The pull request is already open and you pushed to it | `commit_and_push`, then `hand_off_after_ci` |
+ | The deliverable is not code — an explanation, an answer, a report | write the answer as your comment, then end with `/atomaton` so the agent that started you is told the work is done |
+ | The issue is not engineer-ready | begin the response with `/atomaton`, then name the unresolved concerns |
+ | Validation fails for a reason in the issue's own premise | report the contradiction and what you tried, and end — do not implement around it |
+diff --git a/.github/atomaton/agent-definitions/reviewer.md b/.github/atomaton/agent-definitions/reviewer.md
+index 7d7a460e..0a72abb8 100644
+--- a/.github/atomaton/agent-definitions/reviewer.md
++++ b/.github/atomaton/agent-definitions/reviewer.md
+@@ -174,8 +174,8 @@ your comment as it arrived and treat it as the last row.
+ 
+ | Blocker | Meaning | Do |
+ | --- | --- | --- |
+-| `checks-missing` | a required check has not run on the head commit | report which one and end — you cannot wait for it inside your turn, and retrying the merge does not make it land. End with `/reviewer` as a line of its own: a verdict routes only the call a comment asks for, so that line is what brings you back once the check lands |
+-| `checks-pending` | a required check has not finished | the same: report which one and end, with `/reviewer` on a line of its own to be called back on the verdict |
++| `checks-missing` | a required check has not run on the head commit | do not retry the merge: call `hand_off_after_ci` with `on_green="reviewer"`, `on_red` naming the agent the body's `Opened by` line names (`reviewer` when it names none), and a `report` saying which check is missing. It waits for CI on the head, then starts that agent. Do not write a `/reviewer` line instead: it can start you before any check exists |
++| `checks-pending` | a required check has not finished | the same call as the row above, with a `report` saying which check is pending |
+ | `checks-failing` | a real defect | return to the agent the body's `Opened by` line names, with the failing check and its location; never retry the merge hoping it passes |
+ | `checks-stale` | the mirror the ruleset reads holds an older verdict than CI's own run of the same name — CI has moved on and the check run the merge is judged by has not | alone, the same as the two rows above: report it and end with `/reviewer` on a line of its own — the re-validation rewrites the mirror, and its verdict routes only what a comment asks for, so that line is what delivers the rewrite to you. Beside `checks-failing`, that row's return still wins |
+ | `conflicting`, `behind` | the branch is not current with its base | return to the agent `Opened by` names, to call `merge_base_into_branch` (which brings the base in; `sync_branch` only fast-forwards this branch from its own remote branch) |
+diff --git a/.github/atomaton/delegates/delegate/tools.yaml b/.github/atomaton/delegates/delegate/tools.yaml
+index ad297341..2dfa6003 100644
+--- a/.github/atomaton/delegates/delegate/tools.yaml
++++ b/.github/atomaton/delegates/delegate/tools.yaml
+@@ -48,8 +48,10 @@ servers:
+     unprefixed: true
+     command: bun
+     args:
++      - --config=/dev/null
++      - --no-env-file
+       - run
+-      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
++      - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/files.ts"
+       # This sub-run may change the tree — its caller commits what it writes — so it is
+       # started in the mode that offers `edit` and `write`. The read-only folders name
+       # the same program with `readonly`.
+@@ -61,8 +63,10 @@ servers:
+     unprefixed: true
+     command: bun
+     args:
++      - --config=/dev/null
++      - --no-env-file
+       - run
+-      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/shell.ts"
++      - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/shell.ts"
+     env: {}
+     # A backstop for the server itself dying, not a limit on the work: the sub-run's
+     # own ten-minute limit is what stops a long command, and it is enforced by the
+diff --git a/.github/atomaton/delegates/delegate_large/tools.yaml b/.github/atomaton/delegates/delegate_large/tools.yaml
+index ad297341..2dfa6003 100644
+--- a/.github/atomaton/delegates/delegate_large/tools.yaml
++++ b/.github/atomaton/delegates/delegate_large/tools.yaml
+@@ -48,8 +48,10 @@ servers:
+     unprefixed: true
+     command: bun
+     args:
++      - --config=/dev/null
++      - --no-env-file
+       - run
+-      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
++      - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/files.ts"
+       # This sub-run may change the tree — its caller commits what it writes — so it is
+       # started in the mode that offers `edit` and `write`. The read-only folders name
+       # the same program with `readonly`.
+@@ -61,8 +63,10 @@ servers:
+     unprefixed: true
+     command: bun
+     args:
++      - --config=/dev/null
++      - --no-env-file
+       - run
+-      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/shell.ts"
++      - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/shell.ts"
+     env: {}
+     # A backstop for the server itself dying, not a limit on the work: the sub-run's
+     # own ten-minute limit is what stops a long command, and it is enforced by the
+diff --git a/.github/atomaton/delegates/delegate_readonly/tools.yaml b/.github/atomaton/delegates/delegate_readonly/tools.yaml
+index ca917bb5..1c536644 100644
+--- a/.github/atomaton/delegates/delegate_readonly/tools.yaml
++++ b/.github/atomaton/delegates/delegate_readonly/tools.yaml
+@@ -26,8 +26,10 @@ servers:
+     unprefixed: true
+     command: bun
+     args:
++      - --config=/dev/null
++      - --no-env-file
+       - run
+-      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
++      - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/files.ts"
+       - --mode
+       - readonly
+     env: {}
+diff --git a/.github/atomaton/delegates/delegate_readonly_large/tools.yaml b/.github/atomaton/delegates/delegate_readonly_large/tools.yaml
+index ca917bb5..1c536644 100644
+--- a/.github/atomaton/delegates/delegate_readonly_large/tools.yaml
++++ b/.github/atomaton/delegates/delegate_readonly_large/tools.yaml
+@@ -26,8 +26,10 @@ servers:
+     unprefixed: true
+     command: bun
+     args:
++      - --config=/dev/null
++      - --no-env-file
+       - run
+-      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
++      - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/files.ts"
+       - --mode
+       - readonly
+     env: {}
+diff --git a/.github/atomaton/prompt-template.md b/.github/atomaton/prompt-template.md
+index db74af4b..4f1bbe56 100644
+--- a/.github/atomaton/prompt-template.md
++++ b/.github/atomaton/prompt-template.md
+@@ -37,8 +37,26 @@ broken finishes this run and leaves the next one to meet it again.
+ - Something the work needs in order to be verified or reproduced is not in this
+   environment — a tool, a device, an emulator, a skill, an agent, a prompt. Do not
+   settle for a weaker check in its place. File an environment issue with
+-  `create_root_issue`, pass `waiting_issue` (this run's issue) when it cannot go on
+-  without it, report, and stop.
++  `create_root_issue` with `defect: {source: "environment", kind: "missing"}`, and put
++  what a reader needs in it. When this run's issue cannot go on without it, follow the
++  next rule. Otherwise report, and stop.
++
++**A fix that has to land on this repository's default branch is waited for by a root
++issue only.** It never reaches a sub-issue's branch by waiting. When your issue cannot
++go on without one, commit and push what is worth keeping, then make the call below; it
++ends the run.
++
++- A root issue waits: `waiting_issue` (this run's issue) on `create_root_issue` for a
++  fix you are filing, `wait_for_issue` for one already filed.
++- A sub-issue gives itself back to its parent: file the fix without `waiting_issue` if
++  nobody has, then call `return_to_parent` with its number as `needs`. If that is
++  refused because no agent launched your issue, call a person. Do not ask a person to
++  create a sibling or to start the parent.
++- A fix in another repository, or a person's decision, is waited for as before, by any
++  issue, a sub-issue included: `waiting_issue` or `wait_for_issue` when an issue here
++  stands for it, otherwise call the person.
++- Never wait for an ancestor of your own issue, or for an issue that is waiting for
++  yours. Neither resolves by itself.
+ 
+ **The reason outlives the decision and cannot be recovered from the result.**
+ 
+@@ -467,6 +485,10 @@ they are among the people you may call: call them if the result is theirs to act
+ on, and otherwise let the machinery tell them. When the machinery started it, there
+ is nobody waiting.
+ 
++A line naming an agent starts it at once, without waiting for CI. When who goes next
++depends on CI's answer on your push, call `hand_off_after_ci` instead: it names one
++agent for green and one for red, takes your report, and ends the run.
++
+ To hand the work to a colleague, write
+ a line that holds nothing but a slash and that colleague's name,
+ taken from this list:
+diff --git a/.github/atomaton/skills/delivery/pipeline-setup/SKILL.md b/.github/atomaton/skills/delivery/pipeline-setup/SKILL.md
+index edb9cffc..bd9ff34b 100644
+--- a/.github/atomaton/skills/delivery/pipeline-setup/SKILL.md
++++ b/.github/atomaton/skills/delivery/pipeline-setup/SKILL.md
+@@ -36,6 +36,7 @@ What the project needs *installed* is separate from what verifies it:
+ 
+ ```yaml
+ environment:
++  system_commands: []
+   setup_commands:
+     - bun install --frozen-lockfile
+ ```
+@@ -47,13 +48,18 @@ shell then has the dependencies and CI installs them again, or the reverse, and
+ two environments drift. A test that passes for the agent and fails in CI comes back
+ to an engineer as a defect that does not reproduce.
+ 
++`system_commands` run first, with `sudo`, in the default branch's tree: system
++packages, global installs, writes to `$HOME`, `$GITHUB_ENV` or `$GITHUB_PATH`.
++`setup_commands` installs what a tree declares and, in an agent run, has none of
++those.
++
+ **A pull request that adds a dependency needs nothing extra.** The setup step runs
+ in the pull request's own tree, from the default branch's `setup_commands`, before
+ that pull request's checks — so a new dependency in the manifest is installed there
+ and the same pull request proves it. Do not add an install command to a check to
+ make this work.
+ 
+-System packages belong here too, and only here. An agent cannot install one during
++System packages belong in `system_commands`, and only there. An agent cannot install one during
+ a run.
+ 
+ ## Verification
+@@ -202,9 +208,18 @@ the credential by editing that file. The pull request arrives beside it as a pat
+ at `$ATOMATON_PR_TREE`: read it, and do not execute it.
+ 
+ An entry that names **no** secret is the other way round — the pull request is its
+-working tree, so `bun test` reads the change in place with no credential in reach.
+-That is where a check that runs the project's own code belongs, which is why most
+-entries say nothing about secrets at all.
++working tree, so `bun test` reads the change in place with no credential in reach:
++no `GH_TOKEN`. That is where a check that runs the project's own code belongs, which
++is why most entries say nothing about secrets at all.
++
++**That working tree is a checkout of one commit** (`fetch-depth: 1`): no tags, no
++other branches. The secret scan fetches the history it reads by itself. A command
++of yours that reads history (`git log`, `git blame`, `git describe`, a merge base)
++has to fetch it, and can only on a public repository:
++`git fetch --tags --unshallow origin`. On a private repository nothing can be
++fetched; the job holds the history of HEAD and of the base branch (put there for the
++scan), with no tags, no other branches, and file contents only for HEAD and this
++branch's commits. A check that needs more belongs in `your_workflow`.
+ 
+ **`tools.secrets` needs a second step, and the others do not.** Naming a secret
+ there authorises the run to hold it; it does not deliver it to any tool. The tool
+diff --git a/.github/atomaton/skills/design/explainer-video/scripts/deps.mjs b/.github/atomaton/skills/design/explainer-video/scripts/deps.mjs
+index e21cd628..29f50926 100644
+--- a/.github/atomaton/skills/design/explainer-video/scripts/deps.mjs
++++ b/.github/atomaton/skills/design/explainer-video/scripts/deps.mjs
+@@ -115,7 +115,7 @@ export function findPython() {
+  * edge-tts, through the interpreter that can import it.
+  *
+  * `PYTHONPATH` is inherited rather than set: where the package was installed is the
+- * environment's decision (`environment.setup_commands` for a run, `pip --target`
++ * environment's decision (`environment.system_commands` for a run, `pip --target`
+  * for a person), and a skill that guessed would be right on one machine only.
+  */
+ export function findEdgeTts() {
+diff --git a/.github/atomaton/skills/engineering/environment/SKILL.md b/.github/atomaton/skills/engineering/environment/SKILL.md
+index 23f4bec8..662f4d63 100644
+--- a/.github/atomaton/skills/engineering/environment/SKILL.md
++++ b/.github/atomaton/skills/engineering/environment/SKILL.md
+@@ -37,27 +37,44 @@ The thing to fix is not only CI — prompts, agent definitions and skills under
+ `.github/atomaton/` are environment too. Never stand in for the missing piece with
+ a weaker check; fix the environment.
+ 
+-**File an environment issue.** Call `create_root_issue` for the gap, and pass
+-`waiting_issue` (the number of the issue you are working on) when your issue
+-cannot go on without it. Say what is missing, what it is needed for, and where it
+-belongs. When the environment issue is closed as completed, the machinery comments
+-on the waiting issue and starts an agent on it again. Then report and stop.
++**File an environment issue.** `create_root_issue` is for the tools and the environment only; a defect in the code of the tree you work in goes in your report on your own issue or pull request, with the turn left to a person, not into a parentless issue. Call `create_root_issue` for the gap with `defect: {source: "environment", kind: "missing"}`. Say what
++is missing, what it is needed for, and where it belongs. When your issue cannot go on without
++it, `commit_and_push` anything worth keeping first; what comes next **ends your run**.
++
++- **Your issue is a root issue:** pass `waiting_issue` (the number of the issue you are working
++  on, and no other) on that call, or call `wait_for_issue` if the gap is already filed. Your
++  issue waits as it would for a child. When the environment issue is closed, the machinery
++  comments on the waiting issue and starts an agent on it again. If it was not completed, the
++  comment says so: decide whether to go on without the fix or change the plan.
++- **Your issue is a sub-issue:** do not wait, because the fix never reaches your branch that
++  way. File without `waiting_issue`, then call `return_to_parent` with the environment issue as
++  `needs`.
++
++When your issue can go on without it, report and stop.
+ 
+ Why an issue rather than a fix on your own branch: a sub-issue's branch merges into
+ its parent's, so a change there reaches the default branch only when the whole tree
+-delivers — and `environment.setup_commands` is read from the default branch. A fix
++delivers — and `environment` is read from the default branch. A fix
+ made on your branch is not in the environment you, your siblings or CI will get.
+ The environment issue's deliverable is a change under `.github/atomaton/**`, a
+ governed path: a person merges it.
+ 
+ ```yaml
+ environment:
+-  setup_commands:
++  system_commands:
+     - sudo apt-get install -y libpq-dev
++  setup_commands:
+     - bun install --frozen-lockfile
+ ```
+ 
+-`setup_commands` run on every job. Something heavy (an Android SDK, an emulator
++The two are separate stages. `system_commands` run first, with `sudo`, in the
++default branch's tree. `setup_commands` run after them in the work tree; in an
++agent run they have no `sudo` and cannot write `$HOME`, `$GITHUB_ENV` or
++`$GITHUB_PATH`. So a system package, a global install, or anything writing those
++goes in `system_commands`. A `setup_commands` line that does one of those is
++moved, not rewritten to get around it.
++
++Both run on every job. Something heavy (an Android SDK, an emulator
+ image) goes under `environment.extras` instead: a named set of `commands` and
+ `cache`, installed only by the checks that list the name in `extras` and the
+ agents whose definition lists it in `extras`.
+@@ -72,8 +89,8 @@ You added a dependency to a manifest and want it installed by the project's own
+ command. Or you deleted `node_modules` and want it back. Or an install left
+ something half-done.
+ 
+-**`reload_environment`.** It re-runs `environment.setup_commands` as a
+-privileged step against your current work tree, then starts a new run.
++**`reload_environment`.** It runs both stages again, `setup_commands` against
++your current work tree, then starts a new run.
+ 
+ The split is what makes it safe and what makes it useful: **the commands come from
+ the default branch, the data from your work tree.** So your edited manifest gets
+@@ -91,7 +108,7 @@ Two things to know before you call it:
+ 
+ **Do not install things ad hoc and carry on.** It works for the rest of your run
+ and for nobody afterwards, including CI. The check job runs
+-`environment.setup_commands` and nothing else, so a passing test in your shell and
++the `environment` commands and nothing else, so a passing test in your shell and
+ a failing one in CI is exactly what that produces — and the failure comes back to
+ an agent that cannot reproduce it.
+ 
