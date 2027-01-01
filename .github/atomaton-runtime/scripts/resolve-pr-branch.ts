@@ -20,11 +20,54 @@ function describePrHeadRefusal(number, refusal) {
     case "not-a-branch-name":
       return `pull request #${number} names '${refusal.branch}', which is not a branch name`;
     case "not-on-origin":
-      return `pull request #${number}'s head branch '${refusal.branch}' is not a branch of this repository`;
+      return `pull request #${number}'s head branch '${refusal.branch}' is not a branch of this repository` + (refusal.closed ? " (the pull request is closed)" : "");
     case "origin-unreadable":
       return `pull request #${number}'s head branch could not be checked against this repository: ${refusal.detail}`;
   }
 }
+
+// src/adapters/github/work-tree-git.ts
+var PASSED = new Set([
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "TMPDIR",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "BUN_INSTALL_CACHE_DIR",
+  "npm_config_cache",
+  "PIP_CACHE_DIR",
+  "CARGO_HOME"
+]);
+function passes(name) {
+  if (PASSED.has(name))
+    return true;
+  if (name === "GIT_CONFIG_GLOBAL" || name === "GIT_CONFIG_NOSYSTEM")
+    return true;
+  return name.startsWith("GIT_") && !name.startsWith("GIT_CONFIG");
+}
+function workTreeGit(args, added = {}) {
+  const env = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && passes(name))
+      env[name] = value;
+  }
+  const user = process.env.ATOMATON_UNTRUSTED_USER ?? "";
+  if (user === "")
+    return { cmd: ["git", ...args], env: { ...env, ...added } };
+  if (process.env.ATOMATON_UNTRUSTED_BUN_CACHE)
+    env.BUN_INSTALL_CACHE_DIR = process.env.ATOMATON_UNTRUSTED_BUN_CACHE;
+  const carried = Object.entries({ ...env, ...added, USER: user, LOGNAME: user }).map(([name, value]) => `${name}=${value}`);
+  return { cmd: ["sudo", "-n", "-u", user, "--", "env", "-i", ...carried, "git", ...args], env: { ...env, ...added } };
+}
+
+// src/domain/machinery/bun-isolation.ts
+var BUN_ISOLATION_FLAGS = ["--config=/dev/null", "--no-env-file"];
+var ISOLATED_BUN = ["bun", ...BUN_ISOLATION_FLAGS].join(" ");
 
 // src/domain/delivery/api-usage.ts
 function isSearchCall(args) {
@@ -370,6 +413,17 @@ function fileStore(dir) {
   };
 }
 
+// src/adapters/runner/pause.ts
+var PAUSE_CAP_VAR = "ATOMATON_PAUSE_CAP_MS";
+function capped(ms) {
+  const raw = (process.env[PAUSE_CAP_VAR] ?? "").trim();
+  const cap = raw === "" ? NaN : Number(raw);
+  return cap >= 0 ? Math.min(ms, cap) : ms;
+}
+function pause(ms) {
+  Bun.sleepSync(capped(ms));
+}
+
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
 var exitHookRegistered = false;
@@ -435,7 +489,88 @@ ${reason}` : reason };
 }
 function ghCommand() {
   const fake = (process.env.ATOMATON_FAKE_GH ?? "").trim();
-  return fake ? [process.execPath, fake] : ["gh"];
+  return fake ? [process.execPath, ...BUN_ISOLATION_FLAGS, fake] : ["gh"];
+}
+var METHOD_FLAGS = ["-X", "--method"];
+var BODY_FLAGS = ["-f", "--raw-field", "-F", "--field", "--input", "--field-file"];
+var API_WRITE_FLAGS = [...METHOD_FLAGS, ...BODY_FLAGS];
+var READ_COMMANDS = new Set([
+  "auth token",
+  "issue list",
+  "issue view",
+  "label list",
+  "pr checks",
+  "pr diff",
+  "pr list",
+  "pr view",
+  "release download",
+  "release list",
+  "release view",
+  "repo view",
+  "run download",
+  "run list",
+  "run view",
+  "workflow list",
+  "workflow view"
+]);
+function writeRefusal(args) {
+  const [command, subcommand] = args;
+  if (command === "api")
+    return apiWriteRefusal(args);
+  if (command === "search" || READ_COMMANDS.has(`${command} ${subcommand}`))
+    return null;
+  return `\`gh ${command} ${subcommand}\` is not one of the subcommands known to read`;
+}
+function apiWriteRefusal(args) {
+  let method;
+  let body;
+  for (const [index, arg] of args.entries()) {
+    const short = /^-i*X=?(.*)$/.exec(arg);
+    if (arg === "--method" || short?.[1] === "")
+      method = args[index + 1];
+    else if (short)
+      method = short[1];
+    else if (arg.startsWith("--method="))
+      method = arg.slice("--method=".length);
+    else if (BODY_FLAGS.includes(arg.split("=", 1)[0]) || /^-i*[fF]/.test(arg))
+      body = arg;
+  }
+  if (endpointKey(args) === "api graphql") {
+    const unreadable = args.some((arg) => arg.startsWith("--input") || /(^|=)query=@/.test(arg));
+    if (unreadable)
+      return "its GraphQL document is in a file, where it cannot be checked";
+    return args.some(isMutation) ? "its GraphQL document is a mutation" : null;
+  }
+  if (method !== undefined)
+    return /^(GET|HEAD)$/i.test(method) ? null : `its method is ${method}`;
+  return body === undefined ? null : `${body} makes \`gh api\` send a POST`;
+}
+function isMutation(arg) {
+  const document = /^(?:-i*[fF]=?|--(?:raw-)?field=)?query=([\s\S]*)$/.exec(arg)?.[1];
+  if (document === undefined)
+    return false;
+  const code = document.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*/g, " ");
+  let depth = 0;
+  let opening = true;
+  for (const [token] of code.matchAll(/[{}()]|\w+/g)) {
+    if (token === "{" || token === "(")
+      depth++;
+    else if (token === "}" || token === ")") {
+      depth--;
+      opening = token === "}" && depth === 0;
+    } else if (depth === 0) {
+      if (opening && (token === "mutation" || token === "subscription"))
+        return true;
+      opening = false;
+    }
+  }
+  return false;
+}
+function refuseWriteInRead(args) {
+  const why = writeRefusal(args);
+  if (why === null)
+    return;
+  throw new Error(`Refusing \`gh ${args.join(" ")}\` in a reading call: ${why}. ` + "Writes go through a component in adapters/github/ops/.");
 }
 function gh(...args) {
   return runGh(args);
@@ -496,16 +631,17 @@ function runPaginated(args, env) {
   return { ...result, stderr };
 }
 function ghRead(...args) {
-  return retryRead(args, () => gh(...args));
+  refuseWriteInRead(args);
+  return retryRead(`gh ${args.slice(0, 2).join(" ")}`, () => gh(...args), looksTransient);
 }
 var READ_RETRY_DELAY_MS = [2000, 6000];
-function retryRead(argv, attempt) {
+function retryRead(what, attempt, transient) {
   let result = attempt();
   for (const delay of READ_RETRY_DELAY_MS) {
-    if (result.code === 0 || !looksTransient(result))
+    if (result.code === 0 || !transient(result))
       return result;
-    console.error(`::warning::gh ${argv.slice(0, 2).join(" ")} failed transiently, retrying: ${result.stderr || result.stdout}`);
-    Bun.sleepSync(delay);
+    console.error(`::warning::${what} failed transiently, retrying: ${result.stderr || result.stdout}`);
+    pause(delay);
     result = attempt();
   }
   return result;
@@ -517,7 +653,105 @@ function looksTransient(result) {
   return /(timeout|timed out|connection reset|unexpected EOF|TLS handshake|temporary failure)/i.test(text);
 }
 function gitRun(...args) {
-  return run(["git", ...args]);
+  const { cmd, env } = workTreeGit(args);
+  return run(cmd, env);
+}
+function retryGitRemoteRead(command, run) {
+  return retryRead(`git ${command}`, run, (result) => looksTransient(result) || /(could not resolve host|failed to connect|couldn't connect|connection (refused|timed out)|returned error: (429|5[0-9][0-9])|early EOF|RPC failed|hung up unexpectedly|GnuTLS|SSL_ERROR|HTTP\/2 stream)/i.test(result.stderr));
+}
+
+// src/adapters/github/git-network.ts
+import { chmodSync, mkdtempSync, readFileSync as readFileSync3, rmSync as rmSync2, statSync, writeFileSync as writeFileSync2 } from "fs";
+import { tmpdir } from "os";
+import { join as join2, resolve } from "path";
+var TIMEOUT_MS = 10 * 60 * 1000;
+function remoteUrl() {
+  const repo = process.env.GITHUB_REPOSITORY ?? "";
+  if (repo === "")
+    throw new Error("GITHUB_REPOSITORY is not set, so there is no remote git may be handed the token for.");
+  return `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${repo}`;
+}
+function isolatedGitEnv(gitDir, remote) {
+  const env = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && !name.startsWith("GIT_"))
+      env[name] = value;
+  }
+  Object.assign(env, {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_DIR: gitDir,
+    GIT_TERMINAL_PROMPT: "0"
+  });
+  const token = process.env.ATOMATON_GIT_TOKEN || process.env.GH_TOKEN || "";
+  if (token !== "" && remote.startsWith("https://")) {
+    env.GIT_CONFIG_COUNT = "1";
+    env.GIT_CONFIG_KEY_0 = `http.${new URL(remote).origin}/.extraheader`;
+    env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+  }
+  return env;
+}
+function openPrivateRepo() {
+  const url = remoteUrl();
+  const dir = mkdtempSync(join2(tmpdir(), "atomaton-git-"));
+  const remove = () => rmSync2(dir, { recursive: true, force: true });
+  process.once("exit", remove);
+  const repo = {
+    dir,
+    git(args, options = {}) {
+      const env = { ...isolatedGitEnv(dir, url), ...options.env };
+      if (options.cwd !== undefined)
+        delete env.GIT_DIR;
+      const proc = Bun.spawnSync({
+        cmd: ["git", ...args],
+        cwd: options.cwd ?? dir,
+        env,
+        stdin: options.stdin === undefined ? "ignore" : Buffer.from(options.stdin),
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: TIMEOUT_MS
+      });
+      const stdout = proc.stdout?.toString("utf8") ?? "";
+      const stderr = proc.stderr?.toString("utf8").trim() ?? "";
+      return {
+        bytes: proc.stdout ?? Buffer.alloc(0),
+        code: proc.exitedDueToTimeout ? 1 : proc.exitCode ?? 1,
+        stdout: options.raw ? stdout : stdout.trim(),
+        stderr: proc.exitedDueToTimeout ? `${stderr}
+git timed out after ${TIMEOUT_MS / 1000}s and was stopped`.trim() : stderr
+      };
+    },
+    dispose() {
+      process.off("exit", remove);
+      remove();
+    }
+  };
+  const init = repo.git(["init", "--quiet", "--bare", "--template=", "--shared=0644", dir]);
+  if (init.code !== 0)
+    throw new Error(`could not create a private git directory: ${init.stderr}`);
+  chmodSync(dir, 493);
+  for (const [name, value] of [
+    ["core.hooksPath", "/dev/null"],
+    ["core.alternateRefsCommand", "true"],
+    ["remote.origin.url", url],
+    ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]
+  ]) {
+    repo.git(["config", name, value]);
+  }
+  return repo;
+}
+function gitLsRemote(...args) {
+  const repo = openPrivateRepo();
+  try {
+    return retryGitRemoteRead("ls-remote", () => repo.git([
+      "ls-remote",
+      ...args.filter((arg) => arg.startsWith("-")),
+      remoteUrl(),
+      ...args.filter((arg) => !arg.startsWith("-"))
+    ]));
+  } finally {
+    repo.dispose();
+  }
 }
 
 // src/domain/machinery/machinery-layout.ts
@@ -563,6 +797,7 @@ var AGENT_ENV_NAMES = [
   "ATOMATON_UNTRUSTED_BUN_CACHE",
   MACHINERY_ROOT_VAR,
   "GITHUB_REPOSITORY",
+  "GITHUB_SERVER_URL",
   "BRANCH",
   "NUMBER",
   "NOTIFY",
@@ -668,6 +903,15 @@ var CHECKS = {
 };
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
+// src/domain/work/label-names.ts
+var DEFAULT_LABELS = {
+  in_progress: "atomaton/in-progress",
+  waiting_for_person: "atomaton/waiting-for-person",
+  waiting_for_retry: "atomaton/waiting-for-retry",
+  sub_issue: "atomaton/sub-issue",
+  launched: "atomaton/launched"
+};
+
 // src/domain/work/agent-name.ts
 var AGENT_NAME_PATTERN = "[a-z][a-z0-9-]*";
 var AGENT_NAME_RE = new RegExp(`^${AGENT_NAME_PATTERN}$`);
@@ -762,7 +1006,7 @@ var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
-var CHAIN_LABELS = ["in_progress", "waiting_for_person", "waiting_for_retry", "sub_issue", "launched"];
+var CHAIN_LABELS = Object.keys(DEFAULT_LABELS);
 
 // src/domain/delivery/shipped-workflows.ts
 function dispatchableWorkflow(name) {
@@ -788,7 +1032,7 @@ var REQUIRED_AGENT_KEYS = [
 var CONFIG_SCHEMA = {
   children: {
     base_branch: null,
-    environment: { children: { setup_commands: null, extras: null, max_reloads: null } },
+    environment: { children: { system_commands: null, setup_commands: null, extras: null, max_reloads: null } },
     checks: {
       children: {
         jobs: null,
@@ -876,7 +1120,7 @@ function log(message) {
   console.error(`[atomaton-branch-reads] ${message}`);
 }
 function readOriginBranch(branch) {
-  const { code, stdout, stderr } = gitRun("ls-remote", "--heads", "origin", `refs/heads/${branch}`);
+  const { code, stdout, stderr } = gitLsRemote("--heads", `refs/heads/${branch}`);
   if (code !== 0) {
     const why = `could not read '${branch}' from origin: ${stderr || stdout || `git ls-remote exited ${code}`}`;
     log(`WARN ${why}`);
@@ -917,7 +1161,7 @@ var NO_PATCH = "[diff not shown: GitHub sent no patch for this file, which it do
 var UNREADABLE_ENTRY = "[diff not shown: an entry of the file list could not be read, so at least one " + "file is missing from this diff]";
 
 // src/entrypoints/machinery/lib/pr-head-branch.ts
-var PR_HEAD_FIELDS = "headRefName,isCrossRepository";
+var PR_HEAD_FIELDS = "headRefName,isCrossRepository,state";
 function prHead(pr) {
   return {
     branch: typeof pr?.headRefName === "string" ? pr.headRefName.trim() : "",
@@ -947,7 +1191,9 @@ function resolvePrHeadBranch(repo, number) {
     return { branch: "", refusal: { kind: "origin-unreadable", detail: onOrigin.why } };
   }
   if (!onOrigin.present) {
-    return { branch: "", refusal: { kind: "not-on-origin", branch: head.branch } };
+    const state = read.value?.state;
+    const closed = state === "MERGED" || state === "CLOSED";
+    return { branch: "", refusal: { kind: "not-on-origin", branch: head.branch, closed } };
   }
   return { branch: head.branch, refusal: null };
 }
@@ -985,6 +1231,21 @@ function block(name, value) {
 ${body}${delimiter}
 `;
 }
+function writeGitHubEnv(variables) {
+  const path = process.env.GITHUB_ENV;
+  if (!path)
+    return;
+  appendFileSync2(path, Object.entries(variables).map(([name, value]) => `${name}=${value}
+`).join(""));
+}
+
+// src/entrypoints/machinery/lib/setup-failure.ts
+var SETUP_FAILURE_VAR = "ATOMATON_SETUP_FAILURE";
+function recordSetupFailure(reason) {
+  const line = reason.replace(/\s*[\r\n]+\s*/g, " ").replaceAll("`", "'").slice(0, 500);
+  console.error(`::error::${line}`);
+  writeGitHubEnv({ [SETUP_FAILURE_VAR]: line });
+}
 
 // src/entrypoints/machinery/resolve-pr-branch.ts
 var ref = defineScript(import.meta.url);
@@ -1000,14 +1261,23 @@ function main() {
   const number = Number((values.number ?? "").trim());
   let branch = "";
   if (!repo || !Number.isInteger(number) || number <= 0) {
-    log2("missing --repo or --number; this run has no branch to check out");
+    recordSetupFailure("missing --repo or --number; there is no pull request to read");
+    process.exitCode = 1;
   } else {
-    const resolved = resolvePrHeadBranch(repo, number);
-    if (resolved.refusal)
-      log2(describePrHeadRefusal(number, resolved.refusal));
-    branch = resolved.branch;
+    const { branch: resolved, refusal } = resolvePrHeadBranch(repo, number);
+    branch = resolved;
+    if (refusal) {
+      const reason = describePrHeadRefusal(number, refusal);
+      if (refusal.kind === "fork" || refusal.kind === "not-on-origin" && refusal.closed) {
+        log2(`${reason}; staying on the detached checkout`);
+      } else {
+        recordSetupFailure(reason);
+        process.exitCode = 1;
+      }
+    }
   }
-  log2(branch ? `the pull request's head branch is ${branch}` : "no head branch to check out; staying on the detached checkout");
+  if (branch)
+    log2(`the pull request's head branch is ${branch}`);
   writeStepOutput({ branch });
 }
 if (import.meta.main)

@@ -32,6 +32,16 @@ jobs:
       type: ${{ steps.resolve.outputs.type }}
       notify: ${{ steps.resolve.outputs.notify }}
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -83,13 +93,15 @@ jobs:
           NUMBER: ${{ github.event.issue.number }}
           SENDER: ${{ github.event.sender.login }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/resolve-entry-agent.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/resolve-entry-agent.ts"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true

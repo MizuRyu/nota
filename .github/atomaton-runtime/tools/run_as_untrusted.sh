@@ -3,7 +3,8 @@
 #
 # The runner starts `atoma` as atomaton-tools, and atoma starts every server as
 # its own child. This is the one line that puts the shell server, and every server
-# a project adds, on the other uid.
+# a project adds, on the other uid. `run-environment-setup.ts` runs the setup of the
+# pull request's tree through it too.
 #
 # ## Why sudo rather than a second atoma
 #
@@ -43,6 +44,10 @@
 # /run/user/<uid> for the untrusted user. HOME stays the runner's.
 # BUN_INSTALL_CACHE_DIR is replaced too, when the run names one for this user.
 #
+# ATOMATON_UNTRUSTED_USER is left behind: it says "there is a user to drop to",
+# and the process receiving it is already that user, with no sudo rule. Carried
+# over, `work-tree-git.ts` would try to drop again and every git there would fail.
+#
 # ## Where there is no second user
 #
 # `check-live-tools.sh` starts every server of a release candidate, and
@@ -75,7 +80,7 @@ fi
 declare -a pass_env=()
 while IFS= read -r -d '' entry; do
   case "$entry" in
-    "_"=* | "BASH_FUNC_"* | "USER="* | "LOGNAME="* | "XDG_RUNTIME_DIR="*) continue ;;
+    "_"=* | "BASH_FUNC_"* | "USER="* | "LOGNAME="* | "XDG_RUNTIME_DIR="* | "ATOMATON_UNTRUSTED_USER="*) continue ;;
   esac
   pass_env+=("$entry")
 done < <(env -0)

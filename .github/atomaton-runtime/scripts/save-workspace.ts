@@ -7,20 +7,47 @@ import { parseArgs } from "util";
 
 // src/entrypoints/machinery/lib/atomaton-data.ts
 import {
-  chmodSync,
+  chmodSync as chmodSync2,
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempSync as mkdtempSync2,
   readdirSync,
   readlinkSync,
-  rmSync,
-  statSync,
+  rmSync as rmSync2,
+  statSync as statSync2,
   symlinkSync,
-  writeFileSync
+  writeFileSync as writeFileSync2
 } from "fs";
+import { tmpdir as tmpdir2 } from "os";
+import { dirname, join as join2, relative } from "path";
+
+// src/adapters/github/git-network.ts
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { dirname, join, relative } from "path";
+import { join, resolve } from "path";
+
+// src/adapters/github/work-tree-git.ts
+var PASSED = new Set([
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "TMPDIR",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "BUN_INSTALL_CACHE_DIR",
+  "npm_config_cache",
+  "PIP_CACHE_DIR",
+  "CARGO_HOME"
+]);
+
+// src/domain/machinery/bun-isolation.ts
+var BUN_ISOLATION_FLAGS = ["--config=/dev/null", "--no-env-file"];
+var ISOLATED_BUN = ["bun", ...BUN_ISOLATION_FLAGS].join(" ");
 
 // src/domain/work/mention.ts
 var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
@@ -109,24 +136,112 @@ var VALUE_FLAGS2 = new Set(["--jq", "-q", "-H", "--header"]);
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
 var RUN_TIMEOUT_MS = 10 * 60000;
-function run(cmd, env) {
-  const proc = Bun.spawnSync({
-    cmd,
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: RUN_TIMEOUT_MS,
-    ...env === undefined ? {} : { env }
-  });
-  const stdout = proc.stdout ? proc.stdout.toString("utf8").trim() : "";
-  const stderr = proc.stderr ? proc.stderr.toString("utf8").trim() : "";
-  if (!proc.exitedDueToTimeout)
-    return { code: proc.exitCode ?? 1, stdout, stderr };
-  const reason = `${cmd[0]} timed out after ${RUN_TIMEOUT_MS / 1000}s and was stopped`;
-  return { code: 1, stdout, stderr: stderr ? `${stderr}
-${reason}` : reason };
+var METHOD_FLAGS = ["-X", "--method"];
+var BODY_FLAGS = ["-f", "--raw-field", "-F", "--field", "--input", "--field-file"];
+var API_WRITE_FLAGS = [...METHOD_FLAGS, ...BODY_FLAGS];
+var READ_COMMANDS = new Set([
+  "auth token",
+  "issue list",
+  "issue view",
+  "label list",
+  "pr checks",
+  "pr diff",
+  "pr list",
+  "pr view",
+  "release download",
+  "release list",
+  "release view",
+  "repo view",
+  "run download",
+  "run list",
+  "run view",
+  "workflow list",
+  "workflow view"
+]);
+
+// src/adapters/github/git-network.ts
+var TIMEOUT_MS = 10 * 60 * 1000;
+function remoteUrl() {
+  const repo = process.env.GITHUB_REPOSITORY ?? "";
+  if (repo === "")
+    throw new Error("GITHUB_REPOSITORY is not set, so there is no remote git may be handed the token for.");
+  return `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${repo}`;
 }
-function gitRun(...args) {
-  return run(["git", ...args]);
+function isolatedGitEnv(gitDir, remote) {
+  const env = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && !name.startsWith("GIT_"))
+      env[name] = value;
+  }
+  Object.assign(env, {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_DIR: gitDir,
+    GIT_TERMINAL_PROMPT: "0"
+  });
+  const token = process.env.ATOMATON_GIT_TOKEN || process.env.GH_TOKEN || "";
+  if (token !== "" && remote.startsWith("https://")) {
+    env.GIT_CONFIG_COUNT = "1";
+    env.GIT_CONFIG_KEY_0 = `http.${new URL(remote).origin}/.extraheader`;
+    env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+  }
+  return env;
+}
+function openPrivateRepo() {
+  const url = remoteUrl();
+  const dir = mkdtempSync(join(tmpdir(), "atomaton-git-"));
+  const remove = () => rmSync(dir, { recursive: true, force: true });
+  process.once("exit", remove);
+  const repo = {
+    dir,
+    git(args, options = {}) {
+      const env = { ...isolatedGitEnv(dir, url), ...options.env };
+      if (options.cwd !== undefined)
+        delete env.GIT_DIR;
+      const proc = Bun.spawnSync({
+        cmd: ["git", ...args],
+        cwd: options.cwd ?? dir,
+        env,
+        stdin: options.stdin === undefined ? "ignore" : Buffer.from(options.stdin),
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: TIMEOUT_MS
+      });
+      const stdout = proc.stdout?.toString("utf8") ?? "";
+      const stderr = proc.stderr?.toString("utf8").trim() ?? "";
+      return {
+        bytes: proc.stdout ?? Buffer.alloc(0),
+        code: proc.exitedDueToTimeout ? 1 : proc.exitCode ?? 1,
+        stdout: options.raw ? stdout : stdout.trim(),
+        stderr: proc.exitedDueToTimeout ? `${stderr}
+git timed out after ${TIMEOUT_MS / 1000}s and was stopped`.trim() : stderr
+      };
+    },
+    dispose() {
+      process.off("exit", remove);
+      remove();
+    }
+  };
+  const init = repo.git(["init", "--quiet", "--bare", "--template=", "--shared=0644", dir]);
+  if (init.code !== 0)
+    throw new Error(`could not create a private git directory: ${init.stderr}`);
+  chmodSync(dir, 493);
+  for (const [name, value] of [
+    ["core.hooksPath", "/dev/null"],
+    ["core.alternateRefsCommand", "true"],
+    ["remote.origin.url", url],
+    ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]
+  ]) {
+    repo.git(["config", name, value]);
+  }
+  return repo;
+}
+var data;
+function dataRepo() {
+  const url = remoteUrl();
+  if (data?.url !== url)
+    data = { url, repo: openPrivateRepo() };
+  return data.repo;
 }
 
 // src/domain/machinery/data-layout.ts
@@ -137,13 +252,14 @@ function workspaceDir(rootIssue) {
 
 // src/entrypoints/machinery/lib/atomaton-data.ts
 var DATA_BRANCH = "atomaton-data";
+function dataGit(...args) {
+  return dataRepo().git(args);
+}
+function dataGitWith(options, ...args) {
+  return dataRepo().git(args, options);
+}
 function gitIn(cwd, ...args) {
-  const proc = Bun.spawnSync({ cmd: ["git", ...args], cwd, stdout: "pipe", stderr: "pipe" });
-  return {
-    code: proc.exitCode ?? 1,
-    stdout: proc.stdout ? proc.stdout.toString("utf8").trim() : "",
-    stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : ""
-  };
+  return dataGitWith({ cwd }, ...args);
 }
 var PUSH_ATTEMPTS = 10;
 function pushBackoff(attempt) {
@@ -168,12 +284,12 @@ function copyWorkspace(source, destination) {
       return false;
     }
     mkdirSync(to, { recursive: true });
-    chmodSync(to, DIRECTORY_MODE);
+    chmodSync2(to, DIRECTORY_MODE);
     for (const entry of entries) {
       if (entry.name === ".git")
         continue;
-      const sourcePath = join(from, entry.name);
-      const targetPath = join(to, entry.name);
+      const sourcePath = join2(from, entry.name);
+      const targetPath = join2(to, entry.name);
       try {
         if (entry.isDirectory()) {
           copy(sourcePath, targetPath);
@@ -181,13 +297,13 @@ function copyWorkspace(source, destination) {
           symlinkSync(readlinkSync(sourcePath), targetPath);
         } else if (entry.isFile()) {
           copyFileSync(sourcePath, targetPath);
-          const executable = (statSync(sourcePath).mode & 73) !== 0;
-          chmodSync(targetPath, executable ? EXECUTABLE_FILE_MODE : FILE_MODE);
+          const executable = (statSync2(sourcePath).mode & 73) !== 0;
+          chmodSync2(targetPath, executable ? EXECUTABLE_FILE_MODE : FILE_MODE);
         } else {
           skipped.push(relative(source, sourcePath));
         }
       } catch {
-        rmSync(targetPath, { recursive: true, force: true });
+        rmSync2(targetPath, { recursive: true, force: true });
         skipped.push(relative(source, sourcePath));
       }
     }
@@ -198,13 +314,13 @@ function copyWorkspace(source, destination) {
 function saveWorkspace(prefix, sourceDir, commitMessage, restoredTree) {
   if (!existsSync(sourceDir))
     return true;
-  if (gitRun("ls-remote", "--exit-code", "origin", DATA_BRANCH).code !== 0) {
+  if (dataGit("ls-remote", "--exit-code", "origin", DATA_BRANCH).code !== 0) {
     console.error(`[${DATA_BRANCH}] ${DATA_BRANCH} does not exist yet; skipping workspace save`);
     return false;
   }
-  gitRun("fetch", "origin", DATA_BRANCH);
-  const worktreeDir = mkdtempSync(join(tmpdir(), "atomaton-data-ws-"));
-  gitRun("worktree", "add", worktreeDir, `origin/${DATA_BRANCH}`);
+  dataGit("fetch", "origin", DATA_BRANCH);
+  const worktreeDir = mkdtempSync2(join2(tmpdir2(), "atomaton-data-ws-"));
+  dataGit("worktree", "add", worktreeDir, `origin/${DATA_BRANCH}`);
   let saved = false;
   try {
     gitIn(worktreeDir, "config", "user.email", "action@github.com");
@@ -212,8 +328,8 @@ function saveWorkspace(prefix, sourceDir, commitMessage, restoredTree) {
     for (let attempt = 1;attempt <= PUSH_ATTEMPTS; attempt++) {
       gitIn(worktreeDir, "fetch", "origin", DATA_BRANCH);
       gitIn(worktreeDir, "reset", "--hard", `origin/${DATA_BRANCH}`);
-      const target = join(worktreeDir, prefix);
-      rmSync(target, { recursive: true, force: true });
+      const target = join2(worktreeDir, prefix);
+      rmSync2(target, { recursive: true, force: true });
       mkdirSync(dirname(target), { recursive: true });
       const skipped = copyWorkspace(sourceDir, target);
       if (skipped === undefined) {
@@ -228,7 +344,7 @@ function saveWorkspace(prefix, sourceDir, commitMessage, restoredTree) {
         console.error(`[${DATA_BRANCH}] the workspace moved while this run worked (a sibling saved); merging its files in`);
         const listed = gitIn(worktreeDir, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", prefix);
         for (const stored of listed.stdout.split("\x00").filter(Boolean)) {
-          if (existsSync(join(worktreeDir, stored)))
+          if (existsSync(join2(worktreeDir, stored)))
             continue;
           const back = gitIn(worktreeDir, "checkout", "HEAD", "--", stored);
           if (back.code !== 0) {
@@ -251,8 +367,8 @@ function saveWorkspace(prefix, sourceDir, commitMessage, restoredTree) {
       pushBackoff(attempt);
     }
   } finally {
-    gitRun("worktree", "remove", "--force", worktreeDir);
-    rmSync(worktreeDir, { recursive: true, force: true });
+    dataGit("worktree", "remove", "--force", worktreeDir);
+    rmSync2(worktreeDir, { recursive: true, force: true });
   }
   return saved;
 }

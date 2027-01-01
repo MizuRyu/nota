@@ -55,6 +55,16 @@ jobs:
       exempt: ${{ steps.entry.outputs.exempt }}
       entry: ${{ steps.entry.outputs.entry }}
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -111,8 +121,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=0
-          bun run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" \
-            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --unfetched "${RUNNER_TEMP}/atomaton-update-unfetched.txt" || STATUS=$?
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" \
+            --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --unfetched "${RUNNER_TEMP}/atomaton-update-unfetched.txt" || STATUS=$?
           if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-unfetched.txt" ]; then
             echo "::error::the update overwrite check did not run and gave no reason; see the log above"
             exit 1
@@ -143,7 +153,7 @@ jobs:
             echo "entry=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          bun run "./.github/atomaton-runtime/scripts/release-verify-entry.ts" --root "pr-head" --entry "${RUNNER_TEMP}/atomaton-verify-entry.txt" --dir "${RUNNER_TEMP}/atomaton-release-verifier"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/release-verify-entry.ts" --root "pr-head" --entry "${RUNNER_TEMP}/atomaton-verify-entry.txt" --dir "${RUNNER_TEMP}/atomaton-release-verifier"
           echo "entry=$(cat "${RUNNER_TEMP}/atomaton-verify-entry.txt")" >> "$GITHUB_OUTPUT"
       - name: Hand the release's program to the job that runs it
         with:
@@ -159,7 +169,7 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -181,6 +191,16 @@ jobs:
     needs:
       - machinery
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -336,7 +356,7 @@ jobs:
         shell: bash
         run: |
           STATUS=0
-          bun run "./.github/atomaton-runtime/scripts/verify-followed-definitions.ts" --root "pr-head" --entry "${{ needs.machinery.outputs.entry }}" --release-dir "${RUNNER_TEMP}/atomaton-release-verifier" \
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/verify-followed-definitions.ts" --root "pr-head" --entry "${{ needs.machinery.outputs.entry }}" --release-dir "${RUNNER_TEMP}/atomaton-release-verifier" \
             --report "${RUNNER_TEMP}/atomaton-definitions-problems.txt" || STATUS=$?
           echo "problems=$(base64 -w0 < "${RUNNER_TEMP}/atomaton-definitions-problems.txt")" >> "$GITHUB_OUTPUT"
           exit $STATUS
@@ -345,7 +365,7 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -376,6 +396,16 @@ jobs:
       - machinery
       - definitions
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -528,8 +558,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=0
-          bun run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" \
-            --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --unfetched "${RUNNER_TEMP}/atomaton-update-unfetched.txt" || STATUS=$?
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/verify-update-overwrite.ts" --root "pr-head" --base "." --repo "${{ github.repository }}" --number "${{ inputs.number }}" \
+            --report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" --exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --unfetched "${RUNNER_TEMP}/atomaton-update-unfetched.txt" || STATUS=$?
           if [ "$STATUS" -ne 0 ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" ] && [ ! -s "${RUNNER_TEMP}/atomaton-update-unfetched.txt" ]; then
             echo "::error::the update overwrite check did not run and gave no reason; see the log above"
             exit 1
@@ -550,14 +580,15 @@ jobs:
           ATOMATON_RUNS_ON_WATCH: ${{ vars.ATOMATON_RUNS_ON_WATCH }}
           REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/warn-runs-on.ts" --config "pr-head/.github/atomaton/config.yaml" || true
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/warn-runs-on.ts" --config "pr-head/.github/atomaton/config.yaml" || true
       - name: Validate the deliverable this pull request would merge
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=0
-          bun run "./.github/atomaton-runtime/scripts/validate-deliverable.ts" --root "pr-head" --report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" || STATUS=$?
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/validate-deliverable.ts" --root "pr-head" --report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" \
+            --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" || STATUS=$?
           if [ "$STATUS" -gt 1 ] && [ ! -s "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" ]; then
             echo "::error::the deliverable could not be validated and gave no reason; see the log above"
             exit 1
@@ -571,10 +602,11 @@ jobs:
           DEFINITIONS_PROBLEMS: ${{ needs.definitions.outputs.problems }}
         run: |
           printf '%s' "$DEFINITIONS_PROBLEMS" | base64 -d > "${RUNNER_TEMP}/atomaton-definitions-problems.txt"
-          bun run "./.github/atomaton-runtime/scripts/validate-pull-request.ts" --repo "${{ github.repository }}" --number "${{ inputs.number }}" --branch "${{ inputs.branch }}" --def-dir "./.github/atomaton/agent-definitions" \
-            --asked-by-person "${{ inputs.asked_by_person }}" --ask "${{ inputs.ask }}" --ci-run "${{ inputs.ci_run }}" --machinery-result "${{ needs.machinery.result }}" --definitions-result "${{ needs.definitions.result }}" \
-            --deliverable-report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" --head-tree "pr-head" --definitions-report "${RUNNER_TEMP}/atomaton-definitions-problems.txt" \
-            --update-report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" --update-exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" --update-unfetched "${RUNNER_TEMP}/atomaton-update-unfetched.txt"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/validate-pull-request.ts" --repo "${{ github.repository }}" --number "${{ inputs.number }}" --branch "${{ inputs.branch }}" \
+            --def-dir "./.github/atomaton/agent-definitions" --asked-by-person "${{ inputs.asked_by_person }}" --ask "${{ inputs.ask }}" --ci-run "${{ inputs.ci_run }}" --machinery-result "${{ needs.machinery.result }}" \
+            --definitions-result "${{ needs.definitions.result }}" --deliverable-report "${RUNNER_TEMP}/atomaton-deliverable-problems.txt" --cannot-check "${RUNNER_TEMP}/atomaton-deliverable-cannot-check.txt" --head-tree "pr-head" \
+            --definitions-report "${RUNNER_TEMP}/atomaton-definitions-problems.txt" --update-report "${RUNNER_TEMP}/atomaton-update-overwrite-problems.txt" --update-exempt "${RUNNER_TEMP}/atomaton-update-exempt.txt" \
+            --update-unfetched "${RUNNER_TEMP}/atomaton-update-unfetched.txt"
       - name: Dispatch the agent the result calls for
         shell: bash
         env:
@@ -589,8 +621,8 @@ jobs:
           CLAIM_ID: ${{ steps.validate.outputs.next_claim_id }}
         run: |
           mkdir -p "${{ runner.temp }}/atomaton-run"
-          bun run "./.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${AGENT}" --number "${NUMBER}" --type "pr" --repo "${REPO}" --claim-kind "${CLAIM_KIND}" --claim-id "${CLAIM_ID}" --run-id "${{ github.run_id }}" \
-            --verdict-passed "${VERDICT_PASSED}" --context "validation of #${NUMBER} finished: ${SUMMARY}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/dispatch-agent.ts" --agent "${AGENT}" --number "${NUMBER}" --type "pr" --repo "${REPO}" --claim-kind "${CLAIM_KIND}" --claim-id "${CLAIM_ID}" \
+            --run-id "${{ github.run_id }}" --verdict-passed "${VERDICT_PASSED}" --context "validation of #${NUMBER} finished: ${SUMMARY}"
         if: steps.validate.outputs.next_agent != ''
       - name: 'Move the turn labels: a green verdict with nobody to start hands the pull request to a person'
         shell: bash
@@ -601,7 +633,8 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           PARK_RECORD: ${{ steps.validate.outputs.park_record }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "giving-back" --number "${NUMBER}" --repo "${{ github.repository }}" --ask "${ASK}" --run-id "${RUN_ID}" --ending-comment-id "${PARK_RECORD}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "giving-back" --number "${NUMBER}" --repo "${{ github.repository }}" --ask "${ASK}" --run-id "${RUN_ID}" \
+            --ending-comment-id "${PARK_RECORD}"
         if: steps.validate.outputs.next_agent == '' && steps.validate.outputs.hand_to_person == 'true'
       - name: 'Hand the node back: the checks this wait was for never concluded'
         shell: bash
@@ -612,7 +645,7 @@ jobs:
           ASK: ${{ inputs.ask }}
           CI_RUN: ${{ steps.validate.outputs.ci_run }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/expire-checks-wait.ts" --repo "${REPO}" --number "${NUMBER}" --why "no-conclusion" --ask "${ASK}" --ci-run "${CI_RUN}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/expire-checks-wait.ts" --repo "${REPO}" --number "${NUMBER}" --why "no-conclusion" --ask "${ASK}" --ci-run "${CI_RUN}"
         if: steps.validate.outputs.next_agent == '' && steps.validate.outputs.conclusion == '' && steps.validate.outputs.cannot_check != 'true' && steps.validate.outputs.parked != 'true' && inputs.asked_by_person != 'true'
       - name: 'Hand the node back: the validation failed'
         shell: bash
@@ -622,14 +655,16 @@ jobs:
           NUMBER: ${{ inputs.number }}
           ASK: ${{ inputs.ask }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/report-validation-failure.ts" --repo "${REPO}" --number "${NUMBER}" --ask "${ASK}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/report-validation-failure.ts" --repo "${REPO}" --number "${NUMBER}" --ask "${ASK}"
         if: always() && job.status == 'failure' && steps.validate.outputs.failure_reported != 'true' && steps.validate.outputs.parked != 'true'
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -657,6 +692,16 @@ jobs:
     needs:
       - validate
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -708,13 +753,15 @@ jobs:
           REPO: ${{ github.repository }}
           NUMBER: ${{ inputs.number }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/auto-merge.ts" --repo "${REPO}" --number "${NUMBER}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/auto-merge.ts" --repo "${REPO}" --number "${NUMBER}"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
