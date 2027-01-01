@@ -4165,6 +4165,50 @@
           "loop_recoveries": 0
         }
       ]
+    },
+    {
+      "path": "sessions/pr-98/reviewer.json",
+      "agent": "reviewer",
+      "messages": 55,
+      "calls": 24,
+      "failed": 0,
+      "refused": 0,
+      "skills": [
+        "japanese"
+      ],
+      "reported": true,
+      "tools": {
+        "get_pr_diff": 1,
+        "get_pr": 1,
+        "grep": 9,
+        "read": 10,
+        "check_merge_readiness": 2,
+        "load_skill": 1
+      },
+      "acts": {},
+      "runs": [
+        {
+          "started": "2027-01-01T12:36:09Z",
+          "ended": "2027-01-01T12:37:10Z",
+          "seconds": 61,
+          "ended_because": "completed",
+          "messages": 55,
+          "compactions": 0,
+          "iterations": 15,
+          "server_calls": {
+            "files_readonly": {
+              "grep": 9,
+              "read": 10
+            },
+            "github": {
+              "check_merge_readiness": 2,
+              "get_pr": 1,
+              "get_pr_diff": 1
+            }
+          },
+          "loop_recoveries": 0
+        }
+      ]
     }
   ]
 }
