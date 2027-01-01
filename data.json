@@ -1,8 +1,9 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2027-01-01T18:02:18.491Z",
+  "generatedAt": "2027-01-01T21:02:52.781Z",
   "fullReadAt": "2027-01-01T18:02:18.491Z",
+  "runNumber": "152",
   "truncated": [],
   "issues": [
     {
@@ -1113,24 +1114,23 @@
   ],
   "unlinkedPrs": [
     {
-      "number": 98,
-      "title": "Take Atomaton v0.46.0 onto this tree",
-      "url": "https://github.com/MizuRyu/nota/pull/98",
+      "number": 99,
+      "title": "Take Atomaton v0.46.2 onto this tree",
+      "url": "https://github.com/MizuRyu/nota/pull/99",
       "state": "OPEN",
-      "turnState": "needs",
+      "turnState": "running",
       "draft": false,
-      "checks": "SUCCESS",
+      "checks": "FAILURE",
       "labels": [
-        "atomaton/waiting-for-person"
+        "atomaton/in-progress"
       ],
-      "updatedAt": "2027-01-01T13:04:40Z",
+      "updatedAt": "2027-01-01T21:02:32Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
       },
       "commenters": [],
       "lastHumanComment": null,
-      "agent": "engineer",
       "issues": []
     },
     {
@@ -1144,7 +1144,7 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2027-01-01T12:23:14Z",
+      "updatedAt": "2027-01-01T20:44:07Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
@@ -1164,7 +1164,7 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2027-01-01T12:23:12Z",
+      "updatedAt": "2027-01-01T20:44:05Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
@@ -1184,14 +1184,34 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2027-01-01T12:23:10Z",
+      "updatedAt": "2027-01-01T20:44:03Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
       },
       "commenters": [],
       "lastHumanComment": null,
-      "agent": "reviewer",
+      "issues": []
+    },
+    {
+      "number": 98,
+      "title": "Take Atomaton v0.46.0 onto this tree",
+      "url": "https://github.com/MizuRyu/nota/pull/98",
+      "state": "OPEN",
+      "turnState": "needs",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [
+        "atomaton/waiting-for-person"
+      ],
+      "updatedAt": "2027-01-01T20:44:02Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "lastHumanComment": null,
+      "agent": "engineer",
       "issues": []
     },
     {
