@@ -1,25 +1,34 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --config=/dev/null --no-env-file
 // @bun
 
 // src/entrypoints/tools/hooks/archive-before-compaction.ts
-import { existsSync as existsSync2, readFileSync } from "fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from "fs";
+import { join as join2 } from "path";
 
 // src/entrypoints/machinery/lib/atomaton-data.ts
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readlinkSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync
-} from "fs";
-import { tmpdir } from "os";
 import { dirname, join, relative } from "path";
+
+// src/adapters/github/work-tree-git.ts
+var PASSED = new Set([
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "TMPDIR",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "BUN_INSTALL_CACHE_DIR",
+  "npm_config_cache",
+  "PIP_CACHE_DIR",
+  "CARGO_HOME"
+]);
+
+// src/domain/machinery/bun-isolation.ts
+var BUN_ISOLATION_FLAGS = ["--config=/dev/null", "--no-env-file"];
+var ISOLATED_BUN = ["bun", ...BUN_ISOLATION_FLAGS].join(" ");
 
 // src/domain/work/mention.ts
 var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
@@ -108,89 +117,37 @@ var VALUE_FLAGS2 = new Set(["--jq", "-q", "-H", "--header"]);
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
 var RUN_TIMEOUT_MS = 10 * 60000;
-function run(cmd, env) {
-  const proc = Bun.spawnSync({
-    cmd,
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: RUN_TIMEOUT_MS,
-    ...env === undefined ? {} : { env }
-  });
-  const stdout = proc.stdout ? proc.stdout.toString("utf8").trim() : "";
-  const stderr = proc.stderr ? proc.stderr.toString("utf8").trim() : "";
-  if (!proc.exitedDueToTimeout)
-    return { code: proc.exitCode ?? 1, stdout, stderr };
-  const reason = `${cmd[0]} timed out after ${RUN_TIMEOUT_MS / 1000}s and was stopped`;
-  return { code: 1, stdout, stderr: stderr ? `${stderr}
-${reason}` : reason };
-}
-function gitRun(...args) {
-  return run(["git", ...args]);
-}
+var METHOD_FLAGS = ["-X", "--method"];
+var BODY_FLAGS = ["-f", "--raw-field", "-F", "--field", "--input", "--field-file"];
+var API_WRITE_FLAGS = [...METHOD_FLAGS, ...BODY_FLAGS];
+var READ_COMMANDS = new Set([
+  "auth token",
+  "issue list",
+  "issue view",
+  "label list",
+  "pr checks",
+  "pr diff",
+  "pr list",
+  "pr view",
+  "release download",
+  "release list",
+  "release view",
+  "repo view",
+  "run download",
+  "run list",
+  "run view",
+  "workflow list",
+  "workflow view"
+]);
 
-// src/domain/machinery/data-layout.ts
-var SESSIONS_TREE = "sessions/";
-var ARCHIVE_DIR = "archive";
-function sessionDir(type, number) {
-  return `${SESSIONS_TREE}${type}-${number}`;
-}
+// src/adapters/github/git-network.ts
+var TIMEOUT_MS = 10 * 60 * 1000;
 
 // src/entrypoints/machinery/lib/atomaton-data.ts
 var DATA_BRANCH = "atomaton-data";
-function nextArchiveSessionPath(type, number, agent, existingNames) {
-  const escapedAgent = agent.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const archivePattern = new RegExp(`^${escapedAgent}-(\\d+)\\.json$`);
-  const nextNumber = existingNames.map((name) => archivePattern.exec(name)).filter((match) => match !== null).reduce((max, match) => Math.max(max, Number(match[1])), 0) + 1;
-  return `${sessionDir(type, number)}/${ARCHIVE_DIR}/${agent}-${nextNumber}.json`;
-}
-function gitIn(cwd, ...args) {
-  const proc = Bun.spawnSync({ cmd: ["git", ...args], cwd, stdout: "pipe", stderr: "pipe" });
-  return {
-    code: proc.exitCode ?? 1,
-    stdout: proc.stdout ? proc.stdout.toString("utf8").trim() : "",
-    stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : ""
-  };
-}
-var PUSH_ATTEMPTS = 10;
-function pushBackoff(attempt) {
-  if (attempt < PUSH_ATTEMPTS)
-    Bun.sleepSync(Math.random() * Math.min(attempt, 5) * 1000);
-}
 var DATA_REFSPEC = `+refs/heads/${DATA_BRANCH}:refs/remotes/origin/${DATA_BRANCH}`;
-function archiveSession(type, number, agent, content) {
-  if (gitRun("ls-remote", "--exit-code", "origin", DATA_BRANCH).code !== 0)
-    return;
-  gitRun("fetch", "origin", DATA_BRANCH);
-  const worktreeDir = mkdtempSync(join(tmpdir(), "atomaton-data-archive-wt-"));
-  gitRun("worktree", "add", worktreeDir, `origin/${DATA_BRANCH}`);
-  let archivedPath;
-  try {
-    gitIn(worktreeDir, "config", "user.email", "action@github.com");
-    gitIn(worktreeDir, "config", "user.name", "GitHub Actions");
-    for (let attempt = 1;attempt <= PUSH_ATTEMPTS; attempt++) {
-      gitIn(worktreeDir, "fetch", "origin", DATA_BRANCH);
-      gitIn(worktreeDir, "reset", "--hard", `origin/${DATA_BRANCH}`);
-      const archiveDir = join(worktreeDir, sessionDir(type, number), ARCHIVE_DIR);
-      mkdirSync(archiveDir, { recursive: true });
-      const relativePath = nextArchiveSessionPath(type, number, agent, readdirSync(archiveDir));
-      const fullPath = join(worktreeDir, relativePath);
-      if (existsSync(fullPath))
-        continue;
-      writeFileSync(fullPath, content);
-      gitIn(worktreeDir, "add", relativePath);
-      gitIn(worktreeDir, "commit", "-m", `session: archive ${agent} on ${type} ${number}`);
-      if (gitIn(worktreeDir, "push", "origin", `HEAD:${DATA_BRANCH}`).code === 0) {
-        archivedPath = relativePath;
-        break;
-      }
-      console.error(`Archive push attempt ${attempt} failed -- retrying with the latest ${DATA_BRANCH} branch.`);
-      pushBackoff(attempt);
-    }
-  } finally {
-    gitRun("worktree", "remove", "--force", worktreeDir);
-    rmSync(worktreeDir, { recursive: true, force: true });
-  }
-  return archivedPath;
+function compactionArchiveDir(sessionPath) {
+  return join(dirname(sessionPath), "compaction-archive");
 }
 
 // src/entrypoints/tools/hooks/archive-before-compaction.ts
@@ -210,27 +167,21 @@ async function main() {
     return;
   }
   const path = payload.session_path ?? "";
-  if (!path || !existsSync2(path)) {
+  if (!path || !existsSync(path)) {
     console.error(`archive-before-compaction: no session at ${path || "(no path given)"}; nothing archived`);
     console.log(JSON.stringify({ archived: false }));
     return;
   }
-  const type = process.env.TYPE === "pr" ? "pr" : "issue";
-  const number = process.env.NUMBER ?? "";
-  const agent = payload.agent ?? "unknown";
-  if (!number) {
-    console.error("archive-before-compaction: NUMBER is not set, so the archive target is unknown; nothing archived");
+  try {
+    const dir = compactionArchiveDir(path);
+    mkdirSync(dir, { recursive: true });
+    const target = join2(dir, `${String(readdirSync(dir).length + 1).padStart(4, "0")}.json`);
+    copyFileSync(path, target);
+    console.error(`archive-before-compaction: session kept for archiving at ${target}`);
+    console.log(JSON.stringify({ archived: true }));
+  } catch (error) {
+    console.error(`archive-before-compaction: could not keep a copy: ${error.message}`);
     console.log(JSON.stringify({ archived: false }));
-    return;
   }
-  const content = readFileSync(path, "utf8");
-  const archivedPath = archiveSession(type, number, agent, content);
-  if (!archivedPath) {
-    console.error("archive-before-compaction: could not archive to atomaton-data");
-    console.log(JSON.stringify({ archived: false }));
-    return;
-  }
-  console.error(`archive-before-compaction: session archived to atomaton-data:${archivedPath}`);
-  console.log(JSON.stringify({ archived: true }));
 }
 await main();

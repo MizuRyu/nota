@@ -50,6 +50,375 @@ function pathList(paths, limit = 10) {
   return paths.length > limit ? `${shown} and ${paths.length - limit} more` : shown;
 }
 
+// src/adapters/github/work-tree-git.ts
+var PASSED = new Set([
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "TMPDIR",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "BUN_INSTALL_CACHE_DIR",
+  "npm_config_cache",
+  "PIP_CACHE_DIR",
+  "CARGO_HOME"
+]);
+function passes(name) {
+  if (PASSED.has(name))
+    return true;
+  if (name === "GIT_CONFIG_GLOBAL" || name === "GIT_CONFIG_NOSYSTEM")
+    return true;
+  return name.startsWith("GIT_") && !name.startsWith("GIT_CONFIG");
+}
+function workTreeGit(args, added = {}) {
+  const env = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && passes(name))
+      env[name] = value;
+  }
+  const user = process.env.ATOMATON_UNTRUSTED_USER ?? "";
+  if (user === "")
+    return { cmd: ["git", ...args], env: { ...env, ...added } };
+  if (process.env.ATOMATON_UNTRUSTED_BUN_CACHE)
+    env.BUN_INSTALL_CACHE_DIR = process.env.ATOMATON_UNTRUSTED_BUN_CACHE;
+  const carried = Object.entries({ ...env, ...added, USER: user, LOGNAME: user }).map(([name, value]) => `${name}=${value}`);
+  return { cmd: ["sudo", "-n", "-u", user, "--", "env", "-i", ...carried, "git", ...args], env: { ...env, ...added } };
+}
+
+// src/adapters/github/git-network.ts
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join, resolve } from "path";
+
+// src/domain/machinery/bun-isolation.ts
+var BUN_ISOLATION_FLAGS = ["--config=/dev/null", "--no-env-file"];
+var ISOLATED_BUN = ["bun", ...BUN_ISOLATION_FLAGS].join(" ");
+
+// src/domain/work/mention.ts
+var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
+var MENTION = new RegExp(`(^|[^\\w@/-])@(${LOGIN_PATTERN})\\b(?!\\/)`, "g");
+
+// src/domain/delivery/api-usage.ts
+var VALUE_FLAGS = new Set([
+  "-X",
+  "--method",
+  "-f",
+  "--raw-field",
+  "-F",
+  "--field",
+  "-H",
+  "--header",
+  "-q",
+  "--jq",
+  "-t",
+  "--template",
+  "--input",
+  "-R",
+  "--repo",
+  "--cache",
+  "--hostname"
+]);
+function endpointKey(args) {
+  const positional = [];
+  for (let i = 0;i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith("-")) {
+      if (VALUE_FLAGS.has(arg))
+        i++;
+      continue;
+    }
+    positional.push(arg);
+  }
+  if (positional[0] !== "api")
+    return positional.slice(0, 2).join(" ") || "(none)";
+  const path = (positional[1] ?? "(none)").split(/[?#]/)[0].replace(/^\//, "");
+  return `api ${path.replace(/^repos\/[^/]+\/[^/]+/, "repos/:repo").replace(/\/\d+(?=\/|$)/g, "/:n")}`;
+}
+
+class CallCounter {
+  counts = new Map;
+  notModified = 0;
+  record(args, requests = 1) {
+    const key = endpointKey(args);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + requests);
+  }
+  recordNotModified() {
+    this.notModified++;
+  }
+  snapshot() {
+    return Object.fromEntries(this.counts);
+  }
+  get total() {
+    let sum = 0;
+    for (const n of this.counts.values())
+      sum += n;
+    return sum;
+  }
+  summary() {
+    if (this.total === 0)
+      return "";
+    const rows = [...this.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const free = this.notModified > 0 ? ` not-modified=${this.notModified}` : "";
+    return `[gh-calls] total=${this.total}${free} ${rows.map(([key, n]) => `${key}=${n}`).join(" ")}`;
+  }
+}
+
+// src/domain/record/gh-calls.ts
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
+
+// src/adapters/github/gh-call-file.ts
+import { AsyncLocalStorage } from "async_hooks";
+var toolCall = new AsyncLocalStorage;
+
+// src/adapters/github/gh-conditional.ts
+var VALUE_FLAGS2 = new Set(["--jq", "-q", "-H", "--header"]);
+
+// src/adapters/runner/pause.ts
+var PAUSE_CAP_VAR = "ATOMATON_PAUSE_CAP_MS";
+function capped(ms) {
+  const raw = (process.env[PAUSE_CAP_VAR] ?? "").trim();
+  const cap = raw === "" ? NaN : Number(raw);
+  return cap >= 0 ? Math.min(ms, cap) : ms;
+}
+function pause(ms) {
+  Bun.sleepSync(capped(ms));
+}
+
+// src/adapters/github/gh.ts
+var calls = new CallCounter;
+var RUN_TIMEOUT_MS = 10 * 60000;
+function run(cmd, env) {
+  const proc = Bun.spawnSync({
+    cmd,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: RUN_TIMEOUT_MS,
+    ...env === undefined ? {} : { env }
+  });
+  const stdout = proc.stdout ? proc.stdout.toString("utf8").trim() : "";
+  const stderr = proc.stderr ? proc.stderr.toString("utf8").trim() : "";
+  if (!proc.exitedDueToTimeout)
+    return { code: proc.exitCode ?? 1, stdout, stderr };
+  const reason = `${cmd[0]} timed out after ${RUN_TIMEOUT_MS / 1000}s and was stopped`;
+  return { code: 1, stdout, stderr: stderr ? `${stderr}
+${reason}` : reason };
+}
+var METHOD_FLAGS = ["-X", "--method"];
+var BODY_FLAGS = ["-f", "--raw-field", "-F", "--field", "--input", "--field-file"];
+var API_WRITE_FLAGS = [...METHOD_FLAGS, ...BODY_FLAGS];
+var READ_COMMANDS = new Set([
+  "auth token",
+  "issue list",
+  "issue view",
+  "label list",
+  "pr checks",
+  "pr diff",
+  "pr list",
+  "pr view",
+  "release download",
+  "release list",
+  "release view",
+  "repo view",
+  "run download",
+  "run list",
+  "run view",
+  "workflow list",
+  "workflow view"
+]);
+var READ_RETRY_DELAY_MS = [2000, 6000];
+function retryRead(what, attempt, transient) {
+  let result = attempt();
+  for (const delay of READ_RETRY_DELAY_MS) {
+    if (result.code === 0 || !transient(result))
+      return result;
+    console.error(`::warning::${what} failed transiently, retrying: ${result.stderr || result.stdout}`);
+    pause(delay);
+    result = attempt();
+  }
+  return result;
+}
+function looksTransient(result) {
+  const text = `${result.stderr} ${result.stdout}`;
+  if (/HTTP (429|5[0-9][0-9])(?![0-9])/.test(text))
+    return true;
+  return /(timeout|timed out|connection reset|unexpected EOF|TLS handshake|temporary failure)/i.test(text);
+}
+function gitRun(...args) {
+  const { cmd, env } = workTreeGit(args);
+  return run(cmd, env);
+}
+function retryGitRemoteRead(command, run) {
+  return retryRead(`git ${command}`, run, (result) => looksTransient(result) || /(could not resolve host|failed to connect|couldn't connect|connection (refused|timed out)|returned error: (429|5[0-9][0-9])|early EOF|RPC failed|hung up unexpectedly|GnuTLS|SSL_ERROR|HTTP\/2 stream)/i.test(result.stderr));
+}
+
+// src/adapters/github/git-network.ts
+var TIMEOUT_MS = 10 * 60 * 1000;
+var SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+function remoteUrl() {
+  const repo = process.env.GITHUB_REPOSITORY ?? "";
+  if (repo === "")
+    throw new Error("GITHUB_REPOSITORY is not set, so there is no remote git may be handed the token for.");
+  return `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${repo}`;
+}
+function isolatedGitEnv(gitDir, remote) {
+  const env = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && !name.startsWith("GIT_"))
+      env[name] = value;
+  }
+  Object.assign(env, {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_DIR: gitDir,
+    GIT_TERMINAL_PROMPT: "0"
+  });
+  const token = process.env.ATOMATON_GIT_TOKEN || process.env.GH_TOKEN || "";
+  if (token !== "" && remote.startsWith("https://")) {
+    env.GIT_CONFIG_COUNT = "1";
+    env.GIT_CONFIG_KEY_0 = `http.${new URL(remote).origin}/.extraheader`;
+    env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+  }
+  return env;
+}
+function borrowWorkTree(repo) {
+  const common = gitRun("rev-parse", "--git-common-dir");
+  if (common.code !== 0)
+    return;
+  const source = resolve(common.stdout);
+  writeFileSync(join(repo.dir, "objects", "info", "alternates"), `${join(source, "objects")}
+`);
+  try {
+    const path = join(source, "shallow");
+    if (statSync(path).isFile()) {
+      const shallow = readFileSync(path, "utf8").split(`
+`).filter((line) => SHA.test(line));
+      if (shallow.length > 0)
+        writeFileSync(join(repo.dir, "shallow"), `${shallow.join(`
+`)}
+`);
+    }
+  } catch {}
+  const listed = gitRun("for-each-ref", "--format=%(objectname)");
+  const shas = [...new Set(listed.stdout.split(`
+`).filter((line) => SHA.test(line)))];
+  if (shas.length === 0)
+    return;
+  const held = repo.git(["cat-file", "--batch-check=%(objectname)"], { stdin: `${shas.join(`
+`)}
+` });
+  const updates = held.stdout.split(`
+`).filter((line) => SHA.test(line)).map((sha) => `create refs/have/${sha} ${sha}
+`);
+  repo.git(["update-ref", "--stdin"], { stdin: updates.join("") });
+}
+function openPrivateRepo() {
+  const url = remoteUrl();
+  const dir = mkdtempSync(join(tmpdir(), "atomaton-git-"));
+  const remove = () => rmSync(dir, { recursive: true, force: true });
+  process.once("exit", remove);
+  const repo = {
+    dir,
+    git(args, options = {}) {
+      const env = { ...isolatedGitEnv(dir, url), ...options.env };
+      if (options.cwd !== undefined)
+        delete env.GIT_DIR;
+      const proc = Bun.spawnSync({
+        cmd: ["git", ...args],
+        cwd: options.cwd ?? dir,
+        env,
+        stdin: options.stdin === undefined ? "ignore" : Buffer.from(options.stdin),
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: TIMEOUT_MS
+      });
+      const stdout = proc.stdout?.toString("utf8") ?? "";
+      const stderr = proc.stderr?.toString("utf8").trim() ?? "";
+      return {
+        bytes: proc.stdout ?? Buffer.alloc(0),
+        code: proc.exitedDueToTimeout ? 1 : proc.exitCode ?? 1,
+        stdout: options.raw ? stdout : stdout.trim(),
+        stderr: proc.exitedDueToTimeout ? `${stderr}
+git timed out after ${TIMEOUT_MS / 1000}s and was stopped`.trim() : stderr
+      };
+    },
+    dispose() {
+      process.off("exit", remove);
+      remove();
+    }
+  };
+  const init = repo.git(["init", "--quiet", "--bare", "--template=", "--shared=0644", dir]);
+  if (init.code !== 0)
+    throw new Error(`could not create a private git directory: ${init.stderr}`);
+  chmodSync(dir, 493);
+  for (const [name, value] of [
+    ["core.hooksPath", "/dev/null"],
+    ["core.alternateRefsCommand", "true"],
+    ["remote.origin.url", url],
+    ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]
+  ]) {
+    repo.git(["config", name, value]);
+  }
+  return repo;
+}
+function openBorrowingRepo() {
+  const repo = openPrivateRepo();
+  borrowWorkTree(repo);
+  return repo;
+}
+function split(args) {
+  return {
+    flags: args.filter((arg) => arg.startsWith("-")),
+    specs: args.filter((arg) => !arg.startsWith("-")).map((spec) => {
+      const [src = "", dst] = spec.replace(/^\+/, "").split(":");
+      return { force: spec.startsWith("+"), src, dst };
+    })
+  };
+}
+function gitFetch(...args) {
+  const { flags, specs } = split(args);
+  const repo = openBorrowingRepo();
+  try {
+    const fetched = retryGitRemoteRead("fetch", () => repo.git([
+      "fetch",
+      "--no-tags",
+      ...flags,
+      "origin",
+      ...specs.map((spec, i) => `+${spec.src}:refs/fetched/${i}`)
+    ]));
+    if (fetched.code !== 0)
+      return fetched;
+    const safe = `safe.directory=${repo.dir}`.replaceAll("'", `'\\''`);
+    return gitRun("fetch", "--no-tags", "--update-shallow", `--upload-pack=git -c '${safe}' upload-pack`, ...flags, repo.dir, ...specs.map((spec, i) => {
+      const dst = spec.dst ?? `refs/remotes/origin/${spec.src.replace(/^refs\/heads\//, "")}`;
+      return `${spec.force || spec.dst === undefined ? "+" : ""}refs/fetched/${i}:${dst}`;
+    }));
+  } finally {
+    repo.dispose();
+  }
+}
+function gitLsRemote(...args) {
+  const repo = openPrivateRepo();
+  try {
+    return retryGitRemoteRead("ls-remote", () => repo.git([
+      "ls-remote",
+      ...args.filter((arg) => arg.startsWith("-")),
+      remoteUrl(),
+      ...args.filter((arg) => !arg.startsWith("-"))
+    ]));
+  } finally {
+    repo.dispose();
+  }
+}
+
 // src/entrypoints/machinery/lib/rescue.ts
 import {
   closeSync,
@@ -58,26 +427,26 @@ import {
   fstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
+  readFileSync as readFileSync2,
   readSync,
   realpathSync,
   lstatSync,
   rmdirSync,
-  rmSync,
-  writeFileSync
+  rmSync as rmSync2,
+  writeFileSync as writeFileSync2
 } from "fs";
-import { dirname, join, resolve } from "path";
+import { dirname, join as join2, resolve as resolve2 } from "path";
 var MAX_BLOB_BYTES = 90 * 1024 * 1024;
 var GIT_TIMEOUT_MS = 180000;
 var ZERO = "0".repeat(40);
 var GITLINK = "160000";
 var WORKFLOWS_DIR = ".github/workflows/";
-var statePath = (dir) => join(dir, "state.json");
-var savedPath = (dir) => join(dir, "saved.json");
-var notePath = (dir) => join(dir, "note.md");
+var statePath = (dir) => join2(dir, "state.json");
+var savedPath = (dir) => join2(dir, "saved.json");
+var notePath = (dir) => join2(dir, "note.md");
 function readJson(path) {
   try {
-    return JSON.parse(readFileSync(path, "utf8"));
+    return JSON.parse(readFileSync2(path, "utf8"));
   } catch {
     return;
   }
@@ -94,6 +463,16 @@ function git(args, options) {
   const proc = Bun.spawnSync(["git", ...args], {
     cwd: options.cwd,
     env: { ...env, GIT_TERMINAL_PROMPT: "0", ...options.env },
+    stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
+    timeout: GIT_TIMEOUT_MS
+  });
+  return { code: proc.exitCode ?? 1, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+}
+function treeGit(args, options) {
+  const { cmd, env } = workTreeGit(args, { GIT_TERMINAL_PROMPT: "0", ...options.env });
+  const proc = Bun.spawnSync(cmd, {
+    cwd: options.cwd,
+    env,
     stdin: options.stdin === undefined ? "ignore" : new TextEncoder().encode(options.stdin),
     timeout: GIT_TIMEOUT_MS
   });
@@ -120,7 +499,7 @@ function indexInfo(paths, entries) {
 }
 var pathOfStage = (line) => line.slice(line.indexOf("\t") + 1);
 function readRepoFile(worktree, relative) {
-  const expected = join(realpathSync(worktree), ".git", relative);
+  const expected = join2(realpathSync(worktree), ".git", relative);
   try {
     if (realpathSync(expected) !== expected)
       return;
@@ -169,52 +548,44 @@ function readHead(worktree) {
   throw new Error("could not read HEAD of the work tree");
 }
 function privateGit(dir, state) {
-  const gitDir = join(dir, "repo", ".git");
+  const gitDir = join2(dir, "repo", ".git");
   const env = {
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_DIR: gitDir,
+    ...isolatedGitEnv(gitDir, remoteUrl()),
     GIT_WORK_TREE: state.worktree,
     GIT_AUTHOR_NAME: "atomaton",
     GIT_AUTHOR_EMAIL: "atomaton@users.noreply.github.com",
     GIT_COMMITTER_NAME: "atomaton",
     GIT_COMMITTER_EMAIL: "atomaton@users.noreply.github.com"
   };
-  const token = process.env.GH_TOKEN ?? "";
-  if (token !== "" && state.remote.startsWith("https://")) {
-    env.GIT_CONFIG_COUNT = "1";
-    env.GIT_CONFIG_KEY_0 = `http.${new URL(state.remote).origin}/.extraheader`;
-    env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
-  }
   return (args, options = {}) => git(["-c", "core.hooksPath=/dev/null", ...args], {
     cwd: dir,
-    env: { ...env, GIT_INDEX_FILE: options.index ?? join(dir, "index") },
+    env: { ...env, GIT_INDEX_FILE: options.index ?? join2(dir, "index") },
     stdin: options.stdin
   });
 }
 function preparePrivateRepo(dir, state) {
-  const gitDir = join(dir, "repo", ".git");
+  const gitDir = join2(dir, "repo", ".git");
   if (!existsSync(gitDir)) {
-    must(git(["init", "--quiet", "--template=", join(dir, "repo")], { cwd: dir }), "git init");
+    must(git(["init", "--quiet", "--template=", join2(dir, "repo")], { cwd: dir }), "git init");
   }
-  mkdirSync(join(gitDir, "objects", "info"), { recursive: true });
-  mkdirSync(join(gitDir, "info"), { recursive: true });
-  writeFileSync(join(gitDir, "objects", "info", "alternates"), `${join(state.worktree, ".git", "objects")}
+  mkdirSync(join2(gitDir, "objects", "info"), { recursive: true });
+  mkdirSync(join2(gitDir, "info"), { recursive: true });
+  writeFileSync2(join2(gitDir, "objects", "info", "alternates"), `${join2(state.worktree, ".git", "objects")}
 `);
   const shallow = shaLines(readRepoText(state.worktree, "shallow"));
   if (shallow.length > 0)
-    writeFileSync(join(gitDir, "shallow"), `${shallow.join(`
+    writeFileSync2(join2(gitDir, "shallow"), `${shallow.join(`
 `)}
 `);
-  writeFileSync(join(gitDir, "info", "exclude"), readRepoText(state.worktree, "info/exclude") ?? "");
+  writeFileSync2(join2(gitDir, "info", "exclude"), readRepoText(state.worktree, "info/exclude") ?? "");
   return privateGit(dir, state);
 }
 function unmergedEntries(dir, worktree, run) {
   const bytes = readRepoFile(worktree, "index");
   if (bytes === undefined)
     return [];
-  const copy = join(dir, "worktree-index");
-  writeFileSync(copy, bytes);
+  const copy = join2(dir, "worktree-index");
+  writeFileSync2(copy, bytes);
   return fields(must(run(["ls-files", "-u", "-z"], { index: copy }), "reading unmerged entries"));
 }
 function changesIn(run, head, index) {
@@ -243,8 +614,8 @@ function unpushable(run, changes) {
 `);
   return [...nested, ...files.filter((_, i) => Number(sizes[i]) > MAX_BLOB_BYTES)];
 }
-function remoteTips(run, remote, ...refs) {
-  const out = must(run(["ls-remote", remote, ...refs]), "git ls-remote");
+function remoteTips(run, ...refs) {
+  const out = must(run(["ls-remote", remoteUrl(), ...refs]), "git ls-remote");
   return new Map(out.split(`
 `).filter(Boolean).map((line) => {
     const [sha, ref] = line.split("\t");
@@ -253,9 +624,9 @@ function remoteTips(run, remote, ...refs) {
 }
 function deleteBranch(run, state) {
   const ref = `refs/heads/${state.branch}`;
-  if (!remoteTips(run, state.remote, ref).has(ref))
+  if (!remoteTips(run, ref).has(ref))
     return;
-  must(run(["push", "--quiet", state.remote, `:${ref}`]), `deleting ${state.branch}`);
+  must(run(["push", "--quiet", remoteUrl(), `:${ref}`]), `deleting ${state.branch}`);
 }
 function syncRescue(dir) {
   const state = readJson(statePath(dir));
@@ -272,11 +643,11 @@ function sync(dir, state) {
   const head = readHead(state.worktree);
   const mergeHeads = shaLines(readRepoText(state.worktree, "MERGE_HEAD"));
   for (const lock of ["index.lock", "snapshot-index.lock"])
-    rmSync(join(dir, lock), { force: true });
-  const headMarker = join(dir, "index-head");
-  if (!existsSync(headMarker) || readFileSync(headMarker, "utf8") !== head) {
+    rmSync2(join2(dir, lock), { force: true });
+  const headMarker = join2(dir, "index-head");
+  if (!existsSync(headMarker) || readFileSync2(headMarker, "utf8") !== head) {
     must(run(["read-tree", head]), "git read-tree");
-    writeFileSync(headMarker, head);
+    writeFileSync2(headMarker, head);
   }
   const gitlinks = [...entriesOf(must(run(["ls-files", "-s", "-z"]), "git ls-files"))].filter(([, entry]) => entry.mode === GITLINK).map(([path]) => `:(exclude,literal)${path}`);
   const added = run(["add", "-A", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"], {
@@ -285,11 +656,11 @@ function sync(dir, state) {
   const unreadable = [...added.stderr.matchAll(/unable to index file '?(.+?)'?$/gm)].map((m) => m[1]);
   if (added.code !== 0 && unreadable.length === 0)
     must(added, "git add");
-  const index = join(dir, "snapshot-index");
-  writeFileSync(index, readFileSync(join(dir, "index")));
+  const index = join2(dir, "snapshot-index");
+  writeFileSync2(index, readFileSync2(join2(dir, "index")));
   const excluded = unpushable(run, changesIn(run, head, index));
   revertInIndex(run, index, excluded);
-  revertInIndex(run, join(dir, "index"), excluded.filter((c) => c.newMode === GITLINK));
+  revertInIndex(run, join2(dir, "index"), excluded.filter((c) => c.newMode === GITLINK));
   const skipped = [...unreadable, ...excluded.map((c) => c.path)];
   const tree = must(run(["write-tree"], { index }), "git write-tree").trim();
   const unmerged = mergeHeads.length > 0 ? unmergedEntries(dir, state.worktree, run) : [];
@@ -299,17 +670,17 @@ function sync(dir, state) {
     return last.outcome === "saved" ? { outcome: "saved", skipped: last.skipped } : { outcome: "cleared" };
   }
   const headTree = must(run(["rev-parse", `${head}^{tree}`]), "git rev-parse").trim();
-  const dirty = tree !== headTree || mergeHeads.length > 0 || skipped.length > 0 || head !== state.startHead && ![...remoteTips(run, state.remote).values()].includes(head);
+  const dirty = tree !== headTree || mergeHeads.length > 0 || skipped.length > 0 || head !== state.startHead && ![...remoteTips(run).values()].includes(head);
   if (!dirty) {
     deleteBranch(run, state);
-    writeFileSync(savedPath(dir), JSON.stringify({ key, outcome: "cleared", skipped }));
+    writeFileSync2(savedPath(dir), JSON.stringify({ key, outcome: "cleared", skipped }));
     return { outcome: "cleared" };
   }
   const push = (snapshotTree, notSaved) => {
     const meta = { head, mergeHeads, unmerged, skipped: notSaved, runId: state.runId };
     const parents = [head, ...mergeHeads].flatMap((p) => ["-p", p]);
     const commit = must(run(["commit-tree", snapshotTree, ...parents, "-F", "-"], { stdin: snapshotMessage(meta) }), "git commit-tree").trim();
-    return run(["push", "--quiet", "--force", state.remote, `${commit}:refs/heads/${state.branch}`]);
+    return run(["push", "--quiet", "--force", remoteUrl(), `${commit}:refs/heads/${state.branch}`]);
   };
   let notSaved = skipped;
   let pushed = push(tree, notSaved);
@@ -322,7 +693,7 @@ function sync(dir, state) {
     }
   }
   must(pushed, `pushing ${state.branch}`);
-  writeFileSync(savedPath(dir), JSON.stringify({ key, outcome: "saved", skipped: notSaved }));
+  writeFileSync2(savedPath(dir), JSON.stringify({ key, outcome: "saved", skipped: notSaved }));
   return { outcome: "saved", skipped: notSaved };
 }
 function discardRescue(dir) {
@@ -338,13 +709,12 @@ function discardRescue(dir) {
 }
 function restoreRescue(args) {
   const { dir, branch, runId } = args;
-  const worktree = resolve(args.worktree);
+  const worktree = resolve2(args.worktree);
   mkdirSync(dir, { recursive: true, mode: 448 });
-  const at = (...a) => git(a, { cwd: worktree });
-  const remote = must(at("remote", "get-url", "origin"), "git remote get-url origin").trim();
+  const at = (...a) => treeGit(a, { cwd: worktree });
+  process.chdir(worktree);
   const state = {
     worktree,
-    remote,
     branch,
     runId,
     startHead: must(at("rev-parse", "HEAD"), "git rev-parse HEAD").trim(),
@@ -357,11 +727,11 @@ function restoreRescue(args) {
     result = { outcome: "failed", why: error instanceof Error ? error.message : String(error) };
     state.disabled = true;
   }
-  writeFileSync(statePath(dir), JSON.stringify(state));
+  writeFileSync2(statePath(dir), JSON.stringify(state));
   return result;
 }
 function fillFromMerge(dir, worktree, snapshot, meta) {
-  const at = (...a) => git(a, { cwd: worktree });
+  const at = (...a) => treeGit(a, { cwd: worktree });
   const [incoming, ...more] = meta.mergeHeads;
   if (incoming === undefined)
     return { tree: `${snapshot}^{tree}`, unmerged: meta.unmerged, conflicts: [] };
@@ -377,8 +747,8 @@ function fillFromMerge(dir, worktree, snapshot, meta) {
   for (const [path, entry] of [...listed(meta.head), ...merged])
     if (entry.mode === GITLINK)
       paths.add(path);
-  const env = { GIT_INDEX_FILE: join(dir, "restore-index") };
-  const onIndex = (args, stdin) => must(git(args, { cwd: worktree, env, stdin }), `git ${args[0]}`);
+  const env = { GIT_INDEX_FILE: join2(worktree, ".git", "atomaton-restore-index") };
+  const onIndex = (args, stdin) => must(treeGit(args, { cwd: worktree, env, stdin }), `git ${args[0]}`);
   onIndex(["read-tree", snapshot]);
   if (paths.size > 0)
     onIndex(["update-index", "-z", "--index-info"], indexInfo(paths, merged));
@@ -390,23 +760,23 @@ function fillFromMerge(dir, worktree, snapshot, meta) {
   };
 }
 function apply(dir, worktree, branch, head) {
-  const at = (...a) => git(a, { cwd: worktree });
+  const at = (...a) => treeGit(a, { cwd: worktree });
   const ref = `refs/heads/${branch}`;
-  const listed = at("ls-remote", "--exit-code", "origin", ref);
+  const listed = gitLsRemote("--exit-code", ref);
   if (listed.code === 2)
     return { outcome: "nothing" };
   must(listed, "git ls-remote");
   const local = "refs/atomaton/rescue";
-  must(at("fetch", "--quiet", "origin", `+${ref}:${local}`), `fetching ${branch}`);
+  must(gitFetch("--quiet", `+${ref}:${local}`), `fetching ${branch}`);
   const meta = parseSnapshotMessage(must(at("log", "-1", "--format=%B", local), "git log"));
   if (meta === undefined)
     throw new Error(`the tip of ${branch} is not a snapshot`);
   const unrelated = [head, ...meta.mergeHeads].some((other) => at("merge-base", other, meta.head).code !== 0);
   if (unrelated && at("rev-parse", "--is-shallow-repository").stdout.trim() === "true") {
-    must(at("fetch", "--quiet", "--unshallow", "origin", head, `+${ref}:${local}`), "deepening the checkout");
+    must(gitFetch("--quiet", "--unshallow", `${head}:refs/atomaton/rescue-head`, `+${ref}:${local}`), "deepening the checkout");
   }
   const filled = fillFromMerge(dir, worktree, local, meta);
-  const side = must(git(["commit-tree", filled.tree, "-p", meta.head, "-m", "rescue"], {
+  const side = must(treeGit(["commit-tree", filled.tree, "-p", meta.head, "-m", "rescue"], {
     cwd: worktree,
     env: {
       GIT_AUTHOR_NAME: "atomaton",
@@ -425,9 +795,9 @@ function apply(dir, worktree, branch, head) {
   for (let i = 0;i + 1 < parts.length; i += 2)
     (parts[i] === "D" ? removed : written).push(parts[i + 1]);
   for (const path of removed)
-    removePath(join(worktree, path));
+    removePath(join2(worktree, path));
   if (written.length > 0) {
-    must(git(["--literal-pathspecs", "checkout", tree, "--pathspec-from-file=-", "--pathspec-file-nul"], {
+    must(treeGit(["--literal-pathspecs", "checkout", tree, "--pathspec-from-file=-", "--pathspec-file-nul"], {
       cwd: worktree,
       stdin: written.map((path) => `${path}\x00`).join("")
     }), "git checkout");
@@ -448,33 +818,33 @@ function removePath(path) {
     if (lstatSync(path).isDirectory())
       rmdirSync(path);
     else
-      rmSync(path);
+      rmSync2(path);
   } catch {}
 }
 function restoreMerge(worktree, head, meta, tree, changed) {
-  const at = (...a) => git(a, { cwd: worktree });
+  const at = (...a) => treeGit(a, { cwd: worktree });
   const open = meta.mergeHeads.filter((sha) => at("merge-base", "--is-ancestor", sha, head).code !== 0);
   if (open.length === 0)
     return false;
   for (const sha of open)
     must(at("cat-file", "-e", `${sha}^{commit}`), `the merged commit ${sha}`);
-  const gitDir = join(worktree, ".git");
-  mkdirSync(dirname(join(gitDir, "MERGE_HEAD")), { recursive: true });
-  writeFileSync(join(gitDir, "MERGE_HEAD"), `${open.join(`
+  const gitDir = join2(worktree, ".git");
+  mkdirSync(dirname(join2(gitDir, "MERGE_HEAD")), { recursive: true });
+  writeFileSync2(join2(gitDir, "MERGE_HEAD"), `${open.join(`
 `)}
 `);
-  writeFileSync(join(gitDir, "MERGE_MSG"), `Merge the base branch
+  writeFileSync2(join2(gitDir, "MERGE_MSG"), `Merge the base branch
 `);
-  writeFileSync(join(gitDir, "MERGE_MODE"), "");
+  writeFileSync2(join2(gitDir, "MERGE_MODE"), "");
   const after = entriesOf(must(at("ls-tree", "-r", "-z", tree), "git ls-tree"));
   const before = entriesOf(must(at("ls-tree", "-r", "-z", head), "git ls-tree"));
   const gitlinks = changed.filter((path) => (after.get(path) ?? before.get(path))?.mode === GITLINK);
   if (gitlinks.length > 0) {
-    must(git(["update-index", "-z", "--index-info"], { cwd: worktree, stdin: indexInfo(gitlinks, after) }), "git update-index");
+    must(treeGit(["update-index", "-z", "--index-info"], { cwd: worktree, stdin: indexInfo(gitlinks, after) }), "git update-index");
   }
   const added = changed.filter((path) => !before.has(path) && after.has(path) && !gitlinks.includes(path));
   if (added.length > 0) {
-    must(git(["--literal-pathspecs", "add", "--intent-to-add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], {
+    must(treeGit(["--literal-pathspecs", "add", "--intent-to-add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], {
       cwd: worktree,
       stdin: added.map((path) => `${path}\x00`).join("")
     }), "git add");
@@ -488,7 +858,7 @@ function restoreMerge(worktree, head, meta, tree, changed) {
   }
   if (entries.size > 0) {
     const info = [...entries].flatMap(([path, stages]) => [`0 ${ZERO}	${path}`, ...stages]).map((line) => `${line}\x00`);
-    must(git(["update-index", "-z", "--index-info"], { cwd: worktree, stdin: info.join("") }), "git update-index");
+    must(treeGit(["update-index", "-z", "--index-info"], { cwd: worktree, stdin: info.join("") }), "git update-index");
   }
   return true;
 }
@@ -565,20 +935,20 @@ function defineScript(importMetaUrl) {
 }
 
 // src/entrypoints/machinery/lib/session-append.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "fs";
+import { existsSync as existsSync2, readFileSync as readFileSync3, writeFileSync as writeFileSync3 } from "fs";
 function appendSessionMessage(script, path, decide) {
   if (!existsSync2(path)) {
     console.error(`${script}: ${path} does not exist; nothing to do`);
     return;
   }
-  const session = JSON.parse(readFileSync2(path, "utf8"));
+  const session = JSON.parse(readFileSync3(path, "utf8"));
   const append = decide(session);
   if (append === undefined)
     return;
   session.messages = [...session.messages ?? [], { role: "user", content: append.content }];
   const serialized = JSON.stringify(session, null, 2);
-  writeFileSync2(path, serialized);
-  const readBack = readFileSync2(path, "utf8");
+  writeFileSync3(path, serialized);
+  const readBack = readFileSync3(path, "utf8");
   if (readBack !== serialized) {
     throw new Error(`${script}: ${path} does not hold the message just appended (wrote ${serialized.length} bytes, read back ${readBack.length})`);
   }
