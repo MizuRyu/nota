@@ -4107,6 +4107,64 @@
           "loop_recoveries": 0
         }
       ]
+    },
+    {
+      "path": "sessions/pr-98/engineer.json",
+      "agent": "engineer",
+      "messages": 56,
+      "calls": 24,
+      "failed": 2,
+      "refused": 1,
+      "skills": [
+        "japanese"
+      ],
+      "reported": true,
+      "tools": {
+        "load_skill": 1,
+        "bash": 19,
+        "get_issue_comments": 1,
+        "fetch": 2,
+        "commit_and_push": 1
+      },
+      "acts": {
+        "other": 17,
+        "edit": 2
+      },
+      "runs": [
+        {
+          "started": "2027-01-01T12:31:00Z",
+          "ended": "2027-01-01T12:33:24Z",
+          "seconds": 144,
+          "ended_because": "completed",
+          "messages": 54,
+          "compactions": 0,
+          "iterations": 22,
+          "server_calls": {
+            "github": {
+              "commit_and_push": 1,
+              "get_issue_comments": 1
+            },
+            "shell": {
+              "bash": 19
+            },
+            "web": {
+              "fetch": 2
+            }
+          },
+          "loop_recoveries": 0
+        },
+        {
+          "started": "2027-01-01T12:33:25Z",
+          "ended": "2027-01-01T12:33:33Z",
+          "seconds": 8,
+          "ended_because": "completed",
+          "messages": 56,
+          "compactions": 0,
+          "iterations": 1,
+          "server_calls": {},
+          "loop_recoveries": 0
+        }
+      ]
     }
   ]
 }
