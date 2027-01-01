@@ -33,7 +33,7 @@ mcp_servers:
   # token a run holds -- uploads.github.com answers 404 to every POST from it, while
   # the same token reads and writes the repository -- so nothing is ever attached to
   # a thread, and a picture reaches a person by being published. The credential that
-  # spends is the one `actions/checkout` left in the checkout's own `.git/config`.
+  # spends is the run's `GH_TOKEN`, which the server declares; no checkout keeps one.
   - attachments
   - github
   # `reload_environment` and `request_close_issue` -- the same server the

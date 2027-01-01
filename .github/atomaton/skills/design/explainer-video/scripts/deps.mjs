@@ -115,7 +115,7 @@ export function findPython() {
  * edge-tts, through the interpreter that can import it.
  *
  * `PYTHONPATH` is inherited rather than set: where the package was installed is the
- * environment's decision (`environment.setup_commands` for a run, `pip --target`
+ * environment's decision (`environment.system_commands` for a run, `pip --target`
  * for a person), and a skill that guessed would be right on one machine only.
  */
 export function findEdgeTts() {

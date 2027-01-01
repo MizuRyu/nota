@@ -198,6 +198,7 @@ out would cost more than the change.
 | The work decomposes into children | `create_sub_issue` for each, then one `launch_sub_agent` for every independent child |
 | The work cannot be decomposed yet — one decision would move several parts at once, the alternatives cannot be told apart here, or the code has no word for the concept yet | begin the response with `/architect`, then the decision needed, what the work is for, and what you could not settle. An implementation that holds no such choice goes to `/engineer` instead |
 | The current issue is already an engineer-ready leaf | hand it to `/engineer` with the scope, acceptance criteria, constraints and validation — do it yourself only when the change is small and mechanical |
+| A child came back unfinished, needing another issue | follow `A child that came back unfinished` |
 | Children remain pending on unmet dependencies | launch the ones now satisfied; if none are, report which dependency is outstanding and end |
 | Every child is done and their work needs delivering | `create_pr` for this issue's branch, or `/engineer` when it needs work first |
 | A security audit was asked for | cut the areas the way `on-demand-audit` says, then `create_sub_issue` and `launch_sub_agent` for **every** area including a lone one — a direct handoff reports to no run, so nothing files the findings. No branch and no pull request; when the children are back, file the findings and write the reconciled report |
@@ -212,11 +213,27 @@ plan written in a response starts no agent, and nothing re-reads it.
 On re-entry:
 
 1. Use GitHub tools to verify each child is open/closed and whether it has already been launched.
-2. Launch only pending children whose dependencies are now satisfied. Never relaunch a closed or previously launched child.
+2. Launch only pending children whose dependencies are now satisfied. Never relaunch a closed or previously launched child, except an unfinished one, the way the section below says.
 3. If no pending work remains, inspect completed results and verify they satisfy the parent outcome.
 4. If integration gaps remain, create narrowly scoped follow-up children and dispatch them under the same policy.
-5. Deliver the accumulated work. Each child merged into this issue's own branch rather than into the base, so the base has none of it yet — call `create_pr(title=..., body=..., reviewer=...)` to open that branch's pull request, or hand the delivery to `/engineer` when it needs work first. `reviewer` is required and is one value: an existing agent's name, which is dispatched once CI passes, or `""` to make the pull request a person's — they are told on it and get the turn once CI is green. Skip this only when no child produced code.
+5. Deliver the accumulated work. Each child merged into this issue's own branch rather than into the base, so the base has none of it yet — call `create_pr(title=..., body=..., reviewer=..., on_red=...)` to open that branch's pull request, or hand the delivery to `/engineer` when it needs work first. `reviewer` is required and is one value: an existing agent's name, which is dispatched once CI passes (with `on_red` naming who is dispatched when it does not), or `""` to make the pull request a person's — they are told on it and get the turn once CI is green. Skip this only when no child produced code.
 6. Once that pull request has merged, judge what merged against what this issue asked for, and take whichever of the two post-merge outcomes above that judgement reaches.
+
+### A child that came back unfinished
+
+A child that called `return_to_parent` is closed, and its work is not done: its report
+names the issue it needs, #X. `request_close_issue` and `create_pr` are refused on
+your issue while it stands. Take the first that applies:
+
+- **The child is no longer needed:** `close_sub_issue` with the reason.
+- **#X is still open:** commit and push, then a root issue calls `wait_for_issue` on
+  #X, and a sub-issue calls `return_to_parent` with #X as `needs`.
+- **#X was completed:** `merge_base_into_branch`, then
+  `launch_sub_agent` with `reopen_note` (what changed, and what to continue from). The
+  child continues on its own branch. If your issue is a sub-issue and its base still
+  lacks the fix, call `return_to_parent` with #X as `needs` instead.
+- **#X was closed without being completed:** `launch_sub_agent` with a `reopen_note`
+  that says what to do instead. If there is no other way, that is a person's decision.
 
 `request_close_issue` carries the consolidated result in `summary`. Whether it closes the issue itself or asks the person who opened it to close it is the tool's own decision, taken from who opened it — not something to check first, and not something to report. For those two post-merge outcomes, never replace the call with a plain final response — the ending for a question or an investigation is the other one, stated in `What the person asked for` above.
 
