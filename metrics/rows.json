@@ -4296,6 +4296,63 @@
           "loop_recoveries": 0
         }
       ]
+    },
+    {
+      "path": "sessions/pr-99/engineer.json",
+      "agent": "engineer",
+      "messages": 55,
+      "calls": 24,
+      "failed": 1,
+      "refused": 0,
+      "skills": [
+        "japanese"
+      ],
+      "reported": true,
+      "tools": {
+        "load_skill": 1,
+        "get_issue_comments": 1,
+        "bash": 12,
+        "get_workflow_run": 4,
+        "get_job_log": 1,
+        "list_workflow_runs": 1,
+        "get_check_runs": 1,
+        "read": 1,
+        "write": 1,
+        "commit_and_push": 1
+      },
+      "acts": {
+        "other": 11,
+        "edit": 1
+      },
+      "runs": [
+        {
+          "started": "2027-01-01T21:03:27Z",
+          "ended": "2027-01-01T21:05:27Z",
+          "seconds": 120,
+          "ended_because": "completed",
+          "messages": 55,
+          "compactions": 0,
+          "iterations": 17,
+          "server_calls": {
+            "files": {
+              "read": 1,
+              "write": 1
+            },
+            "github": {
+              "commit_and_push": 1,
+              "get_check_runs": 1,
+              "get_issue_comments": 1,
+              "get_job_log": 1,
+              "get_workflow_run": 4,
+              "list_workflow_runs": 1
+            },
+            "shell": {
+              "bash": 12
+            }
+          },
+          "loop_recoveries": 0
+        }
+      ]
     }
   ]
 }
