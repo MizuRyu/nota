@@ -1,8 +1,9 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2027-01-01T10:00:12.765Z",
+  "generatedAt": "2027-01-01T12:30:22.639Z",
   "fullReadAt": "2027-01-01T10:00:12.765Z",
+  "runNumber": "149",
   "truncated": [],
   "issues": [
     {
@@ -1113,24 +1114,23 @@
   ],
   "unlinkedPrs": [
     {
-      "number": 97,
-      "title": "Take Atomaton v0.45.55 onto this tree",
-      "url": "https://github.com/MizuRyu/nota/pull/97",
+      "number": 98,
+      "title": "Take Atomaton v0.46.0 onto this tree",
+      "url": "https://github.com/MizuRyu/nota/pull/98",
       "state": "OPEN",
-      "turnState": "needs",
+      "turnState": "running",
       "draft": false,
       "checks": "SUCCESS",
       "labels": [
-        "atomaton/waiting-for-person"
+        "atomaton/in-progress"
       ],
-      "updatedAt": "2027-01-01T02:22:21Z",
+      "updatedAt": "2027-01-01T12:30:19Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
       },
       "commenters": [],
       "lastHumanComment": null,
-      "agent": "reviewer",
       "issues": []
     },
     {
@@ -1144,7 +1144,7 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2026-12-31T22:32:50Z",
+      "updatedAt": "2027-01-01T12:23:14Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
@@ -1164,7 +1164,27 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2026-12-31T22:32:48Z",
+      "updatedAt": "2027-01-01T12:23:12Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "lastHumanComment": null,
+      "issues": []
+    },
+    {
+      "number": 97,
+      "title": "Take Atomaton v0.45.55 onto this tree",
+      "url": "https://github.com/MizuRyu/nota/pull/97",
+      "state": "OPEN",
+      "turnState": "needs",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [
+        "atomaton/waiting-for-person"
+      ],
+      "updatedAt": "2027-01-01T12:23:10Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
