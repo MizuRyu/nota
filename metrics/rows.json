@@ -3246,6 +3246,63 @@
       ]
     },
     {
+      "path": "sessions/pr-104/engineer.json",
+      "agent": "engineer",
+      "messages": 59,
+      "calls": 26,
+      "failed": 0,
+      "refused": 0,
+      "skills": [
+        "japanese"
+      ],
+      "reported": true,
+      "tools": {
+        "load_skill": 1,
+        "get_issue_comments": 3,
+        "bash": 13,
+        "read": 5,
+        "search_issues": 1,
+        "list_prs": 1,
+        "fetch": 1,
+        "commit_and_push": 1
+      },
+      "acts": {
+        "other": 11,
+        "edit": 2
+      },
+      "runs": [
+        {
+          "started": "2027-01-02T09:03:31Z",
+          "ended": "2027-01-02T09:05:58Z",
+          "seconds": 147,
+          "ended_because": "completed",
+          "messages": 59,
+          "compactions": 0,
+          "iterations": 17,
+          "server_calls": {
+            "files": {
+              "read": 5
+            },
+            "github": {
+              "commit_and_push": 1,
+              "get_issue_comments": 3,
+              "list_prs": 1
+            },
+            "search": {
+              "search_issues": 1
+            },
+            "shell": {
+              "bash": 13
+            },
+            "web": {
+              "fetch": 1
+            }
+          },
+          "loop_recoveries": 0
+        }
+      ]
+    },
+    {
       "path": "sessions/pr-48/engineer.json",
       "agent": "engineer",
       "messages": 12,
