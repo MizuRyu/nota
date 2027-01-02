@@ -204,11 +204,12 @@ tools:
     # leaves the reviewed tree, and an agent that does that should have to name the
     # server it does it with.
     #
-    # Neither tool spends the run's token, so this entry declares no credential.
     # `fetch_attachment` reads anonymously; `publish_draft` runs `git` in this
     # process, which inherits the checkout's own `.git/config` -- where
-    # `actions/checkout` left the credential. The server also reads `AGENT` (for the
-    # commit identity), which the runner passes to it already.
+    # `actions/checkout` left the credential. `GH_TOKEN` is declared so that
+    # `publish_draft` can ask GitHub whether a stop or a freeze holds the run. The
+    # server also reads `AGENT` (for the commit identity), which the runner passes
+    # to it already.
     #
     # There is deliberately no tool here that uploads to GitHub's own attachment
     # store. Measured: the token a run holds -- an Actions installation token -- can
@@ -222,8 +223,9 @@ tools:
       args:
         - run
         - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/attachments.ts"
+      # `publish_draft` reads whether a stop or a freeze holds the run before it pushes.
       env:
-        {}
+        GH_TOKEN: "${GH_TOKEN}"
       # Above the server's own 120-second abort, so a call that never answers is
       # reported BY the server rather than cut off here. At the 60-second default the
       # `tools/call` is discarded while the server keeps working and nobody is waiting

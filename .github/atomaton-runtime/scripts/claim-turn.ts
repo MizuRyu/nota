@@ -483,6 +483,20 @@ function fileStore(dir) {
   };
 }
 
+// src/adapters/runner/pause.ts
+var PAUSE_CAP_VAR = "ATOMATON_PAUSE_CAP_MS";
+function capped(ms) {
+  const raw = (process.env[PAUSE_CAP_VAR] ?? "").trim();
+  const cap = raw === "" ? NaN : Number(raw);
+  return cap >= 0 ? Math.min(ms, cap) : ms;
+}
+function pause(ms) {
+  Bun.sleepSync(capped(ms));
+}
+async function pauseAsync(ms) {
+  await Bun.sleep(capped(ms));
+}
+
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
 var exitHookRegistered = false;
@@ -550,6 +564,87 @@ function ghCommand() {
   const fake = (process.env.ATOMATON_FAKE_GH ?? "").trim();
   return fake ? [process.execPath, fake] : ["gh"];
 }
+var METHOD_FLAGS = ["-X", "--method"];
+var BODY_FLAGS = ["-f", "--raw-field", "-F", "--field", "--input", "--field-file"];
+var API_WRITE_FLAGS = [...METHOD_FLAGS, ...BODY_FLAGS];
+var READ_COMMANDS = new Set([
+  "auth token",
+  "issue list",
+  "issue view",
+  "label list",
+  "pr checks",
+  "pr diff",
+  "pr list",
+  "pr view",
+  "release download",
+  "release list",
+  "release view",
+  "repo view",
+  "run download",
+  "run list",
+  "run view",
+  "workflow list",
+  "workflow view"
+]);
+function writeRefusal(args) {
+  const [command, subcommand] = args;
+  if (command === "api")
+    return apiWriteRefusal(args);
+  if (command === "search" || READ_COMMANDS.has(`${command} ${subcommand}`))
+    return null;
+  return `\`gh ${command} ${subcommand}\` is not one of the subcommands known to read`;
+}
+function apiWriteRefusal(args) {
+  let method;
+  let body;
+  for (const [index, arg] of args.entries()) {
+    const short = /^-i*X=?(.*)$/.exec(arg);
+    if (arg === "--method" || short?.[1] === "")
+      method = args[index + 1];
+    else if (short)
+      method = short[1];
+    else if (arg.startsWith("--method="))
+      method = arg.slice("--method=".length);
+    else if (BODY_FLAGS.includes(arg.split("=", 1)[0]) || /^-i*[fF]/.test(arg))
+      body = arg;
+  }
+  if (endpointKey(args) === "api graphql") {
+    const unreadable = args.some((arg) => arg.startsWith("--input") || /(^|=)query=@/.test(arg));
+    if (unreadable)
+      return "its GraphQL document is in a file, where it cannot be checked";
+    return args.some(isMutation) ? "its GraphQL document is a mutation" : null;
+  }
+  if (method !== undefined)
+    return /^(GET|HEAD)$/i.test(method) ? null : `its method is ${method}`;
+  return body === undefined ? null : `${body} makes \`gh api\` send a POST`;
+}
+function isMutation(arg) {
+  const document = /^(?:-i*[fF]=?|--(?:raw-)?field=)?query=([\s\S]*)$/.exec(arg)?.[1];
+  if (document === undefined)
+    return false;
+  const code = document.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*/g, " ");
+  let depth = 0;
+  let opening = true;
+  for (const [token] of code.matchAll(/[{}()]|\w+/g)) {
+    if (token === "{" || token === "(")
+      depth++;
+    else if (token === "}" || token === ")") {
+      depth--;
+      opening = token === "}" && depth === 0;
+    } else if (depth === 0) {
+      if (opening && (token === "mutation" || token === "subscription"))
+        return true;
+      opening = false;
+    }
+  }
+  return false;
+}
+function refuseWriteInRead(args) {
+  const why = writeRefusal(args);
+  if (why === null)
+    return;
+  throw new Error(`Refusing \`gh ${args.join(" ")}\` in a reading call: ${why}. ` + "Writes go through a component in adapters/github/ops/.");
+}
 function gh(...args) {
   return runGh(args);
 }
@@ -609,6 +704,7 @@ function runPaginated(args, env) {
   return { ...result, stderr };
 }
 function ghRead(...args) {
+  refuseWriteInRead(args);
   return retryRead(args, () => gh(...args));
 }
 var READ_RETRY_DELAY_MS = [2000, 6000];
@@ -618,7 +714,7 @@ function retryRead(argv, attempt) {
     if (result.code === 0 || !looksTransient(result))
       return result;
     console.error(`::warning::gh ${argv.slice(0, 2).join(" ")} failed transiently, retrying: ${result.stderr || result.stdout}`);
-    Bun.sleepSync(delay);
+    pause(delay);
     result = attempt();
   }
   return result;
@@ -692,6 +788,28 @@ function splitConcatenatedJson(text) {
   return results;
 }
 
+// src/adapters/github/ops/comment.ts
+function commentOn(repo, number, body) {
+  return commentOnDetailed(repo, number, body).ok;
+}
+function commentOnDetailed(repo, number, body) {
+  const result = gh("issue", "comment", String(number), ...repo ? ["--repo", repo] : [], "--body", body);
+  return { ...result, ok: result.code === 0 };
+}
+function commentOnWithIdDetailed(repo, number, body) {
+  const result = gh("api", `repos/${repo}/issues/${number}/comments`, "--method", "POST", "-f", `body=${body}`, "--jq", ".id");
+  const id = result.code === 0 ? result.stdout.trim() || null : null;
+  return { ...result, ok: result.code === 0, id };
+}
+function updateCommentDetailed(repo, commentId, body) {
+  const result = gh("api", `repos/${repo}/issues/comments/${commentId}`, "--method", "PATCH", "-f", `body=${body}`);
+  return { ...result, ok: result.code === 0 };
+}
+function deleteComment(repo, commentId) {
+  const result = gh("api", "--method", "DELETE", `repos/${repo || "{owner}/{repo}"}/issues/comments/${commentId}`);
+  return { ...result, ok: result.code === 0 };
+}
+
 // src/domain/work/actor.ts
 function actorFrom(declaresMachinery) {
   return declaresMachinery ? "machinery" : "person";
@@ -752,6 +870,17 @@ function makeCompoundTag(key, valuePattern, parse, render, searchValue) {
   };
 }
 var STOP_TAG = stringTag("stop", "requested");
+var PERSON_ASKED_TAG = numericTag("person-asked");
+var STOP_FROM_TAG = numericTag("stop-from");
+var STOP_BY_MERGE_TAG = stringTag("stop-by", "merged");
+var FREEZE_TAG = stringTag("freeze", "requested");
+var UNFREEZE_TAG = stringTag("unfreeze", "requested");
+var FREEZE_STOP_TAG = makeCompoundTag("freeze-stop", String.raw`(\d+) agent=([A-Za-z0-9_-]+)`, (match) => {
+  const freeze = match[1];
+  const agent = match[2];
+  return freeze === undefined || agent === undefined ? undefined : { freeze: Number(freeze), agent };
+}, ({ freeze, agent }) => `${freeze} agent=${agent}`, () => "atomaton:freeze-stop");
+var FROZEN_COMMAND_TAG = numericTag("frozen-command");
 var AUTO_MERGE_TAG = stringTag("auto-merge", "[A-Za-z0-9_-]+");
 var ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)(?: to=(agent|person|subtree))?(?: when=checks@([0-9a-f]{7,64}))?`, (match) => {
   const verb = match[1];
@@ -803,9 +932,10 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
 var AWAITS_TAG = numericTag("awaits");
+var UNFINISHED_TAG = numericTag("unfinished");
+var UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
 var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
-var UNFIXED_TAG = numericTag("unfixed");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var UPDATE_REPAIR_TAG = stringTag("update-repair", "requested");
@@ -842,16 +972,20 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.next !== undefined ? `next=${hold.next}` : "",
   hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
   id: m[1],
   sha: m[2],
   by: m[3],
   reds: Number(m[4]),
   tasks: m[5].split(",").map((pair) => {
-    const [issue, agent] = pair.split(":");
-    return { issue: Number(issue), agent };
+    const [issue, agent, note] = pair.split(":");
+    return {
+      issue: Number(issue),
+      agent,
+      ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+    };
   })
-}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
 var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
@@ -913,7 +1047,7 @@ function acceptedAddressee(resolution) {
 }
 
 // src/domain/work/control-commands.ts
-var CONTROL_COMMAND_NAMES = ["stop", "resume", "upgrade", "close_with_remove_branch"];
+var CONTROL_COMMAND_NAMES = ["stop", "resume", "upgrade", "close_with_remove_branch", "freeze", "unfreeze"];
 function isControlCommand(name) {
   return CONTROL_COMMAND_NAMES.includes(name);
 }
@@ -1115,6 +1249,7 @@ function requestFieldsOf(body, author = { isHuman: false }, repo = process.env.G
   const ended = ENDED_TAG.readProse(body);
   const dispatches = DISPATCHES_TAG.readProse(body);
   const took = TOOK_TAG.readProse(body);
+  const frozenCommand = FROZEN_COMMAND_TAG.readProse(body);
   const hold = HOLD_TAG.readProse(body);
   const handover = HANDOVER_TAG.readProse(body);
   const review = hold?.head !== undefined && hold.next !== undefined ? { verb: "waiting", answers: 0, to: "agent", checksSha: hold.head } : undefined;
@@ -1134,6 +1269,7 @@ function requestFieldsOf(body, author = { isHuman: false }, repo = process.env.G
     ...DISPATCH_TAG.readProse(body) === undefined ? {} : { dispatches: true },
     ...dispatches?.kind === "comment" ? { dispatchedFor: dispatches.id } : {},
     ...took === undefined ? {} : { tookAsk: took.ask },
+    ...frozenCommand === undefined ? {} : { frozenCommand },
     ...handover === undefined ? {} : { wrappedAsk: handover.ask }
   };
 }
@@ -1426,27 +1562,28 @@ function readTargetState(number, repo) {
 // src/adapters/github/awaited-issues.ts
 function readWaits(repo, number, list = listComments) {
   const awaited = new Set;
+  const unreported = new Set;
   let claimed = false;
-  let unfixed = false;
   for (const { body = "", user } of list(repo, number)) {
     if (actorOfUserType(user?.type) === "person" || isQuotation(body))
       continue;
-    if (TOOK_TAG.readProse(body) !== undefined) {
-      unfixed = false;
+    if (TOOK_TAG.readProse(body) !== undefined)
       claimed = true;
-    }
-    if (UNFIXED_TAG.readProse(body) !== undefined)
-      unfixed = true;
+    if (RESUMED_BY_TAG.readProse(body) !== undefined)
+      unreported.clear();
     const on = AWAITS_TAG.readProse(body);
     const verb = ENDED_TAG.readProse(body)?.verb;
     if (on !== undefined || verb === "waiting")
       claimed = false;
-    if (on !== undefined)
+    if (on !== undefined) {
       awaited.add(on);
-    else if (!["waiting", "refused"].includes(verb ?? "waiting"))
+      unreported.add(on);
+    } else if (!["waiting", "refused"].includes(verb ?? "waiting")) {
       awaited.clear();
+      unreported.clear();
+    }
   }
-  return { awaited, claimed, unfixed };
+  return { awaited, unreported, claimed };
 }
 function stillOpen(repo, awaited) {
   return [...awaited].filter((issue) => {
@@ -2265,6 +2402,15 @@ function resolveChecks(section, keys, defaultRunner) {
 }
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
+// src/domain/work/label-names.ts
+var DEFAULT_LABELS = {
+  in_progress: "atomaton/in-progress",
+  waiting_for_person: "atomaton/waiting-for-person",
+  waiting_for_retry: "atomaton/waiting-for-retry",
+  sub_issue: "atomaton/sub-issue",
+  launched: "atomaton/launched"
+};
+
 // src/domain/work/filed-issue.ts
 var AGENT_ISSUE_OFF = "off";
 
@@ -2498,7 +2644,7 @@ var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
-var CHAIN_LABELS = ["in_progress", "waiting_for_person", "waiting_for_retry", "sub_issue", "launched"];
+var CHAIN_LABELS = Object.keys(DEFAULT_LABELS);
 
 // src/domain/delivery/deliverable-integrity.ts
 var REQUIRED_AGENT_KEYS = [
@@ -2901,9 +3047,10 @@ function lockVerdict(args) {
 
 // src/domain/work/request.ts
 function requestOf(entries) {
+  const notAccepted = new Set(entries.map((entry) => entry.frozenCommand));
   let index = -1;
   for (let i = entries.length - 1;i >= 0; i--) {
-    if (makesRequest(entries[i])) {
+    if (makesRequest(entries[i]) && !notAccepted.has(entries[i].id)) {
       index = i;
       break;
     }
@@ -3330,6 +3477,49 @@ function newestRequest(comments, excludeCommentId) {
   return;
 }
 
+// src/domain/work/tree-hold.ts
+function treeHold(chain, requestedAt = Number.NEGATIVE_INFINITY) {
+  const frozen = chain.find(isFrozen);
+  if (frozen !== undefined)
+    return { kind: "frozen", node: frozen.number };
+  const stopped = chain.find((node, index) => (node.stops ?? []).some((stop) => {
+    const typed = chain.findIndex((other) => other.number === (stop.from ?? node.number));
+    const askers = chain.slice(0, Math.max(typed, index) + 1);
+    const liftedAt = Math.max(requestedAt, ...askers.map((asker) => asker.askedAt ?? Number.NEGATIVE_INFINITY));
+    return !(liftedAt >= stop.at);
+  }));
+  return stopped === undefined ? { kind: "none" } : { kind: "stopped", node: stopped.number };
+}
+function isFrozen(node) {
+  const at = node.frozenAt;
+  if (at === undefined)
+    return false;
+  return !(node.unfrozenAt !== undefined && node.unfrozenAt >= at) && !(node.stops ?? []).some((stop) => stop.at >= at);
+}
+function holdMarks(comments, reads) {
+  const stops = [];
+  const marks = {};
+  let stopId;
+  for (const comment of comments) {
+    const at = Date.parse(comment.createdAt ?? "");
+    const stop = reads.stop(comment.body);
+    if (stop !== undefined) {
+      stops.push({ at, ...stop });
+      stopId = comment.id;
+    }
+    const asked = reads.askedByPerson(comment.body);
+    if (asked !== undefined)
+      marks.askedAt = Math.max(asked, marks.askedAt ?? asked);
+    if (reads.freeze(comment.body))
+      marks.frozenAt = at;
+    if (reads.unfreeze(comment.body))
+      marks.unfrozenAt = at;
+  }
+  if (stops.length > 0)
+    marks.stops = stops;
+  return stopId === undefined ? { marks } : { marks, stopId };
+}
+
 // src/domain/work/thread-standing.ts
 function readThreadStanding(reads) {
   const thread = reads.thread();
@@ -3402,19 +3592,15 @@ function newestHold(comments, readers) {
   return;
 }
 function standingStop(comments, reads) {
-  const stop = reads.stopRequested;
-  if (stop === undefined)
+  if (reads.hold === undefined)
     return;
-  for (let index = comments.length - 1;index >= 0; index -= 1) {
-    const entry = comments[index];
-    if (eventOf(entry, reads.readers) !== undefined)
-      return;
-    if (reads.readers.claim(entry.body) !== undefined)
-      return;
-    if (stop(entry.body))
-      return { id: entry.id };
-  }
-  return;
+  const { marks, stopId } = holdMarks(comments, reads.hold.reads);
+  const own = { number: reads.hold.number, ...marks };
+  if (stopId === undefined || treeHold([own]).kind !== "stopped")
+    return;
+  if (treeHold([own, ...reads.hold.above()]).kind === "none")
+    return;
+  return { id: stopId };
 }
 function readOrFalse(read) {
   if (read === undefined)
@@ -3489,8 +3675,21 @@ function* parentChain(start, read, maxHops = MAX_PARENT_HOPS) {
   }
 }
 
+// src/adapters/github/hold-reads.ts
+var holdReads = {
+  stop: (body) => {
+    if (!STOP_TAG.hasProse(body) || STOP_BY_MERGE_TAG.hasProse(body))
+      return;
+    const from = STOP_FROM_TAG.readProse(body);
+    return from === undefined ? {} : { from };
+  },
+  askedByPerson: (body) => PERSON_ASKED_TAG.readProse(body),
+  freeze: (body) => FREEZE_TAG.hasProse(body),
+  unfreeze: (body) => UNFREEZE_TAG.hasProse(body)
+};
+
 // src/adapters/github/start-chain.ts
-function readStartChain(repo, number, ownRun) {
+function readStartChain(repo, number) {
   const chain = [];
   const read = (current) => {
     const state = readTargetState(current, repo);
@@ -3499,11 +3698,14 @@ function readStartChain(repo, number, ownRun) {
     }
     const parent = state.kind === "pr" ? tagParentOf(repo, current) : parentIssueOf(repo, current);
     const nodeState = state.state === "open" ? "open" : isMerged(state) ? "merged" : "closed";
-    const stopAt = nodeState === "open" ? standingStopAt(repo, current, current === number ? ownRun : undefined) : undefined;
-    if (stopAt === "unreadable") {
+    const marks = holdMarksOn(repo, current);
+    if (marks === "unreadable" && nodeState !== "open") {
+      return { data: { number: current, read: true, kind: state.kind, state: nodeState, threadUnread: true }, parent };
+    }
+    if (marks === "unreadable") {
       return { data: { number: current, read: false, of: "thread", why: `could not read the thread on #${current}` }, parent };
     }
-    return { data: { number: current, read: true, kind: state.kind, state: nodeState, ...stopAt === undefined ? {} : { stopAt } }, parent };
+    return { data: { number: current, read: true, kind: state.kind, state: nodeState, ...marks }, parent };
   };
   let last;
   for (const hop of parentChain(number, read)) {
@@ -3522,41 +3724,42 @@ function tagParentOf(repo, number) {
 `)[0] ?? "" };
   return { known: true, parent: PARENT_ISSUE_TAG.readProse(stdout) ?? 0 };
 }
-function standingStopAt(repo, number, ownRun) {
+function holdSource(repo, number) {
+  return {
+    reads: holdReads,
+    number,
+    above: () => readStartChain(repo, number).slice(1).map((node) => node.read ? node : { number: node.number })
+  };
+}
+function holdMarksOn(repo, number) {
   const entries = threadOrUnreadable(repo, number);
   if (entries === undefined)
     return "unreadable";
-  const standing = readThreadStanding({
-    readers: ownRun === undefined ? readers : {
-      ...readers,
-      claim: (body) => {
-        const claim = readers.claim(body);
-        return claim?.run === ownRun ? undefined : claim;
-      }
-    },
-    thread: () => entries,
-    stopRequested: (body) => STOP_TAG.hasProse(body)
-  });
-  if (!standing.readable || standing.standingStop === undefined)
-    return;
-  const id = standing.standingStop.id;
-  const at = entries.find((entry) => entry.id === id)?.createdAt;
-  return at === undefined ? undefined : Date.parse(at);
+  const standing = readThreadStanding({ readers, thread: () => entries });
+  if (!standing.readable)
+    return "unreadable";
+  const writtenAt = new Map(entries.map((entry) => [entry.id, entry.createdAt]));
+  return holdMarks(standing.comments.map((comment) => ({ ...comment, createdAt: writtenAt.get(comment.id) })), holdReads).marks;
 }
 
 // src/domain/work/start-blocker.ts
 function startBlocker(chain, since) {
+  const read = chain.map((node) => node.read ? node : { number: node.number });
+  const hold = treeHold(read, since);
+  if (hold.kind === "frozen")
+    return { kind: "blocked", node: hold.node, reason: "frozen" };
   let unreadable;
   for (const node of chain) {
-    if (!node.read) {
+    if (node.read && node.state === "closed") {
+      const toOpen = chain.flatMap((other) => other.read && other.state === "closed" ? [other.number] : []).reverse();
+      return { kind: "blocked", node: node.number, reason: "closed", toOpen };
+    }
+    if (node.read && node.state === "merged")
+      return { kind: "blocked", node: node.number, reason: "merged" };
+    if (hold.kind !== "none" && hold.node === node.number)
+      return { kind: "blocked", node: node.number, reason: hold.kind };
+    if (!node.read)
       unreadable ??= { kind: "unreadable", node: node.number, of: node.of, why: node.why };
-      continue;
-    }
-    if (node.state !== "open")
-      return { kind: "blocked", node: node.number, reason: node.state };
-    if (node.stopAt !== undefined && node.stopAt > since) {
-      return { kind: "blocked", node: node.number, reason: "stopped" };
-    }
   }
   return unreadable ?? { kind: "clear" };
 }
@@ -3567,6 +3770,10 @@ var REPORT_OPENING = `${LLM_CONTEXT_TAG.write("include")}
 ${REPORT_FOLD_OPEN}
 
 **Sub-issue #`;
+var UNFINISHED_OPENING = `${LLM_CONTEXT_TAG.write("include")}
+${REPORT_FOLD_OPEN}
+
+**Unfinished sub-issue #`;
 function reportedChildren(repo, parent) {
   const reported = new Set;
   for (const comment of listComments(repo, parent)) {
@@ -3665,7 +3872,7 @@ function working(repo, number, ownRunId, runs) {
   const standing = readThreadStanding({
     readers,
     thread: () => threadOrUnreadable(repo, number),
-    stopRequested: (body) => STOP_TAG.hasProse(body)
+    hold: holdSource(repo, number)
   });
   if (!standing.readable)
     throw new Error(`the thread of #${number} could not be read`);
@@ -3696,6 +3903,34 @@ function working(repo, number, ownRunId, runs) {
   return standing.standingStop === undefined && askFreshness(ask, Date.now()) === "fresh";
 }
 
+// src/adapters/github/agent-on-issue.ts
+function agentNamedBy(entry, canWrite) {
+  if (entry.quoted === true)
+    return "";
+  const reported = entry.isHuman ? undefined : AGENT_TAG.readProse(entry.body);
+  if (reported !== undefined)
+    return reported;
+  const agent = parseCommentCommand(proseOnly(entry.body)).agent;
+  if (agent !== "" && entry.isHuman && !canWrite(entry.authorLogin))
+    return "";
+  return agent;
+}
+function mostRecentAgent(comments, canWrite) {
+  for (let i = comments.length - 1;i >= 0; i--) {
+    const named = agentNamedBy(shapeComment(comments[i]), canWrite);
+    if (named !== "")
+      return named;
+  }
+  return "";
+}
+function mostRecentAgentOn(repo, number, list = listComments) {
+  try {
+    return mostRecentAgent(list(repo, number), (login) => authorCanWrite(repo, login));
+  } catch {
+    return "";
+  }
+}
+
 // src/adapters/github/repo-slug.ts
 var GITHUB_REMOTE_PREFIXES = ["https://github.com/", "git@github.com:"];
 function repoSlugFromRemoteUrl(url) {
@@ -3717,11 +3952,6 @@ function resolveRepoSlug() {
       return repoSlugFromRemoteUrl(stdout);
   } catch {}
   return;
-}
-
-// src/adapters/github/comments.ts
-function commentOn(repo, number, body) {
-  return gh("issue", "comment", String(number), "--repo", repo, "--body", body).code === 0;
 }
 
 // src/adapters/github/removed-comment.ts
@@ -3821,7 +4051,7 @@ function closeAsk(opts) {
       "Comment again if you still want that run."
     ].join(`
 `);
-    const posted = repo !== "" ? commentOn(repo, opts.number, record) : gh("issue", "comment", String(opts.number), "--body", record).code === 0;
+    const posted = commentOn(repo, opts.number, record);
     if (!posted)
       log(`could not record comment #${opts.askId} on #${opts.number} as answered; it still reads as a request`);
     return posted ? "left" : "failed";
@@ -3836,7 +4066,7 @@ function closeAsk(opts) {
   } else {
     reason = opts.closing.reason;
   }
-  const removed = opts.closing.kind === "never-run" && gh("api", "--method", "DELETE", `${apiPath}/issues/comments/${opts.askId}`).code === 0;
+  const removed = opts.closing.kind === "never-run" && deleteComment(repo, opts.askId).ok;
   const disposition = opts.closing.kind === "replaced" ? "left" : removed ? "removed" : "failed";
   const notice = takenDownNotice({
     mention: mentionPrefix(comment.login),
@@ -3847,12 +4077,8 @@ function closeAsk(opts) {
     commentId: opts.askId,
     ...opts.closing.kind === "replaced" ? { supersededBy: opts.closing.by ?? {} } : {}
   });
-  if (repo !== "") {
-    if (!commentOn(repo, opts.number, notice))
-      log(`could not post the take-down notice on #${opts.number}`);
-  } else if (gh("issue", "comment", String(opts.number), "--body", notice).code !== 0) {
+  if (!commentOn(repo, opts.number, notice))
     log(`could not post the take-down notice on #${opts.number}`);
-  }
   const what = disposition === "removed" ? "was removed" : disposition === "left" ? "was left on the thread" : "could not be removed";
   log(`comment #${opts.askId} on #${opts.number} (${commands[0]}) ${what}; ` + `its author was told why no run will start from it`);
   return disposition;
@@ -3892,6 +4118,31 @@ ${body}${delimiter}
 `;
 }
 
+// src/adapters/github/freeze-gate.ts
+function freezeOn(repo, number) {
+  const chain = readStartChain(repo, number);
+  const hold = treeHold(chain.map((node) => node.read ? node : { number: node.number }), Number.NEGATIVE_INFINITY);
+  if (hold.kind === "frozen")
+    return { kind: "frozen", node: hold.node };
+  for (const node of chain) {
+    if (!node.read)
+      return { kind: "unknown", why: node.why };
+    if (node.threadUnread)
+      return { kind: "unknown", why: `could not read the thread on #${node.number}` };
+  }
+  return { kind: "clear" };
+}
+function freezeMarkOn(repo, number) {
+  return listComments(repo, number).findLast((comment) => actorOfUserType(comment.user?.type) !== "person" && FREEZE_TAG.hasProse(comment.body ?? ""))?.id;
+}
+function freezeStopBody(freeze, agent, root) {
+  return withLLMContext("exclude", [
+    FREEZE_STOP_TAG.write({ freeze, agent }),
+    `Atomaton: #${root} is frozen, so \`${agent}\` is stopped here. Comment \`!unfreeze\` on #${root} to start it again.`
+  ].join(`
+`));
+}
+
 // src/entrypoints/machinery/claim-turn.ts
 var ref = defineScript(import.meta.url);
 var READ_DELAYS_MS = [1000, 2000, 4000];
@@ -3899,10 +4150,11 @@ function runFinishedOn(repo, run) {
   const read = claimLivenessOn(repo, run).claim;
   return read !== undefined && read.read && read.finished;
 }
-function askTime(repo, ask) {
-  const { code, stdout } = gh("api", `repos/${repo}/issues/comments/${ask}`, "--jq", ".created_at");
-  const at = code === 0 ? Date.parse(stdout.trim()) : Number.NaN;
-  return Number.isNaN(at) ? Date.now() : at;
+function openedByPersonAt(repo, number) {
+  const { code, stdout } = ghRead("api", `repos/${repo}/issues/${number}`, "--jq", '.user.type + " " + .created_at');
+  const [type, createdAt] = stdout.trim().split(" ");
+  const at = code === 0 && actorOfUserType(type) === "person" ? Date.parse(createdAt ?? "") : Number.NaN;
+  return Number.isNaN(at) ? undefined : at;
 }
 function answeredOn(comments, ask, run) {
   return comments.some((comment) => {
@@ -3913,6 +4165,7 @@ function answeredOn(comments, ask, run) {
 function readComments(repo, number) {
   return listComments(repo, number).map((comment) => ({
     id: comment.id,
+    createdAt: comment.created_at ?? "",
     body: comment.body ?? "",
     human: actorOfUserType(comment.user?.type) === "person"
   }));
@@ -3934,12 +4187,15 @@ function closeOlderCommands(repo, number, ask, run, agent, comments, log) {
 }
 var CLAIM_NOTICE = "Atomaton: claimed this turn.";
 function claimCommentBody(args) {
-  return withLLMContext("exclude", [TOOK_TAG.write(args), CLAIM_NOTICE].join(`
+  return withLLMContext("exclude", [...claimTags(args), CLAIM_NOTICE].join(`
 `));
 }
+function claimTags({ askedByPerson, ...claim }) {
+  return [TOOK_TAG.write(claim), ...askedByPerson === undefined ? [] : [PERSON_ASKED_TAG.write(askedByPerson)]];
+}
 function claimOnMarkerBody(original, args) {
-  return `${original.replace(/\s+$/, "")}
-${TOOK_TAG.write(args)}`;
+  return [original.replace(/\s+$/, ""), ...claimTags(args)].join(`
+`);
 }
 function headOf(repo, number, type) {
   if (type !== "pr")
@@ -3949,7 +4205,7 @@ function headOf(repo, number, type) {
   return /^[0-9a-f]{7,64}$/.test(sha) ? sha : undefined;
 }
 function patchCommentBody(repo, commentId, body) {
-  return gh("api", `repos/${repo}/issues/comments/${commentId}`, "--method", "PATCH", "-f", `body=${body}`);
+  return updateCommentDetailed(repo, commentId, body);
 }
 function markerBody(agent, type) {
   const noun = type === "pr" ? "pull request" : "issue";
@@ -3961,7 +4217,7 @@ async function mintMarker(repo, number, agent, type) {
   if (!agent) {
     throw new Error("--agent is required when --ask is absent: an ask-less run mints its ask from a marker that names the agent");
   }
-  const posted = gh("api", `repos/${repo}/issues/${number}/comments`, "--method", "POST", "-f", `body=${markerBody(agent, type)}`, "--jq", ".id");
+  const posted = commentOnWithIdDetailed(repo, number, markerBody(agent, type));
   mustSucceed(posted, `mint the dispatch marker on #${number}`);
   const markerId = Number(posted.stdout.trim());
   if (!Number.isInteger(markerId) || markerId <= 0)
@@ -3983,6 +4239,13 @@ function raceOutcome(comments, mine, runFinished) {
   }
   return "held";
 }
+function recordStoppedByFreeze(repo, number, root, agent) {
+  const freeze = freezeMarkOn(repo, root);
+  const name = agent || mostRecentAgentOn(repo, number);
+  if (freeze === undefined || name === "" || !commentOn(repo, number, freezeStopBody(freeze, name, root))) {
+    console.error(`::warning::#${number} is frozen and no record was left to start it again from.`);
+  }
+}
 async function main() {
   const { values } = parseArgs({
     args: Bun.argv.slice(2),
@@ -3999,14 +4262,17 @@ async function main() {
   const number = Number(values.number);
   const runId = Number(values["run-id"] ?? process.env.GITHUB_RUN_ID ?? 0);
   let ask = Number(values.ask ?? 0) || 0;
+  let askedByPerson;
   const record = (claimed, askId) => {
     writeStepOutput({ claimed, ask: askId });
     console.error(`claim-turn: claimed=${claimed ? "true" : "false"} (ask=${askId}, run=${runId})`);
   };
   const claimHeld = (thread, release) => {
-    const verdict = startBlocker(readStartChain(repo, number, runId), askTime(repo, ask));
+    const verdict = startBlocker(readStartChain(repo, number), askedByPerson ?? Number.NEGATIVE_INFINITY);
     if (verdict.kind === "blocked") {
       console.error(`claim-turn: #${verdict.node} is ${verdict.reason}; releasing the claim on #${number} without starting the agent`);
+      if (verdict.reason === "frozen")
+        recordStoppedByFreeze(repo, number, verdict.node, values.agent ?? "");
       release();
       record(false, ask);
       return;
@@ -4026,7 +4292,7 @@ async function main() {
         ...under.kind === "unreadable" ? { why: under.why } : {},
         notify: ""
       });
-      mustSucceed(gh("api", `repos/${repo}/issues/${number}/comments`, "--method", "POST", "-f", `body=${withLLMContext("exclude", notice)}`), `post the refusal on #${number}`);
+      mustSucceed(commentOnWithIdDetailed(repo, number, withLLMContext("exclude", notice)), `post the refusal on #${number}`);
       closeAsk({
         repo,
         number,
@@ -4043,6 +4309,12 @@ async function main() {
   };
   if (!Number.isInteger(number) || number <= 0)
     throw new Error("--number must be a positive number");
+  const freeze = freezeOn(repo, number);
+  if (freeze.kind === "frozen") {
+    recordStoppedByFreeze(repo, number, freeze.node, values.agent ?? "");
+    record(false, 0);
+    return;
+  }
   let minted = false;
   if (ask <= 0) {
     ask = await mintMarker(repo, number, (values.agent ?? "").trim(), values.type ?? "");
@@ -4058,12 +4330,16 @@ async function main() {
       if (delay === undefined) {
         throw new Error(`the minted marker on #${number} never became visible, so the race check cannot be trusted`);
       }
-      await Bun.sleep(delay);
+      await pauseAsync(delay);
     }
   }
   const head = headOf(repo, number, values.type ?? "");
   const comments = readComments(repo, number);
   const askComment = comments.find((comment) => comment.id === ask);
+  if (askComment?.human === true)
+    askedByPerson = Date.parse(askComment.createdAt);
+  else if (minted)
+    askedByPerson = openedByPersonAt(repo, number);
   const isMarker = askComment !== undefined && !askComment.human && DISPATCH_TAG.hasProse(askComment.body);
   if (askComment !== undefined && isMarker) {
     const original = askComment.body;
@@ -4076,7 +4352,7 @@ async function main() {
       const stripped = original.split(`
 `).filter((line) => !TOOK_TAG.hasProse(line)).join(`
 `);
-      const takenOver = patchCommentBody(repo, ask, claimOnMarkerBody(stripped, { ask, run: runId, head }));
+      const takenOver = patchCommentBody(repo, ask, claimOnMarkerBody(stripped, { ask, run: runId, head, askedByPerson }));
       mustSucceed(takenOver, `claim the dispatch marker on #${number}`);
       const readBack = readComments(repo, number).find((comment) => comment.id === ask);
       const nowOurs = readBack === undefined ? undefined : TOOK_TAG.readProse(readBack.body);
@@ -4094,7 +4370,7 @@ async function main() {
       record(false, ask);
       return;
     }
-    const edited = patchCommentBody(repo, ask, claimOnMarkerBody(original, { ask, run: runId, head }));
+    const edited = patchCommentBody(repo, ask, claimOnMarkerBody(original, { ask, run: runId, head, askedByPerson }));
     mustSucceed(edited, `claim the dispatch marker on #${number}`);
     let held;
     for (let attempt = 0;attempt <= READ_DELAYS_MS.length; attempt += 1) {
@@ -4107,7 +4383,7 @@ async function main() {
       const delay = READ_DELAYS_MS[attempt];
       if (delay === undefined)
         break;
-      await Bun.sleep(delay);
+      await pauseAsync(delay);
     }
     if (held === undefined)
       throw new Error(`the claim on #${number} never became visible, so the race check cannot be trusted`);
@@ -4126,7 +4402,7 @@ async function main() {
     record(false, ask);
     return;
   }
-  const posted = gh("api", `repos/${repo}/issues/${number}/comments`, "--method", "POST", "-f", `body=${claimCommentBody({ ask, run: runId, head })}`, "--jq", ".id");
+  const posted = commentOnWithIdDetailed(repo, number, claimCommentBody({ ask, run: runId, head, askedByPerson }));
   mustSucceed(posted, `post the claim on #${number}`);
   const claimId = Number(posted.stdout.trim());
   if (!Number.isInteger(claimId) || claimId <= 0)
@@ -4140,17 +4416,17 @@ async function main() {
     const delay = READ_DELAYS_MS[attempt];
     if (delay === undefined)
       break;
-    await Bun.sleep(delay);
+    await pauseAsync(delay);
   }
   if (!visible)
     throw new Error(`the claim on #${number} never became visible, so the race check cannot be trusted`);
   const thread = readComments(repo, number);
   const outcome = raceOutcome(thread, { id: claimId, ask }, (run) => runFinishedOn(repo, run));
   if (outcome === "held") {
-    claimHeld(thread, () => mustSucceed(gh("api", `repos/${repo}/issues/comments/${claimId}`, "--method", "DELETE"), `release the claim on #${number}`));
+    claimHeld(thread, () => mustSucceed(deleteComment(repo, claimId), `release the claim on #${number}`));
     return;
   }
-  const removed = gh("api", `repos/${repo}/issues/comments/${claimId}`, "--method", "DELETE");
+  const removed = deleteComment(repo, claimId);
   mustSucceed(removed, `take back the claim on #${number}`);
   record(false, ask);
 }
