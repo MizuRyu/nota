@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2027-01-02T02:21:47.386Z",
+  "generatedAt": "2027-01-02T02:23:16.170Z",
   "fullReadAt": "2027-01-01T23:56:43.447Z",
-  "runNumber": "157",
+  "runNumber": "158",
   "truncated": [],
   "issues": [
     {
@@ -249,11 +249,13 @@
           "title": "delegate が「これから書く」の一文で終わらないように指示を追加する",
           "url": "https://github.com/MizuRyu/nota/pull/102",
           "state": "OPEN",
-          "turnState": "open",
+          "turnState": "running",
           "draft": false,
-          "checks": "PENDING",
-          "labels": [],
-          "updatedAt": "2027-01-02T02:16:32Z",
+          "checks": "SUCCESS",
+          "labels": [
+            "atomaton/in-progress"
+          ],
+          "updatedAt": "2027-01-02T02:23:13Z",
           "author": {
             "login": "github-actions",
             "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
