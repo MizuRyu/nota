@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2027-01-02T02:20:27.955Z",
+  "generatedAt": "2027-01-02T02:21:47.386Z",
   "fullReadAt": "2027-01-01T23:56:43.447Z",
   "runNumber": "157",
   "truncated": [],
@@ -1164,13 +1164,13 @@
       "title": "Take Atomaton v0.46.4 onto this tree",
       "url": "https://github.com/MizuRyu/nota/pull/100",
       "state": "OPEN",
-      "turnState": "running",
+      "turnState": "needs",
       "draft": false,
       "checks": "SUCCESS",
       "labels": [
-        "atomaton/in-progress"
+        "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2027-01-02T02:20:21Z",
+      "updatedAt": "2027-01-02T02:21:44Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
