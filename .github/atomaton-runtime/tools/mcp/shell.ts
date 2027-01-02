@@ -17587,6 +17587,17 @@ function makeCompoundTag(key, valuePattern, parse, render, searchValue) {
   };
 }
 var STOP_TAG = stringTag("stop", "requested");
+var PERSON_ASKED_TAG = numericTag("person-asked");
+var STOP_FROM_TAG = numericTag("stop-from");
+var STOP_BY_MERGE_TAG = stringTag("stop-by", "merged");
+var FREEZE_TAG = stringTag("freeze", "requested");
+var UNFREEZE_TAG = stringTag("unfreeze", "requested");
+var FREEZE_STOP_TAG = makeCompoundTag("freeze-stop", String.raw`(\d+) agent=([A-Za-z0-9_-]+)`, (match) => {
+  const freeze = match[1];
+  const agent = match[2];
+  return freeze === undefined || agent === undefined ? undefined : { freeze: Number(freeze), agent };
+}, ({ freeze, agent }) => `${freeze} agent=${agent}`, () => "atomaton:freeze-stop");
+var FROZEN_COMMAND_TAG = numericTag("frozen-command");
 var AUTO_MERGE_TAG = stringTag("auto-merge", "[A-Za-z0-9_-]+");
 var ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)(?: to=(agent|person|subtree))?(?: when=checks@([0-9a-f]{7,64}))?`, (match) => {
   const verb = match[1];
@@ -17638,9 +17649,10 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
 var AWAITS_TAG = numericTag("awaits");
+var UNFINISHED_TAG = numericTag("unfinished");
+var UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
 var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
-var UNFIXED_TAG = numericTag("unfixed");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var UPDATE_REPAIR_TAG = stringTag("update-repair", "requested");
@@ -17649,6 +17661,7 @@ var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
 var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
 var DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
 var NEXT_TAG = stringTag("next", AGENT_NAME_PATTERN);
+var NEXT_ON_RED_TAG = stringTag("next-on-red", AGENT_NAME_PATTERN);
 var AGENT_TAG = stringTag("agent", AGENT_NAME_PATTERN);
 var EXPIRY_HEAD_TAG = stringTag("expiry-head", "[0-9a-f]{7,40}");
 var REPORT_HEAD_TAG = stringTag("report-head", "[0-9a-f]{7,40}");
@@ -17677,16 +17690,20 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.next !== undefined ? `next=${hold.next}` : "",
   hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
   id: m[1],
   sha: m[2],
   by: m[3],
   reds: Number(m[4]),
   tasks: m[5].split(",").map((pair) => {
-    const [issue, agent] = pair.split(":");
-    return { issue: Number(issue), agent };
+    const [issue, agent, note] = pair.split(":");
+    return {
+      issue: Number(issue),
+      agent,
+      ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+    };
   })
-}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
 var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
@@ -17937,6 +17954,23 @@ function redact(text, literals = []) {
   return out;
 }
 
+// src/entrypoints/tools/mcp/lib/saved-output.ts
+import { createHash, randomUUID } from "crypto";
+import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
+import { join } from "path";
+
+// src/domain/work/workspace.ts
+var WORKSPACE_PATH = "/tmp/atomaton-workspace";
+var WORKSPACE_SENTENCE = `Anything under ${WORKSPACE_PATH} survives into the next run on this issue and is shared with the other ` + `agents working on it. Nothing else outside the repository survives. Put notes, scratch scripts and ` + `intermediate output there rather than in the repository, where they would be committed as part of the work.`;
+
+// src/shared/safe-end.ts
+function safeEnd(text, count) {
+  if (count >= text.length)
+    return text.length;
+  const last = text.charCodeAt(count - 1);
+  return count > 0 && last >= 55296 && last <= 56319 ? count - 1 : count;
+}
+
 // src/shared/tool-output.ts
 var TOOL_OUTPUT_BUDGET = 8000;
 var TOOL_OUTPUT_BACKSTOP = TOOL_OUTPUT_BUDGET * 2;
@@ -17963,6 +17997,93 @@ function capText(text, budget = TOOL_OUTPUT_BUDGET, keep = "head") {
   return { text: text.slice(0, head) + note("dropped from the middle", dropped) + text.slice(-tail), dropped };
 }
 var PER_ITEM_BUDGET = Math.floor(TOOL_OUTPUT_BUDGET / 5);
+
+// src/entrypoints/tools/mcp/lib/saved-output.ts
+var OUTPUT_DIR = `${WORKSPACE_PATH}/tool-output`;
+var SAVE_LIMITS = { fileBytes: 768 * 1024, totalBytes: 2 * 1024 * 1024, files: 40 };
+var STDOUT_LIMITS = { over: 4000, shown: 2000, fallback: 6000 };
+var STDERR_LIMITS = { over: 2000, shown: 1500, fallback: 2000 };
+var SAVED_NAME = /^(bash-stdout|bash-stderr|job-log)-[0-9a-f]{12}\.log$/;
+function prune(dir, kept, limits) {
+  const others = readdirSync(dir).filter((name) => name !== kept.name && SAVED_NAME.test(name)).flatMap((name) => {
+    try {
+      const { size, mtimeMs } = lstatSync(join(dir, name));
+      return [{ name, size, mtimeMs }];
+    } catch {
+      return [];
+    }
+  }).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  let count = 1;
+  let bytes = kept.bytes;
+  let full = false;
+  for (const file of others) {
+    full ||= count + 1 > limits.files || bytes + file.size > limits.totalBytes;
+    if (full) {
+      rmSync(join(dir, file.name), { force: true });
+    } else {
+      count += 1;
+      bytes += file.size;
+    }
+  }
+}
+function saveOutput(label, text, dir = OUTPUT_DIR, limits = SAVE_LIMITS) {
+  const bytes = Buffer.byteLength(text);
+  const complete = bytes <= limits.fileBytes;
+  const content = complete ? text : capText(text, Math.floor(limits.fileBytes / 3), "both").text;
+  const name = `${label}-${createHash("sha256").update(text).digest("hex").slice(0, 12)}.log`;
+  const path = join(dir, name);
+  const temporary = join(dir, `.${randomUUID()}.tmp`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    if (!lstatSync(dir).isDirectory())
+      throw new Error(`${dir} is not a directory`);
+    writeFileSync(temporary, content, { flag: "wx" });
+    renameSync(temporary, path);
+  } catch (error) {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {}
+    return { saved: false, error: error.message };
+  }
+  try {
+    prune(dir, { name, bytes: Buffer.byteLength(content) }, limits);
+  } catch (error) {
+    console.error(`[atomaton-saved-output] could not prune ${dir}: ${error.message}`);
+  }
+  const lines = text.split(`
+`).length - (text.endsWith(`
+`) ? 1 : 0);
+  return { saved: true, path, lines, bytes, complete };
+}
+function savedNote(saved) {
+  if (!saved.saved)
+    return `The output could not be saved to a file: ${saved.error}`;
+  const size = `${saved.lines} lines, ${saved.bytes} bytes`;
+  return saved.complete ? `The whole output is saved at ${saved.path} (${size}); read or grep that file for the rest.` : `The whole output (${size}) was too large to save: only its beginning and end are saved at ${saved.path}. ` + `The middle is not saved anywhere, and line numbers past the cut differ from the output's.`;
+}
+function boundOutput(label, text, limits, dir = OUTPUT_DIR, saveLimits = SAVE_LIMITS) {
+  if (text.length <= limits.over)
+    return { text, truncated: false };
+  const saved = saveOutput(label, text, dir, saveLimits);
+  if (!saved.saved) {
+    const capped = capText(text, limits.fallback, "both");
+    return { text: `${capped.text}
+
+[${savedNote(saved)}]`, truncated: capped.dropped > 0 };
+  }
+  const head = safeEnd(text, Math.floor(limits.shown / 4));
+  let tail = text.length - (limits.shown - Math.floor(limits.shown / 4));
+  if (safeEnd(text, tail) !== tail)
+    tail += 1;
+  return {
+    text: `${text.slice(0, head)}
+
+[${tail - head} characters not shown here. ${savedNote(saved)}]
+
+${text.slice(tail)}`,
+    truncated: true
+  };
+}
 
 // src/domain/machinery/machinery-layout.ts
 var USER_ROOT = ".github/atomaton";
@@ -18007,6 +18128,7 @@ var AGENT_ENV_NAMES = [
   "ATOMATON_UNTRUSTED_BUN_CACHE",
   MACHINERY_ROOT_VAR,
   "GITHUB_REPOSITORY",
+  "GITHUB_SERVER_URL",
   "BRANCH",
   "NUMBER",
   "NOTIFY",
@@ -18060,8 +18182,8 @@ var CHECK_JOB_RESERVED = new Set([...JOB_ENV, MACHINERY_ROOT_VAR, PR_TREE_VAR]);
 var DEPLOY_JOB_RESERVED = new Set([...JOB_ENV, "ATOMATON_DEPLOY_TARGET"]);
 
 // src/entrypoints/tools/mcp/shell.ts
-import { randomUUID } from "crypto";
-import { readdirSync, readFileSync as readFileSync2 } from "fs";
+import { randomUUID as randomUUID2 } from "crypto";
+import { readdirSync as readdirSync2, readFileSync as readFileSync2 } from "fs";
 import { resolve } from "path";
 function log(message) {
   console.error(`[atomaton-shell] ${message}`);
@@ -18073,12 +18195,12 @@ var SECRET_ENV_NAMES = [
 ];
 var SECRET_LITERALS = literalsFrom(process.env, SECRET_ENV_NAMES);
 var SHELL_EXECUTE_SCHEMA = objectType({
-  command: stringType().min(1).describe("Shell command to execute with bash."),
-  working_directory: stringType().optional().describe("Directory in which to run the command. Must be inside the checked-out repository; anywhere else is refused. Defaults to the server working directory, and the result names the absolute path it actually ran in."),
-  environment_variables: recordType(stringType()).optional().describe("Environment variables to add or override for this command."),
-  input_data: stringType().optional().describe("Text to provide on standard input."),
-  timeout_seconds: numberType().int().min(1).max(3600).optional().default(300).describe("Maximum foreground execution time in seconds. Defaults to 300."),
-  execution_mode: literalType("foreground").optional().default("foreground").describe("Only foreground execution is supported.")
+  command: stringType().min(1).describe("Bash command to execute."),
+  working_directory: stringType().optional().describe("Run directory inside the repository (default: server cwd)."),
+  environment_variables: recordType(stringType()).optional().describe("Extra or overriding env vars."),
+  input_data: stringType().optional().describe("Stdin text."),
+  timeout_seconds: numberType().int().min(1).max(3600).optional().default(300).describe("Foreground timeout in seconds (default 300)."),
+  execution_mode: literalType("foreground").optional().default("foreground").describe("Only 'foreground' is supported.")
 });
 var LOGGED_COMMAND_CHARS = 200;
 var KILL_GRACE_MS = 5000;
@@ -18088,7 +18210,7 @@ function signalMarked(callId, signal) {
   const needle = `${CALL_MARKER}=${callId}\x00`;
   let pids;
   try {
-    pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name));
+    pids = readdirSync2("/proc").filter((name) => /^\d+$/.test(name));
   } catch {
     return;
   }
@@ -18151,7 +18273,7 @@ async function executeShell(args) {
   const startedAt = Date.now();
   logCommand(args.command);
   const cwd = resolve(args.working_directory ?? process.cwd());
-  const callId = randomUUID();
+  const callId = randomUUID2();
   const child = Bun.spawn(["bash", "-lc", args.command], {
     cwd,
     env: { ...process.env, ...args.environment_variables, [CALL_MARKER]: callId },
@@ -18212,12 +18334,8 @@ async function executeShell(args) {
   }
   const stdout = outPipe.text();
   const stderr = errPipe.text();
-  const truncate = (raw, budget) => {
-    const capped = capText(redact(raw, SECRET_LITERALS), budget, "both");
-    return { text: capped.text, truncated: capped.dropped > 0 };
-  };
-  const out = truncate(stdout, Math.floor(TOOL_OUTPUT_BUDGET * 0.75));
-  const err = truncate(stderr, Math.floor(TOOL_OUTPUT_BUDGET * 0.25));
+  const out = boundOutput("bash-stdout", redact(stdout, SECRET_LITERALS), STDOUT_LIMITS);
+  const err = boundOutput("bash-stderr", redact(stderr, SECRET_LITERALS), STDERR_LIMITS);
   const elapsedMs = Date.now() - startedAt;
   log(`exit=${exitCode} ${elapsedMs}ms ` + `stdout=${Buffer.from(out.text).length}B stderr=${Buffer.from(err.text).length}B` + (out.truncated || err.truncated ? " (truncated)" : ""));
   const outcome = timedOut ? timeoutOutcome(exitCode, stoppedBy) : { exitCode };
@@ -18245,7 +18363,7 @@ function durationBucket(ms) {
 var { tools, dispatch } = buildMcpTools([
   defineMcpTool({
     name: "bash",
-    description: "Execute one foreground bash command and return its exit code, the directory it ran in, stdout, stderr, and a coarse duration bucket (`duration_bucket`: <1s, 1-10s, 10s-1m, 1m+). Use this for tests, builds, linting, and focused read-only inspection. Set timeout_seconds for commands that may run longer than five minutes. Commands run on the same machine and with the same filesystem as every other tool: a file you write in the repository is the same file `github` commits and the files server reads, at the same path. Writes OUTSIDE the repository mostly fail rather than silently not persisting: $HOME is not writable and system packages cannot be installed. $HOME itself also cannot be LISTED -- `ls ~` is refused -- while paths under it can be read and executed, so use `command -v` or a direct path rather than listing the home directory to find a toolchain. /tmp is writable. Within it, `/tmp/atomaton-workspace` is the one place that SURVIVES: anything you leave there is restored on the next run on this issue and is shared with the other agents working on it. Put notes, scratch scripts and intermediate output there rather than in the repository, where they would be committed as part of the work. Elsewhere under /tmp is fine for scratch that does not need to outlive the run. That is a real error you can read, not a write that looks like it worked. If something must persist, add it to `environment.setup_commands` in .github/atomaton/config.yaml and say so in your report; a person merges that and the next run has it. Some commands are routed to MCP tools instead of running here -- Git mutations, `gh`, `curl`, `wget`, `ssh`, `scp`, `rsync` -- and the set may grow, so read the refusal rather than assuming a fixed list: each one names the tool to use in its place. Read-only Git inspection (status, diff, log) runs normally. Output is capped: a long stdout or stderr keeps its beginning and its END, with a marker naming how much was dropped from the middle, and `output_truncated` set. So a build log keeps its failure -- but if you see that marker, narrow the command (a specific test, `grep`, `tail`) rather than re-running the same one and expecting more.",
+    description: "Run one foreground bash command; returns exit code, cwd, stdout, stderr, `duration_bucket` (<1s, 1-10s, 10s-1m, 1m+). " + "`$HOME` is read/exec-only (not writable/listable); no system package installs (declare in `.github/atomaton/config.yaml` " + "under `environment.system_commands`/`setup_commands`). Only `/tmp/atomaton-workspace` persists across runs. " + "Refused/routed to MCP: git mutations, `gh`, `curl`, `wget`, `ssh`, `scp`, `rsync` (read-only git works). " + "Large output (stdout >4k, stderr >2k) is redacted and saved under `/tmp/atomaton-workspace/tool-output` (`output_truncated`).",
     schema: SHELL_EXECUTE_SCHEMA,
     handler: executeShell
   })

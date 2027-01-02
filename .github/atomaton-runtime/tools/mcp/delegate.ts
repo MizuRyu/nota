@@ -17613,6 +17613,17 @@ function makeCompoundTag(key, valuePattern, parse, render, searchValue) {
   };
 }
 var STOP_TAG = stringTag("stop", "requested");
+var PERSON_ASKED_TAG = numericTag("person-asked");
+var STOP_FROM_TAG = numericTag("stop-from");
+var STOP_BY_MERGE_TAG = stringTag("stop-by", "merged");
+var FREEZE_TAG = stringTag("freeze", "requested");
+var UNFREEZE_TAG = stringTag("unfreeze", "requested");
+var FREEZE_STOP_TAG = makeCompoundTag("freeze-stop", String.raw`(\d+) agent=([A-Za-z0-9_-]+)`, (match) => {
+  const freeze = match[1];
+  const agent = match[2];
+  return freeze === undefined || agent === undefined ? undefined : { freeze: Number(freeze), agent };
+}, ({ freeze, agent }) => `${freeze} agent=${agent}`, () => "atomaton:freeze-stop");
+var FROZEN_COMMAND_TAG = numericTag("frozen-command");
 var AUTO_MERGE_TAG = stringTag("auto-merge", "[A-Za-z0-9_-]+");
 var ENDED_TAG = makeCompoundTag("ended", String.raw`(stopped|limit|done|handoff|waiting|refused) answers=(\d+) run=(\d+)(?: to=(agent|person|subtree))?(?: when=checks@([0-9a-f]{7,64}))?`, (match) => {
   const verb = match[1];
@@ -17664,9 +17675,10 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
 var AWAITS_TAG = numericTag("awaits");
+var UNFINISHED_TAG = numericTag("unfinished");
+var UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
 var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
-var UNFIXED_TAG = numericTag("unfixed");
 var NOTIFY_TAG = stringTag("notify", LOGIN_PATTERN);
 var ORIGIN_AGENT_TAG = stringTag("origin-agent", AGENT_NAME_PATTERN);
 var UPDATE_REPAIR_TAG = stringTag("update-repair", "requested");
@@ -17675,6 +17687,7 @@ var DISPATCH_TAG = stringTag("dispatch", AGENT_NAME_PATTERN);
 var DISPATCHED_BY_TAG = stringTag("dispatched-by", AGENT_NAME_PATTERN);
 var DISPATCHES_TAG = makeTag("dispatches", String.raw`\d+|self`, (raw) => raw === "self" ? { kind: "self" } : Number(raw) === 0 ? { kind: "body" } : { kind: "comment", id: Number(raw) }, (value) => value.kind === "self" ? "self" : value.kind === "body" ? "0" : String(value.id));
 var NEXT_TAG = stringTag("next", AGENT_NAME_PATTERN);
+var NEXT_ON_RED_TAG = stringTag("next-on-red", AGENT_NAME_PATTERN);
 var AGENT_TAG = stringTag("agent", AGENT_NAME_PATTERN);
 var EXPIRY_HEAD_TAG = stringTag("expiry-head", "[0-9a-f]{7,40}");
 var REPORT_HEAD_TAG = stringTag("report-head", "[0-9a-f]{7,40}");
@@ -17703,16 +17716,20 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.next !== undefined ? `next=${hold.next}` : "",
   hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
   id: m[1],
   sha: m[2],
   by: m[3],
   reds: Number(m[4]),
   tasks: m[5].split(",").map((pair) => {
-    const [issue, agent] = pair.split(":");
-    return { issue: Number(issue), agent };
+    const [issue, agent, note] = pair.split(":");
+    return {
+      issue: Number(issue),
+      agent,
+      ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+    };
   })
-}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
 var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
@@ -18409,6 +18426,7 @@ var AGENT_ENV_NAMES = [
   "ATOMATON_UNTRUSTED_BUN_CACHE",
   MACHINERY_ROOT_VAR,
   "GITHUB_REPOSITORY",
+  "GITHUB_SERVER_URL",
   "BRANCH",
   "NUMBER",
   "NOTIFY",
@@ -18575,8 +18593,8 @@ var WRAPPER_TIMEOUT_MS = (SUB_RUN_MAX_RUNTIME_SECS + 60) * 1000;
 var PROVIDER_CREDENTIALS = RUN_CREDENTIALS.filter((name) => name !== "GH_TOKEN");
 var SECRET_LITERALS = literalsFrom(process.env, RUN_CREDENTIALS);
 var DELEGATE_RUN_SCHEMA = objectType({
-  task: stringType().min(1).describe("What to do, as an instruction to the delegate. One small piece of work: read and report, " + "search and report. Whether this delegate can also change files or run a command is said " + "in its own description, not here \u2014 every delegate this server offers reads this text, " + "and they do not all have the same reach. It cannot reach GitHub, cannot open " + "an issue or a pull request, and cannot delegate further. " + "It CAN look around on its own, so a task that is a question rather than a file is " + "delegatable too \u2014 and that is often the better call, because the searching is what fills " + "this session with transcripts. Write four things: WHAT you want to know, in the words of " + "the answer you are hoping for; WHERE it may be (a directory, a file, the whole tree) if " + "you know, and say so when you do not; WHAT counts as an answer, so a partial one is not " + "mistaken for a complete one; and WHEN to stop \u2014 for a search, say outright that finding " + "nothing is a useful report, because a delegate that has not found something will " + "otherwise keep looking until its ten minutes are gone."),
-  context: stringType().optional().describe("What the delegate should start from: files and line numbers you already know are " + "relevant, what is already known, what has been ruled out, and anything about the " + "repository it would otherwise have to rediscover. It starts with no memory of this " + "conversation, so anything you do not write here it has to find or do without.")
+  task: stringType().min(1).describe("Task instruction: read and report, or search and report (see description for write/command access). " + "Cannot reach GitHub or delegate. State: what to find, where to look (or that it is unknown), " + "what counts as done, and when to stop (e.g. 'nothing found' is valid)."),
+  context: stringType().optional().describe("Starting context: known paths/lines, settled facts, ruled-out paths. No conversation memory.")
 });
 function buildPrompt(task, context) {
   const trimmed = (context ?? "").trim();
@@ -18701,13 +18719,13 @@ async function handleDelegateRun(def, args) {
   }
 }
 function delegateDescription(def, shared) {
-  return "Do one small piece of work in a separate run and return what it found. Use it for the " + "reading you will not use again \u2014 the transcript you do not want in this session. It is for " + "a large file, or several, opened for one thing you will not edit (a signature, a config " + "value, a line); for candidate files opened in turn to narrow down, when only the last one " + "is kept; for grep hits you would otherwise read one by one, when the few that match are " + "enough; and for a question whose answer is one line, such as whether something still " + "exists. What it saves is the transcript: what you read here is resent on every later turn, " + "and one report comes back. The file you are about to edit, and anything you will consult " + "again during this run, stay here. " + "It has its own `grep`, `glob` and `read`, and no memory of this conversation: put everything " + "it needs in `task` and `context`, name the files you know and the ground to cover, and say " + "what a useful answer looks like. " + "It CANNOT reach GitHub, dispatch an agent, or delegate again. " + (def.canWrite ? "It can also change files in the same tree, so what it writes is what you commit. " : "It CANNOT change anything: a change it was asked to make comes back as a description, " + "not an edit. ") + (def.hasShell ? "It can also run one command to answer a question \u2014 a measurement no reading can give you. " : "It CANNOT run commands: no shell, so a measurement \u2014 stdout, an exit code, a test run \u2014 " + "comes back as a reading. Ask a run with a shell, or a person, for that. ") + "Ten minutes, one report, no session: if the task is larger, or needs a decision, do it here." + shared;
+  return "Separate run for reading you will not use again: a large file opened for one thing you will " + "not edit, candidate files opened in turn to narrow down, grep hits you would otherwise read " + "one by one, or a question whose answer is one line. What it saves is the transcript. The file " + "you are about to edit and anything you consult again during this run stay here. " + "Has `grep`, `glob`, `read`; no memory of this chat\u2014put everything in `task`/`context`. " + "CANNOT reach GitHub, dispatch, or delegate. " + (def.canWrite ? "Can edit files in this tree. " : "CANNOT change anything: returns a description instead. ") + (def.hasShell ? "Can run one command to answer a question. " : "CANNOT run commands (no shell); measurements come back as a reading. ") + "Ten minutes, one report, no session." + shared;
 }
 function tierText(row, hasFreeInRoster) {
   if (isFree(row)) {
-    return " This one is FREE, and its request limit is shared with every other agent using that tier " + "\u2014 so the way to find out whether a task fits is to try it. A refusal before you get an " + "answer means the task was too large for the tier, not that the task was wrong: ask for " + "less, or do the work here instead. When the shared allowance itself is used up, the " + "refusal says so (a 402 that names the exhausted free allowance) and no task fits: send " + "the task to one of the paid delegates in your tool list instead, or do the work here.";
+    return " FREE tier (limit shared with every other agent on it). Try it: a refusal before an answer " + "means too large\u2014shrink the task or do it here. On 402 (allowance exhausted), no task fits: " + "use paid delegates in your tool list or do it here.";
   }
-  return hasFreeInRoster ? " This one is PAID, so reach for the free delegate first and come here when it has said the " + "task is too large or its allowance is used up \u2014 or when the task is obviously big enough " + "that the refusal is certain." : " This one is PAID.";
+  return hasFreeInRoster ? " This one is PAID; reach for the free delegate first unless the task is clearly too large " + "or its allowance is exhausted." : " This one is PAID.";
 }
 function distinguishingText(role) {
   const firstParagraph = role.split(/\n\s*\n/)[0]?.trim() ?? "";

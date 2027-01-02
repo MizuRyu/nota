@@ -1,6 +1,10 @@
 #!/usr/bin/env bun
 // @bun
 
+// src/domain/machinery/bun-isolation.ts
+var BUN_ISOLATION_FLAGS = ["--config=/dev/null", "--no-env-file"];
+var ISOLATED_BUN = ["bun", ...BUN_ISOLATION_FLAGS].join(" ");
+
 // src/entrypoints/machinery/verify-followed-definitions.ts
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -95,7 +99,7 @@ function spawnFromRelease(entry, root, releaseDir) {
     const report = join(out, "report.txt");
     const cannotCheck = join(out, "cannot-check.txt");
     const proc = Bun.spawnSync({
-      cmd: ["bun", "run", program, "--root", resolve(root), "--report", report, "--cannot-check", cannotCheck],
+      cmd: ["bun", ...BUN_ISOLATION_FLAGS, "run", program, "--root", resolve(root), "--report", report, "--cannot-check", cannotCheck],
       cwd: resolve(releaseDir),
       stdout: "pipe",
       stderr: "pipe"
