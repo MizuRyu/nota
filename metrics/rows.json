@@ -1,6 +1,55 @@
 {
   "sessions": [
     {
+      "path": "sessions/issue-101/atomaton.json",
+      "agent": "atomaton",
+      "messages": 26,
+      "calls": 11,
+      "failed": 1,
+      "refused": 0,
+      "skills": [],
+      "reported": false,
+      "tools": {
+        "bash": 5,
+        "read": 1,
+        "delegate": 1,
+        "get_workflow_run": 1,
+        "commit_and_push": 1,
+        "create_pr": 2
+      },
+      "acts": {
+        "other": 5
+      },
+      "runs": [
+        {
+          "started": "2027-01-02T02:14:15Z",
+          "ended": "2027-01-02T02:16:33Z",
+          "seconds": 138,
+          "ended_because": "completed",
+          "messages": 26,
+          "compactions": 0,
+          "iterations": 11,
+          "server_calls": {
+            "delegate": {
+              "delegate": 1
+            },
+            "files": {
+              "read": 1
+            },
+            "github": {
+              "commit_and_push": 1,
+              "create_pr": 2,
+              "get_workflow_run": 1
+            },
+            "shell": {
+              "bash": 5
+            }
+          },
+          "loop_recoveries": 0
+        }
+      ]
+    },
+    {
       "path": "sessions/issue-11/architect.json",
       "agent": "architect",
       "messages": 5,
