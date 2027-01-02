@@ -8,7 +8,7 @@
    ```sh
    "$HOME/.local/bin/nota-mcp" set-status "$NOTE_ID" --status working --link "$NOTA_SESSION_LINK"
    "$HOME/.local/bin/nota-mcp" set-status "$NOTE_ID" --status needs_answer
-   "$HOME/.local/bin/nota-mcp" set-status "$NOTE_ID" --status done --append-log "- 済：対応完了"
+   "$HOME/.local/bin/nota-mcp" set-status "$NOTE_ID" --status done --append-log "同期の設定が完了しました"
    ```
 
    `--log` は全文置換、`--append-log` は改行追記（併用不可、上限 UTF-8 16,384 バイト、`clear` または空文字で解除）。
