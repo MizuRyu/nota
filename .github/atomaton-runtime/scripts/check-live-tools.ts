@@ -1,6 +1,10 @@
 #!/usr/bin/env bun
 // @bun
 
+// src/domain/machinery/bun-isolation.ts
+var BUN_ISOLATION_FLAGS = ["--config=/dev/null", "--no-env-file"];
+var ISOLATED_BUN = ["bun", ...BUN_ISOLATION_FLAGS].join(" ");
+
 // src/entrypoints/machinery/check-live-tools.ts
 import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "fs";
 import { mkdtempSync } from "fs";
@@ -4367,6 +4371,7 @@ async function main() {
   const runtimeTools = machineryPath(TOOLS_DIR);
   const wrote = Bun.spawnSync([
     "bun",
+    ...BUN_ISOLATION_FLAGS,
     "run",
     writer,
     "--config",

@@ -1,6 +1,11 @@
 #!/usr/bin/env bun
 // @bun
 
+// src/entrypoints/machinery/run-environment-setup.ts
+import { existsSync as existsSync2, statSync as statSync2 } from "fs";
+import { fileURLToPath as fileURLToPath2 } from "url";
+import { parseArgs } from "util";
+
 // src/adapters/runner/config.ts
 import { readFileSync } from "fs";
 
@@ -95,6 +100,7 @@ var AGENT_ENV_NAMES = [
   "ATOMATON_UNTRUSTED_BUN_CACHE",
   MACHINERY_ROOT_VAR,
   "GITHUB_REPOSITORY",
+  "GITHUB_SERVER_URL",
   "BRANCH",
   "NUMBER",
   "NOTIFY",
@@ -467,6 +473,15 @@ function resolveChecks(section, keys, defaultRunner) {
 }
 var NO_CHECKS = "This check verified nothing: `checks.jobs` in .github/atomaton/config.yaml is empty, " + "so a pull request satisfying it has not been tested. Add the commands that check this project, " + "or point `checks.your_workflow` at a workflow of your own.";
 
+// src/domain/work/label-names.ts
+var DEFAULT_LABELS = {
+  in_progress: "atomaton/in-progress",
+  waiting_for_person: "atomaton/waiting-for-person",
+  waiting_for_retry: "atomaton/waiting-for-retry",
+  sub_issue: "atomaton/sub-issue",
+  launched: "atomaton/launched"
+};
+
 // src/domain/work/agent-name.ts
 var AGENT_NAME_PATTERN = "[a-z][a-z0-9-]*";
 var AGENT_NAME_RE = new RegExp(`^${AGENT_NAME_PATTERN}$`);
@@ -704,7 +719,7 @@ var NEW_RELEASE_MODES = ["issue", "pr"];
 var NEW_RELEASE_SCOPES = ["all", "marked"];
 var MERGE_POLICIES = ["auto", "manual"];
 var PATROL_MODES = ["on", "off"];
-var CHAIN_LABELS = ["in_progress", "waiting_for_person", "waiting_for_retry", "sub_issue", "launched"];
+var CHAIN_LABELS = Object.keys(DEFAULT_LABELS);
 
 // src/domain/delivery/shipped-workflows.ts
 function dispatchableWorkflow(name) {
@@ -730,7 +745,7 @@ var REQUIRED_AGENT_KEYS = [
 var CONFIG_SCHEMA = {
   children: {
     base_branch: null,
-    environment: { children: { setup_commands: null, extras: null, max_reloads: null } },
+    environment: { children: { system_commands: null, setup_commands: null, extras: null, max_reloads: null } },
     checks: {
       children: {
         jobs: null,
@@ -1023,6 +1038,63 @@ function getExtras() {
   return resolveExtras(loadConfig().environment?.extras);
 }
 
+// src/domain/machinery/tool-traversal.ts
+import { dirname, isAbsolute } from "path";
+function ancestorsOf(origin) {
+  if (!isAbsolute(origin.path))
+    return [];
+  const chain = [];
+  let dir = origin.kind === "dir" ? origin.path : dirname(origin.path);
+  while (dir !== "/" && dir !== dirname(dir)) {
+    chain.unshift(dir);
+    dir = dirname(dir);
+  }
+  return chain;
+}
+function traversalAclArgs(user, dir) {
+  return ["setfacl", "-m", `u:${user}:x`, dir];
+}
+function grantTraversal(origins, users, effects) {
+  const granted = [];
+  const seen = new Set;
+  for (const origin of origins) {
+    for (const dir of ancestorsOf(origin)) {
+      for (const user of users) {
+        const key = `${user}\x00${dir}`;
+        if (seen.has(key))
+          continue;
+        seen.add(key);
+        if (effects.canTraverse(user, dir))
+          continue;
+        effects.grant(user, dir);
+        granted.push({ user, dir });
+      }
+    }
+  }
+  return granted;
+}
+
+// src/domain/record/gh-calls.ts
+var LIMIT_BUCKETS = ["core", "graphql", "search", "code_search"];
+var QUOTA_COLUMNS = [
+  ...LIMIT_BUCKETS.map((bucket) => ["github.token", bucket]),
+  ["ATOMATON_UPDATE_TOKEN", "core"],
+  ["ATOMATON_UPDATE_TOKEN", "graphql"]
+];
+
+// src/entrypoints/machinery/lib/agent-env.ts
+function cacheEnvEntries(toolCache) {
+  return [
+    ["XDG_CACHE_HOME", toolCache],
+    ["XDG_CONFIG_HOME", `${toolCache}/config`],
+    ["XDG_DATA_HOME", `${toolCache}/data`],
+    ["BUN_INSTALL_CACHE_DIR", `${toolCache}/bun`],
+    ["npm_config_cache", `${toolCache}/npm`],
+    ["PIP_CACHE_DIR", `${toolCache}/pip`],
+    ["CARGO_HOME", `${toolCache}/cargo`]
+  ];
+}
+
 // src/entrypoints/machinery/lib/script-ref.ts
 import { basename } from "path";
 import { fileURLToPath } from "url";
@@ -1030,9 +1102,24 @@ function defineScript(importMetaUrl) {
   return { runtimePath: `${SCRIPTS_DIR}/${basename(fileURLToPath(importMetaUrl))}` };
 }
 
+// src/entrypoints/machinery/lib/traversal-effects.ts
+function sudo(...argv) {
+  return Bun.spawnSync(["sudo", "-n", ...argv], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+}
+var sudoTraversalEffects = {
+  canTraverse: (user, dir) => sudo("-u", user, "test", "-x", dir),
+  grant: (user, dir) => {
+    if (!sudo(...traversalAclArgs(user, dir))) {
+      console.error(`::error::could not grant ${user} traversal of ${dir}`);
+      process.exit(1);
+    }
+  }
+};
+
 // src/entrypoints/machinery/run-environment-setup.ts
 var ref = defineScript(import.meta.url);
-function main() {
+var RUNNER_ONLY = /^(GITHUB_(ENV|PATH|OUTPUT|STATE|STEP_SUMMARY)$|ACTIONS_)/;
+function systemStage() {
   const names = JSON.parse(process.env.ATOMATON_EXTRAS || "[]");
   let extras;
   try {
@@ -1041,16 +1128,49 @@ function main() {
     console.error(`::error::${error.message}`);
     process.exit(1);
   }
-  const commands = [...loadConfig().environment?.setup_commands ?? [], ...extras.flatMap((extra) => extra.commands)];
+  return {
+    commands: [...loadConfig().environment?.system_commands ?? [], ...extras.flatMap((extra) => extra.commands)],
+    cwd: machineryRoot(),
+    argv: (command) => ["bash", "-c", command],
+    env: process.env
+  };
+}
+function projectStage() {
+  const commands = loadConfig().environment?.setup_commands ?? [];
+  const user = process.env.ATOMATON_UNTRUSTED_USER ?? "";
+  if (user === "" || commands.length === 0)
+    return { commands, argv: (command) => ["bash", "-c", command], env: process.env };
+  const dirs = [process.cwd(), process.env.RUNNER_TEMP ?? "", ...(process.env.PATH ?? "").split(":")];
+  const origins = dirs.filter((dir) => dir.startsWith("/") && existsSync2(dir) && statSync2(dir).isDirectory()).map((path) => ({ path, kind: "dir" }));
+  grantTraversal(origins, [user], sudoTraversalEffects);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !RUNNER_ONLY.test(name)));
+  const toolCache = process.env.ATOMATON_TOOL_CACHE;
+  if (toolCache)
+    Object.assign(env, Object.fromEntries(cacheEnvEntries(toolCache)));
+  const wrapper = fileURLToPath2(new URL("../tools/run_as_untrusted.sh", import.meta.url));
+  console.log(`setup_commands run as ${user}, without sudo`);
+  return { commands, argv: (command) => ["bash", wrapper, "bash", "-c", command], env };
+}
+function main() {
+  const { values } = parseArgs({ args: Bun.argv.slice(2), options: { stage: { type: "string" } } });
+  if (values.stage !== "system" && values.stage !== "project") {
+    console.error("usage: run-environment-setup.ts --stage system|project");
+    process.exit(2);
+  }
+  const project = values.stage === "project";
+  const { commands, cwd, argv, env } = project ? projectStage() : systemStage();
   if (commands.length === 0) {
-    console.log("No environment.setup_commands configured; skipping.");
+    console.log(`No ${project ? "environment.setup_commands" : "environment.system_commands or extras"} configured; skipping.`);
     return;
   }
   for (const cmd of commands) {
     console.log(`Running environment setup command: ${cmd}`);
-    const result = Bun.spawnSync({ cmd: ["bash", "-c", cmd], stdout: "inherit", stderr: "inherit" });
+    const result = Bun.spawnSync({ cmd: argv(cmd), cwd, env, stdout: "inherit", stderr: "inherit" });
     if (result.exitCode !== 0) {
       console.error(`environment setup command failed (exit ${result.exitCode}): ${cmd}`);
+      if (project && process.env.ATOMATON_UNTRUSTED_USER) {
+        console.error("::error::`environment.setup_commands` run without sudo and cannot write $HOME, $GITHUB_ENV or $GITHUB_PATH. " + "Move a line that needs one of those to `environment.system_commands`, which is read from the default branch.");
+      }
       process.exit(result.exitCode ?? 1);
     }
   }
