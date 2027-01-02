@@ -2,25 +2,52 @@
 // @bun
 
 // src/entrypoints/machinery/restore-agent-session.ts
-import { readFileSync, writeFileSync as writeFileSync2 } from "fs";
+import { readFileSync as readFileSync2, writeFileSync as writeFileSync3 } from "fs";
 import { parseArgs } from "util";
 
 // src/entrypoints/machinery/lib/atomaton-data.ts
 import {
-  chmodSync,
+  chmodSync as chmodSync2,
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
+  mkdtempSync as mkdtempSync2,
   readdirSync,
   readlinkSync,
-  rmSync,
-  statSync,
+  rmSync as rmSync2,
+  statSync as statSync2,
   symlinkSync,
-  writeFileSync
+  writeFileSync as writeFileSync2
 } from "fs";
+import { tmpdir as tmpdir2 } from "os";
+import { dirname, join as join2, relative } from "path";
+
+// src/adapters/github/git-network.ts
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { dirname, join, relative } from "path";
+import { join, resolve } from "path";
+
+// src/adapters/github/work-tree-git.ts
+var PASSED = new Set([
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "TMPDIR",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "BUN_INSTALL_CACHE_DIR",
+  "npm_config_cache",
+  "PIP_CACHE_DIR",
+  "CARGO_HOME"
+]);
+
+// src/domain/machinery/bun-isolation.ts
+var BUN_ISOLATION_FLAGS = ["--config=/dev/null", "--no-env-file"];
+var ISOLATED_BUN = ["bun", ...BUN_ISOLATION_FLAGS].join(" ");
 
 // src/domain/work/mention.ts
 var LOGIN_PATTERN = "[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}";
@@ -109,24 +136,112 @@ var VALUE_FLAGS2 = new Set(["--jq", "-q", "-H", "--header"]);
 // src/adapters/github/gh.ts
 var calls = new CallCounter;
 var RUN_TIMEOUT_MS = 10 * 60000;
-function run(cmd, env) {
-  const proc = Bun.spawnSync({
-    cmd,
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: RUN_TIMEOUT_MS,
-    ...env === undefined ? {} : { env }
-  });
-  const stdout = proc.stdout ? proc.stdout.toString("utf8").trim() : "";
-  const stderr = proc.stderr ? proc.stderr.toString("utf8").trim() : "";
-  if (!proc.exitedDueToTimeout)
-    return { code: proc.exitCode ?? 1, stdout, stderr };
-  const reason = `${cmd[0]} timed out after ${RUN_TIMEOUT_MS / 1000}s and was stopped`;
-  return { code: 1, stdout, stderr: stderr ? `${stderr}
-${reason}` : reason };
+var METHOD_FLAGS = ["-X", "--method"];
+var BODY_FLAGS = ["-f", "--raw-field", "-F", "--field", "--input", "--field-file"];
+var API_WRITE_FLAGS = [...METHOD_FLAGS, ...BODY_FLAGS];
+var READ_COMMANDS = new Set([
+  "auth token",
+  "issue list",
+  "issue view",
+  "label list",
+  "pr checks",
+  "pr diff",
+  "pr list",
+  "pr view",
+  "release download",
+  "release list",
+  "release view",
+  "repo view",
+  "run download",
+  "run list",
+  "run view",
+  "workflow list",
+  "workflow view"
+]);
+
+// src/adapters/github/git-network.ts
+var TIMEOUT_MS = 10 * 60 * 1000;
+function remoteUrl() {
+  const repo = process.env.GITHUB_REPOSITORY ?? "";
+  if (repo === "")
+    throw new Error("GITHUB_REPOSITORY is not set, so there is no remote git may be handed the token for.");
+  return `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${repo}`;
 }
-function gitRun(...args) {
-  return run(["git", ...args]);
+function isolatedGitEnv(gitDir, remote) {
+  const env = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (value !== undefined && !name.startsWith("GIT_"))
+      env[name] = value;
+  }
+  Object.assign(env, {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_DIR: gitDir,
+    GIT_TERMINAL_PROMPT: "0"
+  });
+  const token = process.env.ATOMATON_GIT_TOKEN || process.env.GH_TOKEN || "";
+  if (token !== "" && remote.startsWith("https://")) {
+    env.GIT_CONFIG_COUNT = "1";
+    env.GIT_CONFIG_KEY_0 = `http.${new URL(remote).origin}/.extraheader`;
+    env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+  }
+  return env;
+}
+function openPrivateRepo() {
+  const url = remoteUrl();
+  const dir = mkdtempSync(join(tmpdir(), "atomaton-git-"));
+  const remove = () => rmSync(dir, { recursive: true, force: true });
+  process.once("exit", remove);
+  const repo = {
+    dir,
+    git(args, options = {}) {
+      const env = { ...isolatedGitEnv(dir, url), ...options.env };
+      if (options.cwd !== undefined)
+        delete env.GIT_DIR;
+      const proc = Bun.spawnSync({
+        cmd: ["git", ...args],
+        cwd: options.cwd ?? dir,
+        env,
+        stdin: options.stdin === undefined ? "ignore" : Buffer.from(options.stdin),
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: TIMEOUT_MS
+      });
+      const stdout = proc.stdout?.toString("utf8") ?? "";
+      const stderr = proc.stderr?.toString("utf8").trim() ?? "";
+      return {
+        bytes: proc.stdout ?? Buffer.alloc(0),
+        code: proc.exitedDueToTimeout ? 1 : proc.exitCode ?? 1,
+        stdout: options.raw ? stdout : stdout.trim(),
+        stderr: proc.exitedDueToTimeout ? `${stderr}
+git timed out after ${TIMEOUT_MS / 1000}s and was stopped`.trim() : stderr
+      };
+    },
+    dispose() {
+      process.off("exit", remove);
+      remove();
+    }
+  };
+  const init = repo.git(["init", "--quiet", "--bare", "--template=", "--shared=0644", dir]);
+  if (init.code !== 0)
+    throw new Error(`could not create a private git directory: ${init.stderr}`);
+  chmodSync(dir, 493);
+  for (const [name, value] of [
+    ["core.hooksPath", "/dev/null"],
+    ["core.alternateRefsCommand", "true"],
+    ["remote.origin.url", url],
+    ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]
+  ]) {
+    repo.git(["config", name, value]);
+  }
+  return repo;
+}
+var data;
+function dataRepo() {
+  const url = remoteUrl();
+  if (data?.url !== url)
+    data = { url, repo: openPrivateRepo() };
+  return data.repo;
 }
 
 // src/domain/machinery/data-layout.ts
@@ -148,7 +263,7 @@ function nextArchiveSessionPath(type, number, agent, existingNames) {
   return `${sessionDir(type, number)}/${ARCHIVE_DIR}/${agent}-${nextNumber}.json`;
 }
 function restoreSession(targetPath) {
-  const head = gitRun("ls-remote", "--exit-code", "origin", DATA_BRANCH);
+  const head = dataGit("ls-remote", "--exit-code", "origin", DATA_BRANCH);
   if (head.code !== 0) {
     if (head.code === 2)
       return { kind: "absent" };
@@ -157,7 +272,7 @@ function restoreSession(targetPath) {
       why: `could not reach ${DATA_BRANCH}: ${head.stderr || head.stdout || `git exited ${head.code}`}`
     };
   }
-  const fetched = gitRun("fetch", "origin", DATA_BRANCH, "--depth=1");
+  const fetched = dataGit("fetch", "origin", DATA_BRANCH, "--depth=1");
   if (fetched.code !== 0) {
     return {
       kind: "failed",
@@ -165,9 +280,9 @@ function restoreSession(targetPath) {
     };
   }
   const ref = `origin/${DATA_BRANCH}:${targetPath}`;
-  if (gitRun("cat-file", "-e", ref).code !== 0)
+  if (dataGit("cat-file", "-e", ref).code !== 0)
     return { kind: "absent" };
-  const shown = gitRun("show", ref);
+  const shown = dataGit("show", ref);
   if (shown.code !== 0) {
     return {
       kind: "failed",
@@ -176,13 +291,14 @@ function restoreSession(targetPath) {
   }
   return { kind: "found", content: shown.stdout };
 }
+function dataGit(...args) {
+  return dataRepo().git(args);
+}
+function dataGitWith(options, ...args) {
+  return dataRepo().git(args, options);
+}
 function gitIn(cwd, ...args) {
-  const proc = Bun.spawnSync({ cmd: ["git", ...args], cwd, stdout: "pipe", stderr: "pipe" });
-  return {
-    code: proc.exitCode ?? 1,
-    stdout: proc.stdout ? proc.stdout.toString("utf8").trim() : "",
-    stderr: proc.stderr ? proc.stderr.toString("utf8").trim() : ""
-  };
+  return dataGitWith({ cwd }, ...args);
 }
 var PUSH_ATTEMPTS = 10;
 function pushBackoff(attempt) {
@@ -191,11 +307,11 @@ function pushBackoff(attempt) {
 }
 var DATA_REFSPEC = `+refs/heads/${DATA_BRANCH}:refs/remotes/origin/${DATA_BRANCH}`;
 function archiveSession(type, number, agent, content) {
-  if (gitRun("ls-remote", "--exit-code", "origin", DATA_BRANCH).code !== 0)
+  if (dataGit("ls-remote", "--exit-code", "origin", DATA_BRANCH).code !== 0)
     return;
-  gitRun("fetch", "origin", DATA_BRANCH);
-  const worktreeDir = mkdtempSync(join(tmpdir(), "atomaton-data-archive-wt-"));
-  gitRun("worktree", "add", worktreeDir, `origin/${DATA_BRANCH}`);
+  dataGit("fetch", "origin", DATA_BRANCH);
+  const worktreeDir = mkdtempSync2(join2(tmpdir2(), "atomaton-data-archive-wt-"));
+  dataGit("worktree", "add", worktreeDir, `origin/${DATA_BRANCH}`);
   let archivedPath;
   try {
     gitIn(worktreeDir, "config", "user.email", "action@github.com");
@@ -203,13 +319,13 @@ function archiveSession(type, number, agent, content) {
     for (let attempt = 1;attempt <= PUSH_ATTEMPTS; attempt++) {
       gitIn(worktreeDir, "fetch", "origin", DATA_BRANCH);
       gitIn(worktreeDir, "reset", "--hard", `origin/${DATA_BRANCH}`);
-      const archiveDir = join(worktreeDir, sessionDir(type, number), ARCHIVE_DIR);
+      const archiveDir = join2(worktreeDir, sessionDir(type, number), ARCHIVE_DIR);
       mkdirSync(archiveDir, { recursive: true });
       const relativePath = nextArchiveSessionPath(type, number, agent, readdirSync(archiveDir));
-      const fullPath = join(worktreeDir, relativePath);
+      const fullPath = join2(worktreeDir, relativePath);
       if (existsSync(fullPath))
         continue;
-      writeFileSync(fullPath, content);
+      writeFileSync2(fullPath, content);
       gitIn(worktreeDir, "add", relativePath);
       gitIn(worktreeDir, "commit", "-m", `session: archive ${agent} on ${type} ${number}`);
       if (gitIn(worktreeDir, "push", "origin", `HEAD:${DATA_BRANCH}`).code === 0) {
@@ -220,8 +336,8 @@ function archiveSession(type, number, agent, content) {
       pushBackoff(attempt);
     }
   } finally {
-    gitRun("worktree", "remove", "--force", worktreeDir);
-    rmSync(worktreeDir, { recursive: true, force: true });
+    dataGit("worktree", "remove", "--force", worktreeDir);
+    rmSync2(worktreeDir, { recursive: true, force: true });
   }
   return archivedPath;
 }
@@ -263,8 +379,8 @@ function findAgentSession(type, number, agent, load = restoreSession) {
   return { target, ...load(target) };
 }
 function writeRestoredSession(out, content) {
-  writeFileSync2(out, content);
-  const readBack = readFileSync(out, "utf8");
+  writeFileSync3(out, content);
+  const readBack = readFileSync2(out, "utf8");
   if (readBack !== content) {
     throw new Error(`the restored session did not read back from ${out} right after it was written. Re-run; if it repeats, check the runner's disk. Not starting a run from a half-written history`);
   }

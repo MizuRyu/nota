@@ -22,12 +22,111 @@ permissions:
   contents: write
   checks: read
 jobs:
+  freeze-guard:
+    runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
+    outputs:
+      frozen: ${{ steps.freeze.outputs.frozen }}
+    steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
+      - name: Name the file this job's gh calls are counted in
+        shell: bash
+        run: |
+          echo "ATOMATON_GH_CALLS_FILE=${RUNNER_TEMP}/gh-calls.jsonl" >> "$GITHUB_ENV"
+          if mkdir -m 700 "${RUNNER_TEMP}/gh-etag"; then echo "ATOMATON_GH_ETAG_DIR=${RUNNER_TEMP}/gh-etag" >> "$GITHUB_ENV"; fi
+      - name: Checkout the default branch, whose machinery this is
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Key the Bun cache to this runner
+        id: bun-cache-key
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+          layout=$(printf '%s\n%s\n' "$HOME" "$GITHUB_WORKSPACE" | $sum | cut -c1-16)
+          if grep -qsw avx2 /proc/cpuinfo; then cpu=avx2; else cpu=baseline; fi
+          echo "key=bun-1.4.2-$RUNNER_OS-$RUNNER_ARCH-$cpu-$layout" >> "$GITHUB_OUTPUT"
+      - name: Restore Bun
+        id: bun-cache-restore
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/restore@v4
+      - name: Discard a partly restored Bun
+        shell: bash
+        run: |
+          rm -f ~/.bun/bin/bun
+        if: steps.bun-cache-restore.outcome != 'success'
+      - name: Setup Bun
+        with:
+          bun-version: 1.4.2
+          no-cache: true
+        uses: oven-sh/setup-bun@v2
+      - name: Save Bun
+        timeout-minutes: 1
+        continue-on-error: true
+        with:
+          path: ~/.bun/bin/bun
+          key: ${{ steps.bun-cache-key.outputs.key }}
+        uses: actions/cache/save@v4
+        if: (steps.bun-cache-restore.outcome == 'success') && (steps.bun-cache-restore.outputs.cache-hit != 'true')
+      - name: Leave a frozen tree alone
+        id: freeze
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/freeze-guard.ts" --number "${PR_NUMBER}"
+      - name: Total this job's gh calls
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+        if: always()
+      - name: Keep this job's gh call record
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh-calls-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ runner.temp }}/gh-calls-${{ github.job }}.json
+          if-no-files-found: ignore
+          overwrite: true
+        if: always()
   parse:
     runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     outputs:
       parent_issue: ${{ steps.parse-metadata.outputs.parent_number }}
+    if: needs.freeze-guard.outputs.frozen != 'true'
+    needs:
+      - freeze-guard
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -78,13 +177,15 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/parse-pr-metadata.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/parse-pr-metadata.ts"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -104,6 +205,16 @@ jobs:
     needs:
       - parse
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -155,14 +266,16 @@ jobs:
           REPO: ${{ github.repository }}
           SUB: ${{ needs.parse.outputs.parent_issue }}
         run: |
-          PARENT=$(bun run "./.github/atomaton-runtime/scripts/resolve-orchestrator-parent.ts" --repo "${REPO}" --sub "${SUB}")
+          PARENT=$(bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/resolve-orchestrator-parent.ts" --repo "${REPO}" --sub "${SUB}")
           echo "parent_issue=${PARENT}" >> "$GITHUB_OUTPUT"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -181,6 +294,16 @@ jobs:
       - resolve-parent
       - parse
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -228,22 +351,18 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PARENT: ${{ needs.resolve-parent.outputs.parent_issue }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
+          NUMBER: ${{ needs.resolve-parent.outputs.parent_issue }}
+          NOTICE: 'PR #${{ github.event.pull_request.number }} merged: ${{ github.event.pull_request.title }} (${{ github.event.pull_request.html_url }})'
         run: |
-          echo '{"counts":{"issue comment":1}}' >> "${ATOMATON_GH_CALLS_FILE:-/dev/null}" || true
-          gh issue comment "$PARENT" --repo "$REPO" --body \
-            "<!-- atomaton:llm-context=exclude -->
-          PR #${PR_NUMBER} merged: ${PR_TITLE} (${PR_URL})"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/post-notice-comment.ts"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -261,8 +380,20 @@ jobs:
       reinvoked: ${{ steps.reinvoke.outputs.reinvoked }}
     env:
       GH_TOKEN: ${{ github.token }}
-    if: github.event.pull_request.merged == true
+    if: (github.event.pull_request.merged == true) && (needs.freeze-guard.outputs.frozen != 'true')
+    needs:
+      - freeze-guard
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -315,13 +446,15 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           REPO: ${{ github.event.repository.name }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/dispatch-post-merge.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/dispatch-post-merge.ts"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -343,6 +476,16 @@ jobs:
       - parse
       - reinvoke-origin-agent
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -394,13 +537,15 @@ jobs:
           PARENT: ${{ needs.resolve-parent.outputs.parent_issue }}
           CLOSED_NUM: ${{ needs.parse.outputs.parent_issue }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/aggregate-sub-issues.ts" --repo "${OWNER}/${REPO}" --parent "${PARENT}" --closed-num "${CLOSED_NUM}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/aggregate-sub-issues.ts" --repo "${OWNER}/${REPO}" --parent "${PARENT}" --closed-num "${CLOSED_NUM}"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -420,6 +565,16 @@ jobs:
     needs:
       - parse
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -475,13 +630,15 @@ jobs:
           REPO: ${{ github.event.repository.name }}
           CLOSER: ${{ github.actor }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/notify-pr-rejected.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/notify-pr-rejected.ts"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -495,7 +652,20 @@ jobs:
   stop-run:
     runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 10
+    if: needs.freeze-guard.outputs.frozen != 'true'
+    needs:
+      - freeze-guard
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -547,13 +717,15 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MERGED: ${{ github.event.pull_request.merged }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/stop-on-pr-close.ts" --number "${PR_NUMBER}" --merged "${MERGED}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/stop-on-pr-close.ts" --number "${PR_NUMBER}" --merged "${MERGED}"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -567,7 +739,20 @@ jobs:
   strip-turn-labels:
     runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 10
+    if: needs.freeze-guard.outputs.frozen != 'true'
+    needs:
+      - freeze-guard
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -617,13 +802,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "closing" --number "${PR_NUMBER}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/manage-turn-labels.ts" --act "closing" --number "${PR_NUMBER}"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --push "true"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true

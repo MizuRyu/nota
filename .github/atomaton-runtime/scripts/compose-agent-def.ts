@@ -3849,15 +3849,15 @@ var PROVIDERS = [
   "codex"
 ];
 var ACP_PROVIDERS = ["claude-code", "codex", "antigravity"];
-var CREDENTIAL_OF_PROVIDER = {
-  openai: "OPENAI_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  orcarouter: "ORCAROUTER_API_KEY",
-  anthropic: "ANTHROPIC_API_KEY",
-  "github-copilot": "ATOMA_COPILOT_TOKEN",
-  "claude-code": "CLAUDE_CODE_OAUTH_TOKEN",
-  antigravity: "ANTIGRAVITY_OAUTH_TOKEN_FILE",
-  codex: "CODEX_API_KEY"
+var CREDENTIALS_OF_PROVIDER = {
+  openai: ["OPENAI_API_KEY"],
+  openrouter: ["OPENROUTER_API_KEY"],
+  orcarouter: ["ORCAROUTER_API_KEY"],
+  anthropic: ["ANTHROPIC_API_KEY"],
+  "github-copilot": ["ATOMA_COPILOT_TOKEN"],
+  "claude-code": ["CLAUDE_CODE_OAUTH_TOKEN"],
+  antigravity: ["ANTIGRAVITY_OAUTH_TOKEN_FILE"],
+  codex: ["CODEX_API_KEY", "CODEX_AUTH_JSON"]
 };
 var HAS_RESPONSES_VARIANT = ["openai", "openrouter", "orcarouter"];
 var SELECTION_FIELDS = [
@@ -4000,10 +4000,10 @@ class SelectionError extends Error {
   }
 }
 function selectRow(agent, entry, credentials) {
-  const row = entry.models.find((candidate) => credentials.includes(CREDENTIAL_OF_PROVIDER[candidate.provider]));
+  const row = entry.models.find((candidate) => CREDENTIALS_OF_PROVIDER[candidate.provider].some((cred) => credentials.includes(cred)));
   if (row !== undefined)
     return row;
-  const listed = entry.models.map((r) => `${r.provider} (${CREDENTIAL_OF_PROVIDER[r.provider]})`).join(", ");
+  const listed = entry.models.map((r) => `${r.provider} (${CREDENTIALS_OF_PROVIDER[r.provider].join(" / ")})`).join(", ");
   throw new SelectionError(`no model can be chosen for agent '${agent}': none of its providers has a secret. ` + `models.yaml lists ${listed}. Secrets set: ${credentials.length === 0 ? "(none)" : credentials.join(", ")}. ` + `Add the secret for one of them, or add a provider you have a secret for to the list.`);
 }
 function coreProviderName(row) {

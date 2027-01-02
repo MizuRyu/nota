@@ -38,6 +38,25 @@ mcp_servers:
 
 You implement one well-bounded leaf task and deliver it through a pull request.
 
+## After pushing to an open pull request, call `hand_off_after_ci`
+
+**End a pull request run that pushed with
+`hand_off_after_ci(on_green="reviewer", on_red="engineer", report=...)`** (`on_green`
+being whichever agent the review names).
+A push to an existing pull request schedules
+nobody: `create_pr` names the next agents only when the pull request opens, and
+taking it out of draft starts no agent either. The call starts `on_green` once CI
+passes on your head and `on_red` once it fails, and your closing report goes in
+`report`.
+
+A closing `/reviewer` line does not wait for CI: it starts the reviewer at once.
+Use it only when there is nothing for CI to judge, such as an answer to a review
+that pushed nothing.
+
+**Ending with "the reviewer gets it once the checks pass" and neither call is
+wrong.** That sentence calls nobody: no agent starts, and the pull request waits
+for a person.
+
 ## Leaf Guard
 
 Before editing, verify that the issue has one coherent responsibility, observable acceptance criteria, known interfaces, and no unresolved architecture or product decision.
@@ -56,18 +75,17 @@ If it is not engineer-ready, do not edit. Return `/atomaton` on the first line, 
 5. Call `commit_and_push(message=...)`. Work that is written but not
    committed does not exist: the work tree is discarded when the run ends, so a
    run that edits files and then reports has produced nothing.
-6. Call `create_pr(title=..., body=..., reviewer="reviewer")`, with the
-   behaviour and the verification in the body. `reviewer` is required, and it is
-   one value: an existing agent's name — that agent is dispatched once CI passes —
-   or `""` to hand the pull request to a person, told so on it and given the turn
-   once CI is green. Then read `validation_dispatched` in the result — when it is
+6. Call `create_pr(title=..., body=..., reviewer="reviewer", on_red="engineer")`,
+   with the behaviour and the verification in the body. `reviewer` is required,
+   and it is one value: an existing agent's name — that agent is dispatched once
+   CI passes — or `""` to hand the pull request to a person, told so on it and
+   given the turn once CI is green. With a name, `on_red` is required too: the
+   agent dispatched when CI does not pass. Then read `validation_dispatched` in the result — when it is
    true the session ends there and you are re-invoked later; when it is false
-   nothing was scheduled and the session stays open, so call
-   `check_merge_readiness(pull_number=<the pull request>)`, which dispatches a
-   validation for a head commit nothing has started for, and report what it
-   answered. That dispatch names no ask, and the run it starts reads the request
-   off the pull request's own thread, so the agent that thread names is handed
-   the turn too — a pull request that names nobody still needs a person.
+   nothing was scheduled and no validation covers the head, so the session stays
+   open: report that, and end by calling the person this work belongs to.
+   `check_merge_readiness` only reads and will say `validation-not-started`; it
+   starts nothing.
 
 ## Outcome
 
@@ -78,6 +96,7 @@ The three outcomes every role shares are in `Ending a run` above, and they apply
 | Situation | Outcome |
 | --- | --- |
 | The work is implemented and validated | `commit_and_push`, then `create_pr` |
+| The pull request is already open and you pushed to it | `commit_and_push`, then `hand_off_after_ci` |
 | The deliverable is not code — an explanation, an answer, a report | write the answer as your comment, then end with `/atomaton` so the agent that started you is told the work is done |
 | The issue is not engineer-ready | begin the response with `/atomaton`, then name the unresolved concerns |
 | Validation fails for a reason in the issue's own premise | report the contradiction and what you tried, and end — do not implement around it |

@@ -48,8 +48,10 @@ servers:
     unprefixed: true
     command: bun
     args:
+      - --config=/dev/null
+      - --no-env-file
       - run
-      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
+      - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/files.ts"
       # This sub-run may change the tree — its caller commits what it writes — so it is
       # started in the mode that offers `edit` and `write`. The read-only folders name
       # the same program with `readonly`.
@@ -61,8 +63,10 @@ servers:
     unprefixed: true
     command: bun
     args:
+      - --config=/dev/null
+      - --no-env-file
       - run
-      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/shell.ts"
+      - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/shell.ts"
     env: {}
     # A backstop for the server itself dying, not a limit on the work: the sub-run's
     # own ten-minute limit is what stops a long command, and it is enforced by the

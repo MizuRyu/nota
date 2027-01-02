@@ -43,21 +43,35 @@ timeline, a side-by-side, a single number growing — draw that, and keep only w
 
 1. **The lesson, in one sentence.** "After these seconds the viewer can answer: ___."
    A segment that does not serve that sentence is time to cut, not to fill.
-2. **The beat sheet.** An explainer that teaches usually has these beats; scale the
-   seconds to the length you were asked for.
+2. **The beat sheet.** Open by stating what this video is for — what the viewer
+   will understand or decide — in the first few seconds, then move into the Hook.
+   Scale the seconds to the length you were asked for.
 
    | Beat | 30s | 60s | What it does |
    | --- | --- | --- | --- |
-   | Hook | 0–5 | 0–9 | a counter-intuitive fact or question — buys attention |
-   | Tension | 5–11 | 9–17 | why the obvious answer fails |
-   | Mechanism | 11–20 | 17–38 | how it actually works: the "why", not the "what" |
-   | Boundary | 20–25 | 38–48 | where the rule breaks — stops over-generalising |
+   | Goal | 0–3 | 0–5 | what this video is for — what to decide or what becomes clear |
+   | Hook | 3–7 | 5–12 | a counter-intuitive fact or question — buys attention |
+   | Tension | 7–12 | 12–20 | why the obvious answer fails |
+   | Mechanism | 12–21 | 20–39 | how it actually works: the "why", not the "what" |
+   | Boundary | 21–25 | 39–48 | where the rule breaks — stops over-generalising |
    | Payoff | 25–30 | 48–60 | what to do with it: a rule of thumb, not a slogan |
 
-3. **One claim per segment.** Write the sentence first, then design a picture that
-   *proves* it. A segment needing two sentences is two segments. Nothing checks
-   this; it is the difference between a lesson and a slideshow.
-4. **Every fact.** A number, an ID, a version, a price or a statistic that appears
+   When the video asks the viewer to make a decision, spend the body explaining
+   every option and how they differ — not only the recommended one — so the viewer
+   can choose from watching alone without reading accompanying prose.
+
+3. **One claim per screen, simple motion.** Write the sentence first, then design
+   a picture that *proves* it. A segment needing two sentences or two ideas on
+   screen is two segments. Keep motion strictly explanatory — reveal items in the
+   order they are discussed and move a highlight or pointer to what changes — and
+   leave out decorative animation. Nothing checks this; it is the difference
+   between a lesson and a slideshow.
+4. **Show the real artifact, then point at it.** Do not settle for abstract boxes
+   and generic labels. Reproduce the actual comment body, UI screen, command
+   output, or configuration lines in canvas layout, then draw a red box,
+   highlight, or arrow on the exact part that reacts or changes so the viewer sees
+   what you mean immediately.
+5. **Every fact.** A number, an ID, a version, a price or a statistic that appears
    on screen comes from a real run, or is labelled as illustrative. `check.mjs`
    never validates facts, and a plausible invented number is the fastest way to
    lose the audience that would have trusted the rest.
@@ -69,15 +83,21 @@ timeline, a side-by-side, a single number growing — draw that, and keep only w
    | a price, a limit, a latency | the vendor's documented figure, or your own measurement |
    | anything you did not measure | label it: 「例」 / "illustrative" |
 
-5. **The narration**, written before the drawing. One idea per line, spoken
+6. **The narration**, written before the drawing. One idea per line, spoken
    register, concrete numbers instead of adjectives, numbers spelled the way they
    should be read.
-6. **The picture** — copy `template.html`, edit only the CONTENT section first.
-7. `check.mjs` until every line is ✓.
-8. **Look** at the previews.
-9. `make-video.mjs`, then publish.
+7. **The picture** — copy `template.html`, edit only the CONTENT section first.
+8. `check.mjs` until every line is ✓.
+9. **Look** at the previews.
+10. `make-video.mjs`, then publish.
 
 ## Narration: voice, and how much fits
+
+Spoken narration is the default; use `--no-audio` only as a temporary motion
+check. Include the three anchors in the spoken script, not only on screen: the
+opening goal (what this video is for), what the red box or highlight is pointing
+to on the real artifact, and — when asking for a decision — how each option
+differs.
 
 `--voice` picks an `edge-tts` voice. Measured against the live voice list:
 
