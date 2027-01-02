@@ -1,6 +1,10 @@
 #!/usr/bin/env bun
 // @bun
 
+// src/domain/machinery/bun-isolation.ts
+var BUN_ISOLATION_FLAGS = ["--config=/dev/null", "--no-env-file"];
+var ISOLATED_BUN = ["bun", ...BUN_ISOLATION_FLAGS].join(" ");
+
 // src/entrypoints/machinery/ask-again.ts
 import { spawnSync as spawnSync2 } from "child_process";
 import { copyFileSync, existsSync as existsSync2, readFileSync as readFileSync2, rmSync, writeFileSync as writeFileSync2 } from "fs";
@@ -65,6 +69,17 @@ var QUOTA_COLUMNS = [
 ];
 
 // src/entrypoints/machinery/lib/agent-env.ts
+function cacheEnvEntries(toolCache) {
+  return [
+    ["XDG_CACHE_HOME", toolCache],
+    ["XDG_CONFIG_HOME", `${toolCache}/config`],
+    ["XDG_DATA_HOME", `${toolCache}/data`],
+    ["BUN_INSTALL_CACHE_DIR", `${toolCache}/bun`],
+    ["npm_config_cache", `${toolCache}/npm`],
+    ["PIP_CACHE_DIR", `${toolCache}/pip`],
+    ["CARGO_HOME", `${toolCache}/cargo`]
+  ];
+}
 function buildAgentEnv(source, paths) {
   const entries = [
     ["HOME", source.HOME ?? ""],
@@ -74,6 +89,7 @@ function buildAgentEnv(source, paths) {
     ["ATOMATON_UNTRUSTED_USER", source.ATOMATON_UNTRUSTED_USER ?? ""],
     ["ATOMATON_UNTRUSTED_BUN_CACHE", source.ATOMATON_UNTRUSTED_BUN_CACHE ?? ""],
     ["GITHUB_REPOSITORY", source.GITHUB_REPOSITORY ?? ""],
+    ["GITHUB_SERVER_URL", source.GITHUB_SERVER_URL ?? ""],
     ["BRANCH", source.BRANCH ?? ""],
     ["NUMBER", source.NUMBER ?? ""],
     ["NOTIFY", source.NOTIFY ?? ""],
@@ -88,13 +104,7 @@ function buildAgentEnv(source, paths) {
     ["ATOMATON_RUN_URL", `${source.GITHUB_SERVER_URL ?? ""}/${source.GITHUB_REPOSITORY ?? ""}/actions/runs/${source.GITHUB_RUN_ID ?? ""}`],
     ["MCP_TOOL_TIMEOUT", "3720000"],
     ["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0"],
-    ["XDG_CACHE_HOME", paths.toolCache],
-    ["XDG_CONFIG_HOME", `${paths.toolCache}/config`],
-    ["XDG_DATA_HOME", `${paths.toolCache}/data`],
-    ["BUN_INSTALL_CACHE_DIR", `${paths.toolCache}/bun`],
-    ["npm_config_cache", `${paths.toolCache}/npm`],
-    ["PIP_CACHE_DIR", `${paths.toolCache}/pip`],
-    ["CARGO_HOME", `${paths.toolCache}/cargo`]
+    ...cacheEnvEntries(paths.toolCache)
   ];
   for (const name of [
     "OPENAI_BASE_URL",
@@ -390,7 +400,7 @@ function beside(firstFile, again) {
 ${again}` : again;
 }
 function sibling(script, args) {
-  const run = spawnSync2("bun", ["run", join2(import.meta.dir, script), ...args], { stdio: "inherit" });
+  const run = spawnSync2("bun", [...BUN_ISOLATION_FLAGS, "run", join2(import.meta.dir, script), ...args], { stdio: "inherit" });
   if (run.status !== 0) {
     throw new Error(`ask-again: ${script} exited ${run.status}`);
   }
