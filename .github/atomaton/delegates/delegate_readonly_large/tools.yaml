@@ -26,8 +26,10 @@ servers:
     unprefixed: true
     command: bun
     args:
+      - --config=/dev/null
+      - --no-env-file
       - run
-      - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
+      - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/files.ts"
       - --mode
       - readonly
     env: {}
