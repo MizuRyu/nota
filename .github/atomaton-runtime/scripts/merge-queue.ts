@@ -1597,7 +1597,7 @@ function proseOnly(text) {
   return fenceSegments(text).map((segment) => segment.code ? `
 ` : segment.text).join("");
 }
-var TAG_PREFIX = `atomaton:`, EVERY_TAG_PATTERN, STOP_TAG, AUTO_MERGE_TAG, ENDED_TAG, TOOK_TAG, LEFT_FOR_PATROL_TAG, QUEUE_TAG, HANDOVER_TAG, SUPERSEDE_TAG, PARENT_ISSUE_TAG, WAITING_ISSUE_TAG, AWAITS_TAG, DEFECT_TAG, RESUMED_BY_TAG, UNFIXED_TAG, NOTIFY_TAG, ORIGIN_AGENT_TAG, UPDATE_REPAIR_TAG, UPDATE_ADOPT_TAG, DISPATCH_TAG, DISPATCHED_BY_TAG, DISPATCHES_TAG, NEXT_TAG, AGENT_TAG, EXPIRY_HEAD_TAG, REPORT_HEAD_TAG, CHANGED_TAG, LLM_CONTEXT_TAG, AGGREGATED_TAG, LINK_INVALIDATED_TAG, SUB_RESULT_TAG, HOLD_TAG, LAUNCH_GATE_TAG, LAUNCH_GATE_DONE_TAG, WORKFLOW_NOTICE_TAG, VALIDATION_REFUSED_TAG, DECLINED_UPDATE_TAG, DEFINITION_DIFF_PART_TAG, DEFINITION_DIFF_TAG, SESSION_UNSAVED_TAG, PATROL_TAG, PATROL_REDISPATCHED = "redispatched", QUOTES_TAG;
+var TAG_PREFIX = `atomaton:`, EVERY_TAG_PATTERN, STOP_TAG, AUTO_MERGE_TAG, ENDED_TAG, TOOK_TAG, LEFT_FOR_PATROL_TAG, QUEUE_TAG, HANDOVER_TAG, SUPERSEDE_TAG, PARENT_ISSUE_TAG, WAITING_ISSUE_TAG, AWAITS_TAG, UNFINISHED_TAG, UNFINISHED_LIFTED_TAG, DEFECT_TAG, RESUMED_BY_TAG, UNFIXED_TAG, NOTIFY_TAG, ORIGIN_AGENT_TAG, UPDATE_REPAIR_TAG, UPDATE_ADOPT_TAG, DISPATCH_TAG, DISPATCHED_BY_TAG, DISPATCHES_TAG, NEXT_TAG, AGENT_TAG, EXPIRY_HEAD_TAG, REPORT_HEAD_TAG, CHANGED_TAG, LLM_CONTEXT_TAG, AGGREGATED_TAG, LINK_INVALIDATED_TAG, SUB_RESULT_TAG, HOLD_TAG, LAUNCH_GATE_TAG, LAUNCH_GATE_DONE_TAG, WORKFLOW_NOTICE_TAG, VALIDATION_REFUSED_TAG, DECLINED_UPDATE_TAG, DEFINITION_DIFF_PART_TAG, DEFINITION_DIFF_TAG, SESSION_UNSAVED_TAG, PATROL_TAG, PATROL_REDISPATCHED = "redispatched", QUOTES_TAG;
 var init_tags = __esm(() => {
   init_agent_name();
   init_mention();
@@ -1655,6 +1655,8 @@ var init_tags = __esm(() => {
   PARENT_ISSUE_TAG = numericTag("parent-issue");
   WAITING_ISSUE_TAG = numericTag("waiting-issue");
   AWAITS_TAG = numericTag("awaits");
+  UNFINISHED_TAG = numericTag("unfinished");
+  UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
   DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
   RESUMED_BY_TAG = numericTag("resumed-by");
   UNFIXED_TAG = numericTag("unfixed");
@@ -1694,16 +1696,20 @@ var init_tags = __esm(() => {
     hold.next !== undefined ? `next=${hold.next}` : "",
     hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
   ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-  LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+  LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
     id: m[1],
     sha: m[2],
     by: m[3],
     reds: Number(m[4]),
     tasks: m[5].split(",").map((pair) => {
-      const [issue, agent] = pair.split(":");
-      return { issue: Number(issue), agent };
+      const [issue, agent, note] = pair.split(":");
+      return {
+        issue: Number(issue),
+        agent,
+        ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+      };
     })
-  }), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+  }), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
   LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
   WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
   VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
@@ -4613,7 +4619,7 @@ var init_start_chain = __esm(() => {
 function subIssueReportBody(report) {
   const said = withoutCommands(withoutTags(report.report.trim()));
   const lines = [
-    ...subIssueReportHeaderLines(report.child),
+    ...report.needs === undefined ? subIssueReportHeaderLines(report.child) : [`${UNFINISHED_OPENING}${report.child}** (needs #${report.needs})`],
     "",
     ...said === "" ? ["Its closing run wrote no summary."] : [said],
     ""
@@ -4632,8 +4638,9 @@ function subIssueReportBody(report) {
 function subIssueReportHeaderLines(child) {
   return [`${REPORT_OPENING}${child}**`];
 }
-function subIssueProgressLine(child, remaining) {
-  return `Atomaton: Sub-task #${child} completed. ${remaining} sub-task(s) still in progress.`;
+function subIssueProgressLine(child, remaining, needs) {
+  const ended = needs === undefined ? "completed" : `ended unfinished (needs #${needs})`;
+  return `Atomaton: Sub-task #${child} ${ended}. ${remaining} sub-task(s) still in progress.`;
 }
 function withProgressLine(body, line) {
   const kept = body.split(`
@@ -4694,7 +4701,7 @@ function mergeProgressIntoReport(repo, parent, child, line) {
   }
   return true;
 }
-function reportSubIssueToParent(repo, child, report, links = issueLinks(repo, child)) {
+function reportSubIssueToParent(repo, child, report, links = issueLinks(repo, child), needs) {
   if (links.unavailable) {
     console.error(`[atomaton-report] WARN could not read #${child}'s parent, so nothing was posted there: ${links.unavailable}`);
     return false;
@@ -4702,7 +4709,7 @@ function reportSubIssueToParent(repo, child, report, links = issueLinks(repo, ch
   const parent = links.parent?.number ?? 0;
   if (parent === 0)
     return false;
-  const body = subIssueReportBody({ child, report, pullRequests: links.pullRequests });
+  const body = subIssueReportBody({ child, report, needs, pullRequests: links.pullRequests });
   const { code, stdout, stderr } = gh("issue", "comment", String(parent), "--repo", repo, "--body", body);
   if (code !== 0) {
     console.error(`[atomaton-report] WARN could not post #${child}'s report on #${parent}: ${stderr || stdout}`);
@@ -4722,7 +4729,7 @@ function defuseCommandStart(line) {
   const at = line.search(/[<\/]/);
   return at < 0 ? line : `${line.slice(0, at)}\\${line.slice(at)}`;
 }
-var REPORT_FOLD_OPEN = "<details><summary>Report</summary>", REPORT_OPENING, PROGRESS_OPENING = "Atomaton: Sub-task #";
+var REPORT_FOLD_OPEN = "<details><summary>Report</summary>", REPORT_OPENING, UNFINISHED_OPENING, PROGRESS_OPENING = "Atomaton: Sub-task #";
 var init_sub_issue_report = __esm(() => {
   init_gh();
   init_issue_links2();
@@ -4734,6 +4741,10 @@ var init_sub_issue_report = __esm(() => {
 ${REPORT_FOLD_OPEN}
 
 **Sub-issue #`;
+  UNFINISHED_OPENING = `${LLM_CONTEXT_TAG.write("include")}
+${REPORT_FOLD_OPEN}
+
+**Unfinished sub-issue #`;
 });
 
 // src/adapters/github/launch-gate-thread.ts
@@ -4782,7 +4793,8 @@ function openSiblings(opts) {
   }
   const held = heldLaunchTasks(opts.repo, opts.parent).length;
   const open = startedOpenChildren(opts.repo, links.children);
-  return { remaining: held + open.length, open, held };
+  const abandoned = links.children.filter((child) => child.state === "abandoned").map((child) => child.number);
+  return { remaining: held + open.length, open, held, abandoned };
 }
 function allStillOpen(repo, numbers) {
   const [owner, name] = repo.split("/");
@@ -6946,7 +6958,7 @@ function turnHeader(h) {
   ];
 }
 function turnCommentBody(h) {
-  return [...turnHeader(h), withoutTags(h.body)].join(`
+  return [...turnHeader(h), ...h.mark === undefined ? [] : [h.mark], withoutTags(h.body)].join(`
 `);
 }
 var init_turn_comment = __esm(() => {
@@ -6960,6 +6972,41 @@ function updateTokenFromEnv(env = process.env) {
     return null;
   return secret;
 }
+
+// src/adapters/github/unfinished.ts
+function standingUnfinishedMarker(repo, issue) {
+  let needs;
+  for (const { body = "", user } of listComments(repo, issue)) {
+    if (actorOfUserType(user?.type) === "person" || isQuotation(body))
+      continue;
+    if (UNFINISHED_LIFTED_TAG.readProse(body) !== undefined)
+      needs = undefined;
+    needs = UNFINISHED_TAG.readProse(body) ?? needs;
+  }
+  return needs;
+}
+function unfinishedNeeds(repo, issue) {
+  const state = readTargetState(issue, repo);
+  if (!state.known)
+    throw new Error(`could not read the state of #${issue}: ${state.why}`);
+  return state.state === "abandoned" ? standingUnfinishedMarker(repo, issue) : undefined;
+}
+function unfinishedAmong(repo, abandoned) {
+  return abandoned.flatMap((child) => {
+    const needs = standingUnfinishedMarker(repo, child);
+    return needs === undefined ? [] : [{ child, needs }];
+  });
+}
+function describeUnfinished(unfinished) {
+  return unfinished.map(({ child, needs }) => `#${child} (needs #${needs})`).join(", ");
+}
+var init_unfinished = __esm(() => {
+  init_actor();
+  init_comment_list();
+  init_issue_links2();
+  init_tags();
+  init_target_state();
+});
 
 // src/adapters/github/agent-on-issue.ts
 function agentNamedBy(entry, canWrite) {
@@ -7045,6 +7092,7 @@ function dispatchOrchestratorIfReady(opts) {
   const siblings = () => openSiblings({ repo: opts.repo, parent: opts.parent });
   const count = () => siblings().remaining;
   let remaining;
+  let abandoned;
   try {
     let counted = siblings();
     remaining = counted.remaining;
@@ -7057,6 +7105,7 @@ function dispatchOrchestratorIfReady(opts) {
         remaining = counted.remaining;
       }
     }
+    abandoned = counted.abandoned;
   } catch (error) {
     const why = `could not count #${opts.parent}'s open sub-issues: ${error.message}`;
     console.error(why);
@@ -7064,7 +7113,15 @@ function dispatchOrchestratorIfReady(opts) {
   }
   if (remaining > 0) {
     if (opts.progress) {
-      const line = subIssueProgressLine(opts.closedNum, remaining);
+      let needs;
+      try {
+        needs = abandoned.includes(opts.closedNum) ? standingUnfinishedMarker(opts.repo, opts.closedNum) : undefined;
+      } catch (error) {
+        const why = `could not read whether #${opts.closedNum} is unfinished: ${error.message}`;
+        console.error(why);
+        return withNotice(opts, { kind: "undetermined", why });
+      }
+      const line = subIssueProgressLine(opts.closedNum, remaining, needs);
       if (!mergeProgressIntoReport(opts.repo, opts.parent, opts.closedNum, line)) {
         const posted = commentOn(opts.repo, opts.parent, withLLMContext("exclude", `${SUB_RESULT_TAG.write(opts.closedNum)}
 ${line}`));
@@ -7105,9 +7162,17 @@ ${line}`));
     return withNotice(opts, { kind: "undetermined", why });
   }
   const agent = parentAgent(opts.repo, opts.parent, parentComments);
+  let unfinished;
+  try {
+    unfinished = unfinishedAmong(opts.repo, abandoned);
+  } catch (error) {
+    const why = `could not read which sub-issues of #${opts.parent} are unfinished: ${error.message}`;
+    console.error(why);
+    return withNotice(opts, { kind: "undetermined", why });
+  }
   const markerLines = [
     AGGREGATED_TAG.write(opts.closedNum),
-    `Atomaton: All sub-tasks completed (last: #${opts.closedNum}). Re-invoking the parent's agent for aggregation.`
+    unfinished.length === 0 ? `Atomaton: All sub-tasks completed (last: #${opts.closedNum}). Re-invoking the parent's agent for aggregation.` : `Atomaton: All sub-tasks have ended (last: #${opts.closedNum}), and these are unfinished: ` + `${describeUnfinished(unfinished)}. Re-invoking the parent's agent.`
   ];
   const markerId = commentOnWithId(opts.repo, opts.parent, [...agent === "" ? [] : [DISPATCH_TAG.write(agent), DISPATCHES_TAG.write({ kind: "self" })], ...markerLines].join(`
 `));
@@ -7116,7 +7181,8 @@ ${line}`));
     console.error(`${why}; not dispatching, because without the marker a second caller would dispatch too`);
     return withNotice(opts, { kind: "undetermined", why });
   }
-  const context = `all sub-issues of #${opts.parent} are complete, so the agent that was on it was to be re-invoked`;
+  const ended = unfinished.length === 0 ? "are complete" : "have ended";
+  const context = `all sub-issues of #${opts.parent} ${ended}, so the agent that was on it was to be re-invoked`;
   const notify = resolveNotify(opts.repo, opts.parent);
   let rejection;
   let unreadable = "";
@@ -7279,6 +7345,7 @@ var init_aggregation = __esm(() => {
   init_tags();
   init_parent_issue();
   init_reopened();
+  init_unfinished();
   init_agent_on_issue();
   init_comment_list();
   init_thread2();
@@ -7799,6 +7866,10 @@ function settleWaiter(repo, closed, reason, waiting, { fromPatrol = false } = {}
       console.error(`#${waiting} is no longer waiting on #${closed}. Nothing to do.`);
       return "nothing";
     }
+    if (unfinishedNeeds(repo, closed) !== undefined) {
+      console.error(`#${closed} is unfinished. #${waiting} goes on waiting.`);
+      return "nothing";
+    }
     const notify = resolveNotify(repo, waiting);
     const text = `${notify === "" ? "" : `@${notify} `}Atomaton: #${closed}, which this issue was waiting for, was closed ` + `as ${reason}, not completed. Nothing will resume this issue: it is yours to decide what happens next.`;
     const answers = openClaimOn(repo, waiting)?.ask ?? 0;
@@ -7814,7 +7885,9 @@ function settleWaiter(repo, closed, reason, waiting, { fromPatrol = false } = {}
     console.error(`#${waiting} is held by another environment issue or by a person. Left alone.`);
     return "nothing";
   }
-  if (listComments(repo, waiting).some((c) => RESUMED_BY_TAG.read(c.body ?? "") === closed)) {
+  const thread = listComments(repo, waiting);
+  const parked = thread.findLastIndex((c) => actorOfUserType(c.user?.type) !== "person" && AWAITS_TAG.readProse(c.body ?? "") === closed);
+  if (thread.slice(parked + 1).some((c) => RESUMED_BY_TAG.read(c.body ?? "") === closed)) {
     console.error(`#${waiting} was already resumed for #${closed}. Nothing to do.`);
     return "nothing";
   }
@@ -7884,6 +7957,7 @@ var init_resume_waiting_issue = __esm(() => {
   init_thread2();
   init_target_state();
   init_turn_comment();
+  init_unfinished();
   init_config();
   init_script_ref();
   init_turn_labels();

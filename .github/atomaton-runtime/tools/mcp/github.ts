@@ -17754,6 +17754,8 @@ var SUPERSEDE_TAG = makeCompoundTag("supersede", String.raw`(\d+)(?: by=(\d+) ru
 var PARENT_ISSUE_TAG = numericTag("parent-issue");
 var WAITING_ISSUE_TAG = numericTag("waiting-issue");
 var AWAITS_TAG = numericTag("awaits");
+var UNFINISHED_TAG = numericTag("unfinished");
+var UNFINISHED_LIFTED_TAG = stringTag("unfinished-lifted", "reopened|withdrawn");
 var DEFECT_TAG = stringTag("defect", "[A-Za-z0-9_.-]+/[a-z_]+");
 var RESUMED_BY_TAG = numericTag("resumed-by");
 var UNFIXED_TAG = numericTag("unfixed");
@@ -17793,16 +17795,20 @@ var HOLD_TAG = makeCompoundTag("hold", String.raw`validation(?: head=(\S+))?(?: 
   hold.next !== undefined ? `next=${hold.next}` : "",
   hold.next !== undefined && hold.from !== undefined ? `from=${hold.from}` : ""
 ].filter((part) => part !== "").join(" "), () => "atomaton:hold=validation");
-var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?:,\d+:[a-z0-9_-]+)*)`, (m) => ({
+var LAUNCH_GATE_TAG = makeCompoundTag("launch-gate", String.raw`([A-Za-z0-9]+) sha=([0-9a-f]{7,64}) by=([a-z0-9_-]+) reds=(\d+) tasks=(\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?(?:,\d+:[a-z0-9_-]+(?::[A-Za-z0-9_-]+)?)*)`, (m) => ({
   id: m[1],
   sha: m[2],
   by: m[3],
   reds: Number(m[4]),
   tasks: m[5].split(",").map((pair) => {
-    const [issue, agent] = pair.split(":");
-    return { issue: Number(issue), agent };
+    const [issue, agent, note] = pair.split(":");
+    return {
+      issue: Number(issue),
+      agent,
+      ...note !== undefined ? { reopenNote: Buffer.from(note, "base64url").toString("utf8") } : {}
+    };
   })
-}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}`).join(",")}`, () => "atomaton:launch-gate=");
+}), (r) => `${r.id} sha=${r.sha} by=${r.by} reds=${r.reds} tasks=${r.tasks.map((t) => `${t.issue}:${t.agent}${t.reopenNote === undefined ? "" : `:${Buffer.from(t.reopenNote, "utf8").toString("base64url")}`}`).join(",")}`, () => "atomaton:launch-gate=");
 var LAUNCH_GATE_DONE_TAG = makeCompoundTag("launch-gate-done", String.raw`([A-Za-z0-9]+) outcome=(launched|red|escalated|refused|no-conclusion|stopped) reds=(\d+)`, (m) => ({ id: m[1], outcome: m[2], reds: Number(m[3]) }), (d) => `${d.id} outcome=${d.outcome} reds=${d.reds}`, () => "atomaton:launch-gate-done=");
 var WORKFLOW_NOTICE_TAG = stringTag("workflow-notice", "posted");
 var VALIDATION_REFUSED_TAG = stringTag("validation-refused", "[0-9a-f]{7,64}");
@@ -19109,7 +19115,7 @@ var ROOT_ISSUE_ARGS_SCHEMA = ISSUE_ARGS_SCHEMA.extend({
     source: stringType().min(1).describe("Where the defect showed. The MCP server's name when a tool call showed it (`shell`, `github`, ...); " + `otherwise one of ${NON_SERVER_SOURCES.map((s) => `\`${s}\``).join(", ")}.`),
     kind: enumType(DEFECT_KINDS).describe("`no_answer`: no result came back (timed out, hung, crashed, stopped responding). " + "`error`: a result came back saying it failed or was refused. " + "`wrong_result`: it reported success, but the answer was wrong or degraded. " + "`missing`: a feature, tool or dependency the work needs is not there.")
   }).nullable().describe("The key of a defect report: an open issue filed with the same key gets this report as a comment " + "instead of a second issue. `null` when this is not a defect report, such as a decision to be made " + "or a `security-finding:`."),
-  waiting_issue: numberType().int().positive().optional().describe("This run's own issue (on a pull request run, the issue it delivers), when it cannot go on until the " + "new one is fixed. It starts waiting as it would for a child and THIS SESSION ENDS, so " + "commit_and_push anything worth keeping first. Closed as completed, an agent is started on it " + "again; closed any other way, it is handed to a person. Omit it when nothing waits.")
+  waiting_issue: numberType().int().positive().optional().describe("This run's own issue (on a pull request run, the issue it delivers), when it cannot go on until the " + "new one is fixed. It starts waiting as it would for a child and THIS SESSION ENDS, so " + "commit_and_push anything worth keeping first. Closed as completed, an agent is started on it " + "again; closed any other way, it is handed to a person. Omit it when nothing waits, and on a " + "sub-issue that needs a fix that has to land on this repository's default branch: call " + "return_to_parent instead.")
 });
 var LIST_ISSUES_SCHEMA = objectType({
   state: enumType(["open", "closed", "all"]).optional().describe("Issue state filter. Defaults to 'open'."),
@@ -20681,7 +20687,7 @@ function turnHeader(h) {
   ];
 }
 function turnCommentBody(h) {
-  return [...turnHeader(h), withoutTags(h.body)].join(`
+  return [...turnHeader(h), ...h.mark === undefined ? [] : [h.mark], withoutTags(h.body)].join(`
 `);
 }
 
@@ -22521,6 +22527,43 @@ function holdHealed(repo, number, shaped, runListing) {
   return verdict === "release" ? { hold: { kind: "free" }, released: true } : { hold, released: false };
 }
 
+// src/adapters/github/unfinished.ts
+function standingUnfinishedMarker(repo, issue) {
+  let needs;
+  for (const { body = "", user } of listComments(repo, issue)) {
+    if (actorOfUserType(user?.type) === "person" || isQuotation(body))
+      continue;
+    if (UNFINISHED_LIFTED_TAG.readProse(body) !== undefined)
+      needs = undefined;
+    needs = UNFINISHED_TAG.readProse(body) ?? needs;
+  }
+  return needs;
+}
+function unfinishedNeeds(repo, issue) {
+  const state = readTargetState(issue, repo);
+  if (!state.known)
+    throw new Error(`could not read the state of #${issue}: ${state.why}`);
+  return state.state === "abandoned" ? standingUnfinishedMarker(repo, issue) : undefined;
+}
+function unfinishedAmong(repo, abandoned) {
+  return abandoned.flatMap((child) => {
+    const needs = standingUnfinishedMarker(repo, child);
+    return needs === undefined ? [] : [{ child, needs }];
+  });
+}
+function unfinishedChildren(repo, parent, links = issueLinks(repo, parent)) {
+  if (links.unavailable !== undefined) {
+    throw new Error(`could not read the sub-issues of #${parent}: ${links.unavailable}`);
+  }
+  return unfinishedAmong(repo, links.children.filter((c) => c.state === "abandoned").map((c) => c.number));
+}
+function describeUnfinished(unfinished) {
+  return unfinished.map(({ child, needs }) => `#${child} (needs #${needs})`).join(", ");
+}
+function unfinishedRefusal(parent, unfinished, what) {
+  return `#${parent} has unfinished sub-issue(s): ${describeUnfinished(unfinished)}. ${what} while one stands. ` + "To give a sub-issue's work up, call `close_sub_issue` on it with the reason.";
+}
+
 // src/domain/work/comment-range.ts
 var DEFAULT_COMMENT_WINDOW = 5;
 var EMPTY = (showing) => ({ from: 0, to: 0, count: 0, showing });
@@ -22937,7 +22980,7 @@ function standingStopAt(repo, number, ownRun) {
 function subIssueReportBody(report) {
   const said = withoutCommands(withoutTags(report.report.trim()));
   const lines = [
-    ...subIssueReportHeaderLines(report.child),
+    ...report.needs === undefined ? subIssueReportHeaderLines(report.child) : [`${UNFINISHED_OPENING}${report.child}** (needs #${report.needs})`],
     "",
     ...said === "" ? ["Its closing run wrote no summary."] : [said],
     ""
@@ -22958,11 +23001,16 @@ var REPORT_OPENING = `${LLM_CONTEXT_TAG.write("include")}
 ${REPORT_FOLD_OPEN}
 
 **Sub-issue #`;
+var UNFINISHED_OPENING = `${LLM_CONTEXT_TAG.write("include")}
+${REPORT_FOLD_OPEN}
+
+**Unfinished sub-issue #`;
 function subIssueReportHeaderLines(child) {
   return [`${REPORT_OPENING}${child}**`];
 }
-function subIssueProgressLine(child, remaining) {
-  return `Atomaton: Sub-task #${child} completed. ${remaining} sub-task(s) still in progress.`;
+function subIssueProgressLine(child, remaining, needs) {
+  const ended = needs === undefined ? "completed" : `ended unfinished (needs #${needs})`;
+  return `Atomaton: Sub-task #${child} ${ended}. ${remaining} sub-task(s) still in progress.`;
 }
 var PROGRESS_OPENING = "Atomaton: Sub-task #";
 function withProgressLine(body, line) {
@@ -23024,7 +23072,7 @@ function mergeProgressIntoReport(repo, parent, child, line) {
   }
   return true;
 }
-function reportSubIssueToParent(repo, child, report, links = issueLinks(repo, child)) {
+function reportSubIssueToParent(repo, child, report, links = issueLinks(repo, child), needs) {
   if (links.unavailable) {
     console.error(`[atomaton-report] WARN could not read #${child}'s parent, so nothing was posted there: ${links.unavailable}`);
     return false;
@@ -23032,7 +23080,7 @@ function reportSubIssueToParent(repo, child, report, links = issueLinks(repo, ch
   const parent = links.parent?.number ?? 0;
   if (parent === 0)
     return false;
-  const body = subIssueReportBody({ child, report, pullRequests: links.pullRequests });
+  const body = subIssueReportBody({ child, report, needs, pullRequests: links.pullRequests });
   const { code, stdout, stderr } = gh("issue", "comment", String(parent), "--repo", repo, "--body", body);
   if (code !== 0) {
     console.error(`[atomaton-report] WARN could not post #${child}'s report on #${parent}: ${stderr || stdout}`);
@@ -23094,7 +23142,8 @@ function openSiblings(opts) {
   }
   const held = heldLaunchTasks(opts.repo, opts.parent).length;
   const open = startedOpenChildren(opts.repo, links.children);
-  return { remaining: held + open.length, open, held };
+  const abandoned = links.children.filter((child) => child.state === "abandoned").map((child) => child.number);
+  return { remaining: held + open.length, open, held, abandoned };
 }
 function allStillOpen(repo, numbers) {
   const [owner, name] = repo.split("/");
@@ -25371,7 +25420,7 @@ var SUB_ISSUE_CLOSE_SCHEMA = objectType({
   issue: positiveInt("The sub-issue number."),
   reason: stringType().describe("Why the sub-issue is no longer needed. Posted as a comment on it, because it has no other place to say so.")
 });
-function guardUnlaunchedChild(issue, doing) {
+function guardOwnChild(issue, doing) {
   const parentNum = nodeNumber();
   if (isPrRun() || parentNum === undefined) {
     mcpFail(`#${issue} was not touched: ${doing} is for an issue run that knows its own number, because it acts only ` + "on a child of the issue the run is on, and this run is on a pull request or has no node number.");
@@ -25380,6 +25429,9 @@ function guardUnlaunchedChild(issue, doing) {
   if (!checked.child) {
     mcpFail(checked.unreadable ? `Could not read the parent of #${issue} (${checked.what}), so ${doing} did nothing. Try again.` : `#${issue} is not a child of #${parentNum} (it is ${checked.what}), so ${doing} did nothing to it.`);
   }
+}
+function guardUnlaunchedChild(issue, doing) {
+  guardOwnChild(issue, doing);
   const state = readTargetState(issue, REPO);
   if (!state.known)
     mcpFail(`Could not read the state of #${issue} (${state.why}), so ${doing} did nothing. Try again.`);
@@ -25404,12 +25456,35 @@ async function editSubIssueBody(a) {
   logOp("edit_sub_issue_body", { number: a.issue });
   return JSON.stringify({ number: a.issue, edited: true });
 }
-async function closeSubIssue(a) {
-  guardUnlaunchedChild(a.issue, "close_sub_issue");
-  if (a.reason.trim() === "") {
-    mcpFail(`#${a.issue} was not closed: \`reason\` is empty, and the comment it becomes is the only record of why.`);
+function checkCloseReason(issue, reason) {
+  if (reason.trim() === "") {
+    mcpFail(`#${issue} was not closed: \`reason\` is empty, and the comment it becomes is the only record of why.`);
   }
-  refuseCommandLines(a.reason, "close reason", "Say why in plain prose.");
+  refuseCommandLines(reason, "close reason", "Say why in plain prose.");
+}
+function withdrawUnfinished(issue, reason) {
+  checkCloseReason(issue, reason);
+  const body = `${UNFINISHED_LIFTED_TAG.write("withdrawn")}
+
+${withoutTags(withCheckedMentions(reason))}`;
+  const { code, stdout, stderr } = gh("issue", "comment", String(issue), "--repo", REPO, "--body", body);
+  if (code)
+    mcpFail(stderr || stdout);
+  logOp("close_sub_issue", { number: issue, withdrawn: true });
+  return JSON.stringify({ number: issue, closed: true, withdrawn: true });
+}
+async function closeSubIssue(a) {
+  guardOwnChild(a.issue, "close_sub_issue");
+  let unfinished;
+  try {
+    unfinished = unfinishedNeeds(REPO, a.issue);
+  } catch (e) {
+    mcpFail(`close_sub_issue did nothing: ${e.message}. Try again.`);
+  }
+  if (unfinished !== undefined)
+    return withdrawUnfinished(a.issue, a.reason);
+  guardUnlaunchedChild(a.issue, "close_sub_issue");
+  checkCloseReason(a.issue, a.reason);
   const { code, stdout, stderr } = gh("issue", "close", String(a.issue), "--repo", REPO, "--reason", "not planned", "--comment", withCheckedMentions(a.reason));
   if (code)
     mcpFail(stderr || stdout);
@@ -25449,11 +25524,12 @@ async function createRootIssue(a) {
     return linkToExisting(duplicate, title, body, { filedBy: "create_root_issue", start: true, waiting });
   }
   const unchecked = duplicate === null || sameDefect === null;
-  const keyedBody = defectKey === undefined ? body : `${DEFECT_TAG.write(defectKey)}
-${body}`;
-  const filedBody = waiting === undefined ? keyedBody : `${keyedBody}
-
-${WAITING_ISSUE_TAG.write(waiting)}`;
+  const filedBody = [
+    ...defectKey === undefined ? [] : [DEFECT_TAG.write(defectKey)],
+    ...waiting === undefined ? [] : [WAITING_ISSUE_TAG.write(waiting)],
+    body
+  ].join(`
+`);
   const cmd = ["issue", "create", "--repo", REPO, "--title", title, "--body", filedBody];
   for (const l of labels)
     cmd.push("--label", l);
@@ -25494,20 +25570,22 @@ function refuseForeignWaiter(waiting) {
     mcpFail(`waiting_issue must be this run's own issue${own === undefined ? ", which could not be found" : ` (#${own})`}, ` + `not #${waiting}: the call ends this run and parks that issue. Nothing was filed.`);
   }
 }
-function enterWait(waiting, on) {
-  const text = `Atomaton: waiting for #${on}. This issue is resumed when that one is closed as completed, ` + "and handed to a person when it is closed any other way.";
+function enterWait(waiting, on, report) {
+  const text = `Atomaton: waiting for #${on}. This issue is resumed when that one is closed as completed, ` + "and handed to a person when it is closed any other way." + (report === undefined ? "" : `
+
+${report}`);
   const pr = isPrRun() ? nodeNumber() : undefined;
   const posted = postTurnCommentDetailed({
     number: String(waiting),
     repo: REPO,
-    body: `${turnCommentBody({
+    body: turnCommentBody({
       ended: "waiting",
       audience: "model",
       agent: runAgent(),
       ...pr === undefined ? endingIdentity() : {},
+      mark: AWAITS_TAG.write(on),
       body: text
-    })}
-${AWAITS_TAG.write(on)}`,
+    }),
     sessionEnds: pr === undefined
   });
   if (!posted.ok)
@@ -25825,6 +25903,7 @@ function dispatchOrchestratorIfReady(opts) {
   const siblings = () => openSiblings({ repo: opts.repo, parent: opts.parent });
   const count = () => siblings().remaining;
   let remaining;
+  let abandoned;
   try {
     let counted = siblings();
     remaining = counted.remaining;
@@ -25837,6 +25916,7 @@ function dispatchOrchestratorIfReady(opts) {
         remaining = counted.remaining;
       }
     }
+    abandoned = counted.abandoned;
   } catch (error) {
     const why = `could not count #${opts.parent}'s open sub-issues: ${error.message}`;
     console.error(why);
@@ -25844,7 +25924,15 @@ function dispatchOrchestratorIfReady(opts) {
   }
   if (remaining > 0) {
     if (opts.progress) {
-      const line = subIssueProgressLine(opts.closedNum, remaining);
+      let needs;
+      try {
+        needs = abandoned.includes(opts.closedNum) ? standingUnfinishedMarker(opts.repo, opts.closedNum) : undefined;
+      } catch (error) {
+        const why = `could not read whether #${opts.closedNum} is unfinished: ${error.message}`;
+        console.error(why);
+        return withNotice(opts, { kind: "undetermined", why });
+      }
+      const line = subIssueProgressLine(opts.closedNum, remaining, needs);
       if (!mergeProgressIntoReport(opts.repo, opts.parent, opts.closedNum, line)) {
         const posted = commentOn(opts.repo, opts.parent, withLLMContext("exclude", `${SUB_RESULT_TAG.write(opts.closedNum)}
 ${line}`));
@@ -25885,9 +25973,17 @@ ${line}`));
     return withNotice(opts, { kind: "undetermined", why });
   }
   const agent = parentAgent(opts.repo, opts.parent, parentComments);
+  let unfinished;
+  try {
+    unfinished = unfinishedAmong(opts.repo, abandoned);
+  } catch (error) {
+    const why = `could not read which sub-issues of #${opts.parent} are unfinished: ${error.message}`;
+    console.error(why);
+    return withNotice(opts, { kind: "undetermined", why });
+  }
   const markerLines = [
     AGGREGATED_TAG.write(opts.closedNum),
-    `Atomaton: All sub-tasks completed (last: #${opts.closedNum}). Re-invoking the parent's agent for aggregation.`
+    unfinished.length === 0 ? `Atomaton: All sub-tasks completed (last: #${opts.closedNum}). Re-invoking the parent's agent for aggregation.` : `Atomaton: All sub-tasks have ended (last: #${opts.closedNum}), and these are unfinished: ` + `${describeUnfinished(unfinished)}. Re-invoking the parent's agent.`
   ];
   const markerId = commentOnWithId(opts.repo, opts.parent, [...agent === "" ? [] : [DISPATCH_TAG.write(agent), DISPATCHES_TAG.write({ kind: "self" })], ...markerLines].join(`
 `));
@@ -25896,7 +25992,8 @@ ${line}`));
     console.error(`${why}; not dispatching, because without the marker a second caller would dispatch too`);
     return withNotice(opts, { kind: "undetermined", why });
   }
-  const context = `all sub-issues of #${opts.parent} are complete, so the agent that was on it was to be re-invoked`;
+  const ended = unfinished.length === 0 ? "are complete" : "have ended";
+  const context = `all sub-issues of #${opts.parent} ${ended}, so the agent that was on it was to be re-invoked`;
   const notify = resolveNotify(opts.repo, opts.parent);
   let rejection;
   let unreadable = "";
@@ -26159,6 +26256,10 @@ function settleWaiter(repo, closed, reason, waiting, { fromPatrol = false } = {}
       console.error(`#${waiting} is no longer waiting on #${closed}. Nothing to do.`);
       return "nothing";
     }
+    if (unfinishedNeeds(repo, closed) !== undefined) {
+      console.error(`#${closed} is unfinished. #${waiting} goes on waiting.`);
+      return "nothing";
+    }
     const notify = resolveNotify(repo, waiting);
     const text = `${notify === "" ? "" : `@${notify} `}Atomaton: #${closed}, which this issue was waiting for, was closed ` + `as ${reason}, not completed. Nothing will resume this issue: it is yours to decide what happens next.`;
     const answers = openClaimOn(repo, waiting)?.ask ?? 0;
@@ -26174,7 +26275,9 @@ function settleWaiter(repo, closed, reason, waiting, { fromPatrol = false } = {}
     console.error(`#${waiting} is held by another environment issue or by a person. Left alone.`);
     return "nothing";
   }
-  if (listComments(repo, waiting).some((c) => RESUMED_BY_TAG.read(c.body ?? "") === closed)) {
+  const thread = listComments(repo, waiting);
+  const parked = thread.findLastIndex((c) => actorOfUserType(c.user?.type) !== "person" && AWAITS_TAG.readProse(c.body ?? "") === closed);
+  if (thread.slice(parked + 1).some((c) => RESUMED_BY_TAG.read(c.body ?? "") === closed)) {
     console.error(`#${waiting} was already resumed for #${closed}. Nothing to do.`);
     return "nothing";
   }
@@ -26245,6 +26348,12 @@ async function concludeIssue(issue, summary, force = false) {
   const body = `Atomaton: the agent on this issue considers its work complete.
 
 ${summary}`;
+  const links = issueLinks(repo, issue);
+  const unfinished = unfinishedChildren(repo, issue, links);
+  if (unfinished.length > 0) {
+    console.error(`close blocked: issue=#${issue} (unfinished: ${describeUnfinished(unfinished)})`);
+    return { outcome: "blocked", message: unfinishedRefusal(issue, unfinished, "It cannot be concluded") };
+  }
   const left = remainingIssueBranches(repo, issue);
   if (left.remains) {
     if (force) {
@@ -26267,7 +26376,6 @@ ${summary}`;
     };
   }
   let commentId;
-  const links = issueLinks(repo, issue);
   if (!isBot) {
     const { comment, ask } = conclusionComment({
       notify: resolveNotify(repo, issue, links.unavailable === undefined ? links.parent?.number ?? 0 : undefined),
@@ -26445,6 +26553,7 @@ function baseEditPrBody(body) {
   const where = body.observing === "" ? "the run that made this change" : `the run working on ${body.observing}`;
   const lines = [
     ...body.reviewer === "" ? [] : [`/${body.reviewer}`, ""],
+    ...body.mark === undefined ? [] : [body.mark],
     `Atomaton: ${where} amended this project's own machinery on \`${body.base}\`. That run's checkout is untouched, ` + "and its work continues \u2014 this pull request is separate from it on purpose, so review it as a change to how " + "agents behave rather than as part of a feature.",
     "",
     ...body.files.map((file) => `- \`${file}\``)
@@ -26671,6 +26780,12 @@ function createPr(a) {
   if (remote.sha !== head.stdout.trim()) {
     mcpFail(`Remote branch '${branch}' is not at local HEAD. Call sync_branch and inspect its status; ` + `if it reports 'ahead', call commit_and_push before creating the PR.`);
   }
+  const own = nodeNumber();
+  if (own !== undefined) {
+    const unfinished = unfinishedChildren(REPO, own);
+    if (unfinished.length > 0)
+      mcpFail(unfinishedRefusal(own, unfinished, "No pull request is opened for it"));
+  }
   const base = createPrBase(REPO) ?? getBaseBranch();
   log(`createPr: base=${JSON.stringify(base)}`);
   const cmd = ["pr", "create", "--repo", REPO, "--title", title, "--head", branch];
@@ -26813,11 +26928,13 @@ async function openBaseEditPr(a) {
     };
   });
   const staged = [...rewritten];
+  const originAgent = (process.env.AGENT ?? "").trim();
   const body = baseEditPrBody({
     observing: nodeNumber() === undefined ? "" : `#${nodeNumber()}`,
     base: tip.base,
     reviewer,
     files: staged.map((file) => file.path),
+    ...originAgent ? { mark: ORIGIN_AGENT_TAG.write(originAgent) } : {},
     note: withCheckedMentions(a.body ?? "")
   });
   refuseClosingKeywords(body, "pull request body");
@@ -26825,9 +26942,7 @@ async function openBaseEditPr(a) {
   const commit = buildCommitOnBase(tip.sha, staged, a.message);
   const branch = amendBranchName(Date.now());
   pushCommit(commit, branch);
-  const originAgent = (process.env.AGENT ?? "").trim();
-  const fullBody = originAgent ? `${body}${ORIGIN_AGENT_TAG.write(originAgent)}
-${footnote(openedBy())}` : body;
+  const fullBody = originAgent ? `${body}${footnote(openedBy())}` : body;
   const created = gh("pr", "create", "--repo", REPO, "--title", a.title, "--head", branch, "--base", tip.base, "--body", fullBody);
   if (created.code) {
     throw new Error(`The commit ${commit} is pushed to \`${branch}\`, but the pull request could not be opened: ` + `${created.stderr || created.stdout}. Open one from that branch against \`${tip.base}\` by hand; nothing else ` + "is missing.");
@@ -28298,6 +28413,201 @@ ${note}`,
   return { text: JSON.stringify({ merged: false, queued: true, base }), meta: { session_ends: true } };
 }
 
+// src/entrypoints/tools/lib/return-to-parent.ts
+function refusalForIssue(repo, issue) {
+  const parent = parentIssueOf(repo, issue);
+  if (!parent.known)
+    return parent.why;
+  if (parent.parent === 0) {
+    return `#${issue} is a root issue, with no parent to return to. To wait for another issue here, use wait_for_issue.`;
+  }
+  if (!wasLaunchedByAgentOn(repo, issue)) {
+    return `No agent launched #${issue}, so closing it would not wake its parent. ` + "Call the person this work belongs to, say what it needs, and end.";
+  }
+  const dirty = gitRun("status", "--porcelain");
+  mustSucceed(dirty, "read the work tree");
+  if (dirty.stdout.trim() !== "")
+    return "There are uncommitted changes. Call commit_and_push first.";
+  const pushed = gitRun("branch", "-r", "--contains", "HEAD");
+  mustSucceed(pushed, "look for HEAD on the remote");
+  if (pushed.stdout.trim() === "")
+    return "There are commits that were not pushed. Call commit_and_push first.";
+  if (openSiblings({ repo, parent: issue }).remaining > 0) {
+    return `A sub-issue of #${issue} that was launched is still open. Return once it has finished.`;
+  }
+  return;
+}
+function rootOf(repo, issue) {
+  let root = issue;
+  for (const hop of parentChain(issue, (n) => ({ data: null, parent: parentIssueOf(repo, n) }))) {
+    if (!hop.parent.known)
+      throw new Error(hop.parent.why);
+    root = hop.number;
+  }
+  return root;
+}
+function refusalForNeeds(repo, issue, needs) {
+  const state = readTargetState(needs, repo);
+  if (!state.known)
+    return `Could not read #${needs}: ${state.why}`;
+  if (state.kind === "pr")
+    return `#${needs} is a pull request. \`needs\` is the issue that has to be done first.`;
+  if (state.state === "abandoned")
+    return `#${needs} was closed without being completed, so nothing will deliver it.`;
+  const parent = parentIssueOf(repo, needs);
+  if (!parent.known)
+    return parent.why;
+  if (parent.parent !== 0)
+    return `#${needs} is a sub-issue of #${parent.parent}. \`needs\` has to be a root issue.`;
+  if (needs === rootOf(repo, issue)) {
+    return `#${needs} is the root of #${issue}'s own tree, which cannot be done before #${issue}.`;
+  }
+  return;
+}
+async function returnToParent(request) {
+  const { repo, issue, needs, summary, pr } = request;
+  const refusal = refusalForIssue(repo, issue) ?? refusalForNeeds(repo, issue, needs);
+  if (refusal !== undefined)
+    return { outcome: "refused", message: `${refusal} Nothing was written.` };
+  const links = issueLinks(repo, issue);
+  if (links.unavailable !== undefined) {
+    return { outcome: "refused", message: `Could not read the links of #${issue}: ${links.unavailable}. Nothing was written.` };
+  }
+  const said = `Atomaton: this issue goes back to its parent unfinished. It needs #${needs} first, and its branch is kept.`;
+  const ending = turnCommentBody({
+    ended: "done",
+    audience: "model",
+    agent: runAgent(),
+    ...pr === undefined ? endingIdentity() : {},
+    mark: UNFINISHED_TAG.write(needs),
+    body: `${said}
+
+${summary}`
+  });
+  const posted = postTurnCommentDetailed({
+    number: String(issue),
+    repo,
+    body: ending,
+    sessionEnds: pr === undefined
+  });
+  if (!posted.ok)
+    throw new Error(`could not comment on #${issue}: ${posted.error}`);
+  for (const open of links.pullRequests.filter((p) => p.state === "open")) {
+    mustSucceed(gh("pr", "close", String(open.number), "--repo", repo), `close pull request #${open.number}`);
+  }
+  mustSucceed(gh("issue", "close", String(issue), "--repo", repo, "--reason", "not planned"), `close issue #${issue}`);
+  if (pr !== undefined) {
+    postTurnCommentDetailed({
+      number: String(pr),
+      repo,
+      body: turnCommentBody({
+        ended: "done",
+        audience: "model",
+        agent: runAgent(),
+        ...endingIdentity(),
+        body: `Atomaton: the issue this pull request delivers (#${issue}) went back to its parent unfinished, needing #${needs}.`
+      }),
+      sessionEnds: true
+    });
+  }
+  const pullRequests = links.pullRequests.map((p) => p.state === "open" ? { ...p, state: "abandoned" } : p);
+  reportSubIssueToParent(repo, issue, summary, { ...links, pullRequests }, needs);
+  const aggregation = await dispatchOrchestratorIfSubIssueReady(repo, issue, { links });
+  return { outcome: "returned", aggregation };
+}
+
+// src/entrypoints/tools/mcp/lib/github/return.ts
+var RETURN_TO_PARENT_SCHEMA = objectType({
+  needs: positiveInt("The number of the issue that has to be completed before this one can be."),
+  summary: stringType().min(1).describe("What was done, what is left, and why it needs that issue. The parent reads this as the sub-issue's report.")
+});
+async function returnToParentTool(args) {
+  const node = nodeNumber();
+  const issue = node === undefined ? undefined : runIssue(node);
+  if (issue === undefined)
+    mcpFail("return_to_parent could not find the issue this run works on, so it did nothing.");
+  const summary = args.summary.trim();
+  if (!summary)
+    mcpFail("summary must be a non-empty string");
+  log(`Returning issue #${issue} to its parent, needing #${args.needs}`);
+  let result;
+  try {
+    result = await returnToParent({
+      repo: REPO,
+      issue,
+      needs: args.needs,
+      summary,
+      ...isPrRun() ? { pr: node } : {}
+    });
+  } catch (e) {
+    mcpFail(`Failed to return #${issue} to its parent: ${e.message}`);
+  }
+  if (result.outcome === "refused")
+    mcpFail(result.message);
+  return {
+    text: `Issue #${issue} went back to its parent unfinished, needing #${args.needs}. ` + `${describeGateResult(result.aggregation, issue)} Nothing else is yours to do here.`,
+    meta: { session_ends: true }
+  };
+}
+
+// src/entrypoints/tools/mcp/lib/github/wait.ts
+var WAIT_FOR_ISSUE_SCHEMA = objectType({
+  issue: positiveInt("The number of the existing issue this one waits for."),
+  summary: stringType().min(1).describe("What was done, what is left, and why it needs that issue. Posted as this run's report.")
+});
+function refusal(own, awaited) {
+  if (awaited === own)
+    return `#${own} cannot wait for itself.`;
+  const state = readTargetState(awaited, REPO);
+  if (!state.known)
+    return `Could not read #${awaited}: ${state.why}.`;
+  if (state.kind === "pr")
+    return `#${awaited} is a pull request. \`issue\` is the issue to wait for.`;
+  if (state.state === "done") {
+    return `#${awaited} is already completed, so there is nothing to wait for. ` + "Take its change in with merge_base_into_branch and carry on.";
+  }
+  if (state.state === "abandoned")
+    return `#${awaited} was closed without being completed, so nothing will deliver it.`;
+  return refusalForAncestor(own, awaited);
+}
+function refusalForAncestor(own, awaited) {
+  for (const { parent } of parentChain(own, (n) => ({ data: null, parent: parentIssueOf(REPO, n) }))) {
+    if (!parent.known)
+      return `${parent.why}.`;
+    if (parent.parent === awaited) {
+      return `#${awaited} is above #${own} in its tree and waits for #${own} to close, so this wait would never end.`;
+    }
+  }
+  return;
+}
+async function waitForIssueTool(args) {
+  const node = nodeNumber();
+  const own = node === undefined ? undefined : runIssue(node);
+  if (own === undefined)
+    mcpFail("wait_for_issue could not find the issue this run works on, so it did nothing.");
+  const summary = args.summary.trim();
+  if (!summary)
+    mcpFail("summary must be a non-empty string");
+  const awaited = args.issue;
+  const refused = refusal(own, awaited);
+  if (refused !== undefined)
+    mcpFail(`${refused} Nothing was written.`);
+  const recorded = commentOnDetailed(REPO, awaited, `${WAITING_ISSUE_TAG.write(own)}
+#${own} is waiting for this issue.`);
+  if (!recorded.ok)
+    mcpFail(`Could not comment on #${awaited}, so #${own} is not waiting: ${recorded.stderr || recorded.stdout}`);
+  const wait = enterWait(own, awaited, summary);
+  if (!wait.entered)
+    mcpFail(`#${own} is NOT waiting: the comment that parks it could not be posted (${wait.error}). Call this again.`);
+  logOp("wait_for_issue", { number: own, awaited });
+  const now = readTargetState(awaited, REPO);
+  const stranded = now.known && now.state !== "open" && !resumeWaiters(REPO, awaited);
+  return {
+    text: `#${own} now waits for #${awaited}: this session ends here.` + (stranded ? ` #${awaited} has already closed, and resuming #${own} failed.` : ""),
+    meta: { session_ends: true }
+  };
+}
+
 // src/entrypoints/tools/mcp/github.ts
 var { tools: TOOLS, dispatch: rawDispatch } = buildMcpTools([
   defineMcpTool({
@@ -28314,7 +28624,7 @@ var { tools: TOOLS, dispatch: rawDispatch } = buildMcpTools([
   }),
   defineMcpTool({
     name: "close_sub_issue",
-    description: "Close a sub-issue of the issue THIS RUN is working on as not planned, before any agent has been started on it, with `reason` posted as a comment on it. A closed child is not launched and no longer holds this issue open. Refused, and nothing changed, in the same cases as `edit_sub_issue_body`: not a child of this run's issue (or a pull request run), already closed, already launched, or a thread that cannot be read. The check and the close are two calls: a person who launches the child between them has it closed under a running agent. This mutates GitHub and records the operation in Atomaton's audit log.",
+    description: "Close a sub-issue of the issue THIS RUN is working on as not planned, before any agent has been started on it, with `reason` posted as a comment on it. A closed child is not launched and no longer holds this issue open. It also withdraws a sub-issue that was returned unfinished (`return_to_parent`): `reason` is posted on it and it no longer holds this issue from being concluded. Otherwise refused, and nothing changed, in the same cases as `edit_sub_issue_body`: not a child of this run's issue (or a pull request run), already closed, already launched, or a thread that cannot be read. The check and the close are two calls: a person who launches the child between them has it closed under a running agent. This mutates GitHub and records the operation in Atomaton's audit log.",
     schema: SUB_ISSUE_CLOSE_SCHEMA,
     handler: closeSubIssue
   }),
@@ -28326,8 +28636,20 @@ var { tools: TOOLS, dispatch: rawDispatch } = buildMcpTools([
     guidance: (args) => ("reason" in args) ? "`reason` is no longer an argument of request_close_issue. Put that sentence at the top " + "of `summary` \u2014 the comment this call posts \u2014 and call it again." : undefined
   }),
   defineMcpTool({
+    name: "return_to_parent",
+    description: "Give YOUR CURRENT sub-issue back to its parent unfinished, because another issue (`needs`, a " + "root issue of this repository) has to be completed first, and end your session. Use it, " + "rather than waiting, for a fix that has to land on this repository's default branch. The sub-issue " + "is closed as not planned with its branch kept, its open pull request is closed, and the " + "parent is told what it needs; the parent cannot be concluded while an unfinished sub-issue " + "stands. Push your work with commit_and_push first. Refused, with nothing written: on a root " + "issue; on a sub-issue no agent launched; with uncommitted or unpushed changes; while a " + "launched sub-issue of yours is open; and when `needs` is a pull request, is itself a " + "sub-issue, is the root of this tree, or was closed without being completed. Works from a " + "pull request run too, on the issue the pull request delivers.",
+    schema: RETURN_TO_PARENT_SCHEMA,
+    handler: returnToParentTool
+  }),
+  defineMcpTool({
+    name: "wait_for_issue",
+    description: "Park YOUR CURRENT issue until another issue that already exists (`issue`) is closed, and end " + "your session. Closed as completed, an agent is started on your issue again; closed any other " + "way, it is handed to a person. Use it instead of create_root_issue when the issue to wait for " + "is already filed. Push anything worth keeping with commit_and_push first. Refused, with " + "nothing written: when `issue` is your own, is a pull request, or is already closed -- if it " + "was completed, take the change in with merge_base_into_branch and carry on. Works from a pull " + "request run too, on the issue the pull request delivers. " + "A sub-issue does not wait here for a fix that has to land on this repository's default " + "branch: it uses return_to_parent. Never wait for an ancestor of your issue, or for an issue " + "that is waiting for yours: neither resolves by itself.",
+    schema: WAIT_FOR_ISSUE_SCHEMA,
+    handler: waitForIssueTool
+  }),
+  defineMcpTool({
     name: "create_root_issue",
-    description: "Create a GitHub issue that is nobody's child: no parent is linked, no sub-issue label is applied, and no aggregation will ever pick it up. NOT for a defect in the code of the work tree this run is in (a run on a `atomaton/issue-*` branch or on an issue that has a parent): report that on your own issue or pull request and leave the turn with a person. Pass `path` (the file the defect is in, or `null`): outside yuma-seno/atomaton, a file a release delivered is refused, and the tool posts the text for yuma-seno/atomaton on this run's issue or pull request, marks it waiting for a person, and returns an error. Use this to report a defect in the tools or the environment, and to raise a decision that has to be made before there is any work to decompose. Unlike create_sub_issue it may be called on a pull request run, which is where such a report most often originates. Two things happen around the filing. For a defect report pass `defect: {source, kind}`, and pass `defect: null` for anything else. An open issue filed with the same `defect` key, however differently it is worded, or one that already carries the same title, is not filed again: the report goes onto that issue as a comment and the result says `created: false, duplicate_of: <n>`, so do not file it again yourself \u2014 and `linked` says whether that comment landed: when it is false the report reached nobody, `note` carries the reason GitHub gave, and calling the tool again retries the comment without filing a second issue. And unless the repository sets `agents.on_agent_issue: off`, an agent is started on the issue right away (not on one matched by its `defect` key, which has had its own) \u2014 the machinery's own filing produces no event any workflow would react to. When this run's own issue cannot go on until the new one is fixed, pass `waiting_issue` (that issue's number; no other is accepted). THAT CALL ENDS THE SESSION: the issue starts waiting as it would for a child, so `commit_and_push` anything worth keeping first and do not plan further work after it. Closed as completed, the machinery comments on the waiting issue and starts an agent on it again; closed any other way, it is handed to a person. No agent is started on an issue while its sub-issues are still working, here or for a duplicate filed onto it. The result says which agent and what happened in `auto_start`. The two turn labels (`atomaton/in-progress`, `atomaton/waiting-for-person`) are moved by the machinery alone and a newly created issue carries neither, so never pass one in `labels`. A call with no body -- omitted, empty, or whitespace only -- creates nothing and is refused: the body is what the person triaging it reads and what an agent started on it is given. Returns {number, url, parent: null, root: true} when it filed one and {number, url, created: false, duplicate_of} when it did not, and mutates GitHub either way: a new issue, or a comment on the one that already carried the key or the title.",
+    description: "Create a GitHub issue that is nobody's child: no parent is linked, no sub-issue label is applied, and no aggregation will ever pick it up. NOT for a defect in the code of the work tree this run is in (a run on a `atomaton/issue-*` branch or on an issue that has a parent): report that on your own issue or pull request and leave the turn with a person. Pass `path` (the file the defect is in, or `null`): outside yuma-seno/atomaton, a file a release delivered is refused, and the tool posts the text for yuma-seno/atomaton on this run's issue or pull request, marks it waiting for a person, and returns an error. Use this to report a defect in the tools or the environment, and to raise a decision that has to be made before there is any work to decompose. Unlike create_sub_issue it may be called on a pull request run, which is where such a report most often originates. Two things happen around the filing. For a defect report pass `defect: {source, kind}`, and pass `defect: null` for anything else. An open issue filed with the same `defect` key, however differently it is worded, or one that already carries the same title, is not filed again: the report goes onto that issue as a comment and the result says `created: false, duplicate_of: <n>`, so do not file it again yourself \u2014 and `linked` says whether that comment landed: when it is false the report reached nobody, `note` carries the reason GitHub gave, and calling the tool again retries the comment without filing a second issue. And unless the repository sets `agents.on_agent_issue: off`, an agent is started on the issue right away (not on one matched by its `defect` key, which has had its own) \u2014 the machinery's own filing produces no event any workflow would react to. When this run's own issue cannot go on until the new one is fixed, pass `waiting_issue` (that issue's number; no other is accepted). THAT CALL ENDS THE SESSION: the issue starts waiting as it would for a child, so `commit_and_push` anything worth keeping first and do not plan further work after it. Closed as completed, the machinery comments on the waiting issue and starts an agent on it again; closed any other way, it is handed to a person. The one exception is a sub-issue that needs a fix that has to land on this repository's default branch, which waiting never brings into its branch: it omits `waiting_issue` and calls `return_to_parent` with the new issue as `needs`. For anything else, such as a person's decision or a fix in another repository, a sub-issue waits like any other issue. No agent is started on an issue while its sub-issues are still working, here or for a duplicate filed onto it. The result says which agent and what happened in `auto_start`. The two turn labels (`atomaton/in-progress`, `atomaton/waiting-for-person`) are moved by the machinery alone and a newly created issue carries neither, so never pass one in `labels`. A call with no body -- omitted, empty, or whitespace only -- creates nothing and is refused: the body is what the person triaging it reads and what an agent started on it is given. Returns {number, url, parent: null, root: true} when it filed one and {number, url, created: false, duplicate_of} when it did not, and mutates GitHub either way: a new issue, or a comment on the one that already carried the key or the title.",
     schema: ROOT_ISSUE_ARGS_SCHEMA,
     handler: createRootIssue,
     guidance: (args) => ("defect" in args) ? undefined : "create_root_issue needs `defect`: `{source, kind}` for a defect report, so that a second " + "report of it lands on the same issue, or `null` for anything else. Call it again with one of those."
