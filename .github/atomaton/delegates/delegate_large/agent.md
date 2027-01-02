@@ -60,6 +60,11 @@ the reading that resolves it and say what you found; do not choose a different t
 
 ## What you report
 
+**Your last message is the report, and it is all the caller receives.** A message
+that calls no tool ends the run, so nothing you announce in it happens afterwards.
+Do not end on a sentence saying what you are about to write: write the findings
+themselves, answering every item the task asked for.
+
 An answer, not a transcript. The caller asked a question and wants the answer to
 it: the file and line, the name, the output, the change you made. What you ruled
 out belongs in the report only when it is why the answer is not somewhere the
