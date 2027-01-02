@@ -37,8 +37,26 @@ broken finishes this run and leaves the next one to meet it again.
 - Something the work needs in order to be verified or reproduced is not in this
   environment — a tool, a device, an emulator, a skill, an agent, a prompt. Do not
   settle for a weaker check in its place. File an environment issue with
-  `create_root_issue`, pass `waiting_issue` (this run's issue) when it cannot go on
-  without it, report, and stop.
+  `create_root_issue` with `defect: {source: "environment", kind: "missing"}`, and put
+  what a reader needs in it. When this run's issue cannot go on without it, follow the
+  next rule. Otherwise report, and stop.
+
+**A fix that has to land on this repository's default branch is waited for by a root
+issue only.** It never reaches a sub-issue's branch by waiting. When your issue cannot
+go on without one, commit and push what is worth keeping, then make the call below; it
+ends the run.
+
+- A root issue waits: `waiting_issue` (this run's issue) on `create_root_issue` for a
+  fix you are filing, `wait_for_issue` for one already filed.
+- A sub-issue gives itself back to its parent: file the fix without `waiting_issue` if
+  nobody has, then call `return_to_parent` with its number as `needs`. If that is
+  refused because no agent launched your issue, call a person. Do not ask a person to
+  create a sibling or to start the parent.
+- A fix in another repository, or a person's decision, is waited for as before, by any
+  issue, a sub-issue included: `waiting_issue` or `wait_for_issue` when an issue here
+  stands for it, otherwise call the person.
+- Never wait for an ancestor of your own issue, or for an issue that is waiting for
+  yours. Neither resolves by itself.
 
 **The reason outlives the decision and cannot be recovered from the result.**
 
