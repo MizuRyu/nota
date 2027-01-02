@@ -1,8 +1,9 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2027-01-02T04:46:59.870Z",
+  "generatedAt": "2027-01-02T09:02:57.834Z",
   "fullReadAt": "2027-01-02T04:46:59.870Z",
+  "runNumber": "159",
   "truncated": [],
   "issues": [
     {
@@ -1162,24 +1163,23 @@
   ],
   "unlinkedPrs": [
     {
-      "number": 100,
-      "title": "Take Atomaton v0.46.4 onto this tree",
-      "url": "https://github.com/MizuRyu/nota/pull/100",
+      "number": 104,
+      "title": "Take Atomaton v0.46.6 onto this tree",
+      "url": "https://github.com/MizuRyu/nota/pull/104",
       "state": "OPEN",
-      "turnState": "needs",
+      "turnState": "running",
       "draft": false,
       "checks": "SUCCESS",
       "labels": [
-        "atomaton/waiting-for-person"
+        "atomaton/in-progress"
       ],
-      "updatedAt": "2027-01-02T02:21:44Z",
+      "updatedAt": "2027-01-02T09:02:54Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
       },
       "commenters": [],
       "lastHumanComment": null,
-      "agent": "reviewer",
       "issues": []
     },
     {
@@ -1193,7 +1193,7 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2027-01-02T01:52:51Z",
+      "updatedAt": "2027-01-02T08:55:42Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
@@ -1213,7 +1213,7 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2027-01-02T01:52:50Z",
+      "updatedAt": "2027-01-02T08:55:40Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
@@ -1233,7 +1233,7 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2027-01-02T01:52:49Z",
+      "updatedAt": "2027-01-02T08:55:37Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
@@ -1253,14 +1253,13 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2027-01-02T01:52:47Z",
+      "updatedAt": "2027-01-02T08:55:35Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
       },
       "commenters": [],
       "lastHumanComment": null,
-      "agent": "engineer",
       "issues": []
     },
     {
@@ -1274,7 +1273,7 @@
       "labels": [
         "atomaton/waiting-for-person"
       ],
-      "updatedAt": "2027-01-02T01:52:46Z",
+      "updatedAt": "2027-01-02T08:55:33Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
@@ -1282,6 +1281,50 @@
       "commenters": [],
       "lastHumanComment": null,
       "agent": "reviewer",
+      "issues": []
+    },
+    {
+      "number": 100,
+      "title": "Take Atomaton v0.46.4 onto this tree",
+      "url": "https://github.com/MizuRyu/nota/pull/100",
+      "state": "OPEN",
+      "turnState": "needs",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [
+        "atomaton/waiting-for-person"
+      ],
+      "updatedAt": "2027-01-02T08:55:30Z",
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "lastHumanComment": null,
+      "agent": "reviewer",
+      "issues": []
+    },
+    {
+      "number": 103,
+      "title": "docs(skill): 作業ログを節目ごとに短い一文で記録する",
+      "url": "https://github.com/MizuRyu/nota/pull/103",
+      "state": "MERGED",
+      "turnState": "done",
+      "draft": false,
+      "checks": "SUCCESS",
+      "labels": [],
+      "updatedAt": "2027-01-02T07:59:28Z",
+      "author": {
+        "login": "MizuRyu",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/165159589?v=4"
+      },
+      "commenters": [
+        {
+          "login": "github-actions",
+          "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+        }
+      ],
+      "lastHumanComment": null,
       "issues": []
     },
     {
