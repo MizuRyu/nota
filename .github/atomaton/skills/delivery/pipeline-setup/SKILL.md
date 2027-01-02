@@ -36,6 +36,7 @@ What the project needs *installed* is separate from what verifies it:
 
 ```yaml
 environment:
+  system_commands: []
   setup_commands:
     - bun install --frozen-lockfile
 ```
@@ -47,13 +48,18 @@ shell then has the dependencies and CI installs them again, or the reverse, and 
 two environments drift. A test that passes for the agent and fails in CI comes back
 to an engineer as a defect that does not reproduce.
 
+`system_commands` run first, with `sudo`, in the default branch's tree: system
+packages, global installs, writes to `$HOME`, `$GITHUB_ENV` or `$GITHUB_PATH`.
+`setup_commands` installs what a tree declares and, in an agent run, has none of
+those.
+
 **A pull request that adds a dependency needs nothing extra.** The setup step runs
 in the pull request's own tree, from the default branch's `setup_commands`, before
 that pull request's checks — so a new dependency in the manifest is installed there
 and the same pull request proves it. Do not add an install command to a check to
 make this work.
 
-System packages belong here too, and only here. An agent cannot install one during
+System packages belong in `system_commands`, and only there. An agent cannot install one during
 a run.
 
 ## Verification
@@ -202,9 +208,18 @@ the credential by editing that file. The pull request arrives beside it as a pat
 at `$ATOMATON_PR_TREE`: read it, and do not execute it.
 
 An entry that names **no** secret is the other way round — the pull request is its
-working tree, so `bun test` reads the change in place with no credential in reach.
-That is where a check that runs the project's own code belongs, which is why most
-entries say nothing about secrets at all.
+working tree, so `bun test` reads the change in place with no credential in reach:
+no `GH_TOKEN`. That is where a check that runs the project's own code belongs, which
+is why most entries say nothing about secrets at all.
+
+**That working tree is a checkout of one commit** (`fetch-depth: 1`): no tags, no
+other branches. The secret scan fetches the history it reads by itself. A command
+of yours that reads history (`git log`, `git blame`, `git describe`, a merge base)
+has to fetch it, and can only on a public repository:
+`git fetch --tags --unshallow origin`. On a private repository nothing can be
+fetched; the checkout stays one commit, and the secret scan keeps the history it
+fetches in a temporary git directory outside the work tree. A check that reads
+history belongs in `your_workflow`.
 
 **`tools.secrets` needs a second step, and the others do not.** Naming a secret
 there authorises the run to hold it; it does not deliver it to any tool. The tool

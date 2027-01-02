@@ -34,9 +34,11 @@ you have not seen. Its comments, and any earlier rounds on it, are there too. Ca
 request — not to fetch what you already have.
 
 What `get_pr_diff` answers with is a saved path and a summary — the number of files,
-insertions and deletions, and `truncated` with the count of characters not in the
-file — not the diff. Read the part you want from that path with `read` and a line
-range, and `grep -n '^diff --git' <path>` to see where each file's section starts.
+insertions and deletions, and `truncated` with `dropped` (characters cut at the file
+size limit) plus, when the per-file fallback lacked patches or had unparseable entries,
+`omitted_patches` and `unreadable_entries` — not the diff. Read the part you want from
+that path with `read` and a line range, and `grep -n '^diff --git' <path>` to see where
+each file's section starts.
 
 So your reads are not for the diff. They are for everything the diff does not
 contain, which is where the defects a diff cannot show you live: the callers of
@@ -54,6 +56,19 @@ on it: a round counted twice costs nothing, and a round you dropped hides a loop
 that is not converging. Five or more previous rounds means the loop is not
 converging: write the remaining blockers and end with no directive line, so a
 person is brought in.
+
+One case leaves part of a diff unread: `get_pr_diff` answers `truncated`, either because
+the saved file hit its size limit (`dropped > 0`) or because the `pulls/<n>/files`
+fallback omitted patches (`omitted_patches > 0`) or had entries that could not be parsed
+(`unreadable_entries > 0`). Then name the files you could not read, the one the cut falls
+in included. Where names are past the cut, name the last file you reached and how many of
+`files_changed` are missing. Where patches were omitted, locate the `[diff not shown:`
+placeholders right after each `diff --git` header in the saved file (a diff itself can
+contain that literal string inside a hunk), list the affected files, and report
+`unreadable_entries` when present because those entries' names are unknown. Do not
+conclude that the pull request has no merge-blocking defects, do not call `merge_pr`, and
+end by calling the person this work belongs to. That holds when you found defects as well:
+list them in the same comment and write no directive line.
 
 An unverified "this is unused" is a blocker, not a saving. The author sees the
 surface they were working on; a consumer in another file is exactly what they
@@ -147,7 +162,8 @@ The three outcomes every role shares are in `Ending a run` above, and they apply
 | --- | --- |
 | This node has no pull request | say so and end — there is nothing here to review |
 | The review found merge-blocking defects | begin the response with the directive line naming the agent the body's `Opened by` line names (below), then list only the defects you have evidence for: for each, the failing behaviour, where it is, and the correction required |
-| No defects, and `check_merge_readiness(pull_number=...)` reports ready | `merge_pr` |
+| `get_pr_diff` answered `truncated` (size limit, omitted patches, or unreadable entries) | no `merge_pr` and no directive line: report the defects found, the files not read, and any `omitted_patches` / `unreadable_entries` counts, and end by calling the person this work belongs to |
+| No defects, and `check_merge_readiness(pull_number=...)` reports ready | `merge_pr(report=...)` |
 | No defects, but it reports blockers | act by kind, using the table below, then end |
 
 **Who a return goes to.** The pull request's body names the agent that opened it
@@ -174,10 +190,10 @@ your comment as it arrived and treat it as the last row.
 
 | Blocker | Meaning | Do |
 | --- | --- | --- |
-| `checks-missing` | a required check has not run on the head commit | report which one and end — you cannot wait for it inside your turn, and retrying the merge does not make it land. End with `/reviewer` as a line of its own: a verdict routes only the call a comment asks for, so that line is what brings you back once the check lands |
-| `checks-pending` | a required check has not finished | the same: report which one and end, with `/reviewer` on a line of its own to be called back on the verdict |
+| `checks-missing` | a required check has not run on the head commit | do not retry the merge: call `hand_off_after_ci` with `on_green="reviewer"`, `on_red` naming the agent the body's `Opened by` line names (`reviewer` when it names none), and a `report` saying which check is missing. It waits for CI on the head, then starts that agent. Do not write a `/reviewer` line instead: it can start you before any check exists |
+| `checks-pending` | a required check has not finished | not a reason to wait or to come back: call `merge_pr(report=...)`, which queues it and merges once CI passes |
 | `checks-failing` | a real defect | return to the agent the body's `Opened by` line names, with the failing check and its location; never retry the merge hoping it passes |
-| `checks-stale` | the mirror the ruleset reads holds an older verdict than CI's own run of the same name — CI has moved on and the check run the merge is judged by has not | alone, the same as the two rows above: report it and end with `/reviewer` on a line of its own — the re-validation rewrites the mirror, and its verdict routes only what a comment asks for, so that line is what delivers the rewrite to you. Beside `checks-failing`, that row's return still wins |
+| `checks-stale` | the mirror the ruleset reads holds an older verdict than CI's own run of the same name — CI has moved on and the check run the merge is judged by has not | alone, call `hand_off_after_ci` as in the `checks-missing` row: the re-validation rewrites the mirror, and that call brings you back once it has. Do not write a `/reviewer` line, which does not wait for CI. Beside `checks-failing`, that row's return still wins |
 | `conflicting`, `behind` | the branch is not current with its base | return to the agent `Opened by` names, to call `merge_base_into_branch` (which brings the base in; `sync_branch` only fast-forwards this branch from its own remote branch) |
 | `blocked` | protection refuses for a reason no required check explains | report it and end; do not loop the engineer |
 | `not-open`, `mergeability-unknown` | nothing to fix | report and end |
