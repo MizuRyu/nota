@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2027-01-02T02:14:52.160Z",
+  "generatedAt": "2027-01-02T02:16:51.609Z",
   "fullReadAt": "2027-01-01T23:56:43.447Z",
-  "runNumber": "156",
+  "runNumber": "155",
   "truncated": [],
   "issues": [
     {
@@ -235,14 +235,36 @@
       },
       "commenters": [],
       "lastHumanComment": null,
+      "agent": "atomaton",
       "parent": null,
       "children": [],
       "progress": {
         "done": 0,
         "total": 0
       },
-      "updatedAt": "2027-01-02T02:13:25Z",
-      "prs": []
+      "updatedAt": "2027-01-02T02:16:35Z",
+      "prs": [
+        {
+          "number": 102,
+          "title": "delegate が「これから書く」の一文で終わらないように指示を追加する",
+          "url": "https://github.com/MizuRyu/nota/pull/102",
+          "state": "OPEN",
+          "turnState": "open",
+          "draft": false,
+          "checks": "PENDING",
+          "labels": [],
+          "updatedAt": "2027-01-02T02:16:32Z",
+          "author": {
+            "login": "github-actions",
+            "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+          },
+          "commenters": [],
+          "lastHumanComment": null,
+          "issues": [
+            101
+          ]
+        }
+      ]
     },
     {
       "number": 11,
