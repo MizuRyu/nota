@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2027-01-02T09:07:39.928Z",
+  "generatedAt": "2027-01-02T09:11:46.978Z",
   "fullReadAt": "2027-01-02T04:46:59.870Z",
   "runNumber": "160",
   "truncated": [],
@@ -1173,14 +1173,14 @@
       "labels": [
         "atomaton/in-progress"
       ],
-      "updatedAt": "2027-01-02T09:07:16Z",
+      "updatedAt": "2027-01-02T09:11:03Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
       },
       "commenters": [],
       "lastHumanComment": null,
-      "agent": "engineer",
+      "agent": "reviewer",
       "issues": []
     },
     {
