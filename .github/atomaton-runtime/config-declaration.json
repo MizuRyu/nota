@@ -1,10 +1,11 @@
 {
-  "version": "v0.45.52",
+  "version": "v0.46.2",
   "schema": {
     "children": {
       "base_branch": null,
       "environment": {
         "children": {
+          "system_commands": null,
           "setup_commands": null,
           "extras": null,
           "max_reloads": null

@@ -28,6 +28,16 @@ jobs:
     runs-on: ${{ fromJSON(github.event.repository.private && vars.ATOMATON_RUNS_ON || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -86,13 +96,13 @@ jobs:
             echo "::warning::$SCRIPT is not on the default branch yet, so nothing was dispatched and nothing was deployed. This is expected once, on the upgrade that adds it."
             exit 0
           fi
-          bun run "./.github/atomaton-runtime/scripts/dispatch-deploy-entry.ts" --repo "${ATOMATON_REPO}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/dispatch-deploy-entry.ts" --repo "${ATOMATON_REPO}"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true

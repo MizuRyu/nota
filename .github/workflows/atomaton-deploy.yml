@@ -59,6 +59,16 @@ jobs:
       w5: ${{ steps.plan.outputs.w5 }}
       tags_before: ${{ steps.plan.outputs.tags_before }}
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -126,8 +136,8 @@ jobs:
             echo "w5=[]" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          bun run "./.github/atomaton-runtime/scripts/plan-deploy.ts" --ref "${ATOMATON_DEPLOY_REF}" --default-branch "${ATOMATON_DEFAULT_BRANCH}" --trigger "${ATOMATON_DEPLOY_TRIGGER}" --target "${ATOMATON_DEPLOY_TARGET_INPUT}" \
-            --repo "${ATOMATON_REPO}" --before "${ATOMATON_PUSH_BEFORE}" --after "${ATOMATON_PUSH_AFTER}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/plan-deploy.ts" --ref "${ATOMATON_DEPLOY_REF}" --default-branch "${ATOMATON_DEFAULT_BRANCH}" --trigger "${ATOMATON_DEPLOY_TRIGGER}" \
+            --target "${ATOMATON_DEPLOY_TARGET_INPUT}" --repo "${ATOMATON_REPO}" --before "${ATOMATON_PUSH_BEFORE}" --after "${ATOMATON_PUSH_AFTER}"
           PLAN_OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
           if ! grep -q "^w1=" "$PLAN_OUTPUT"; then
             LEGACY="$(sed -n 's/^jobs=//p' "$PLAN_OUTPUT" | head -n 1)"
@@ -154,7 +164,7 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -180,6 +190,16 @@ jobs:
     needs:
       - plan-deploy
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -229,19 +249,30 @@ jobs:
           ATOMATON_EXTRAS: '[]'
           ATOMATON_EXTRAS_AGENT: ''
         run: |
-          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
       - name: Restore the environment extras' cache
+        id: environment-extras-cache
         with:
           path: ${{ steps.environment-extras.outputs.cache-paths }}
           key: ${{ steps.environment-extras.outputs.cache-key }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         if: steps.environment-extras.outputs.cache-key != ''
-      - name: Run configured environment setup
+      - name: Run configured system setup
         shell: bash
         env:
           ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "system"
+      - name: Save the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache/save@v4
+        if: (steps.environment-extras.outputs.cache-key != '') && (steps.environment-extras-cache.outputs.cache-hit != 'true')
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "project"
       - name: Run this deployment's commands
         shell: bash
         env:
@@ -279,11 +310,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -293,7 +326,7 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -320,6 +353,16 @@ jobs:
       - plan-deploy
       - deploy-w1
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -369,19 +412,30 @@ jobs:
           ATOMATON_EXTRAS: '[]'
           ATOMATON_EXTRAS_AGENT: ''
         run: |
-          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
       - name: Restore the environment extras' cache
+        id: environment-extras-cache
         with:
           path: ${{ steps.environment-extras.outputs.cache-paths }}
           key: ${{ steps.environment-extras.outputs.cache-key }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         if: steps.environment-extras.outputs.cache-key != ''
-      - name: Run configured environment setup
+      - name: Run configured system setup
         shell: bash
         env:
           ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "system"
+      - name: Save the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache/save@v4
+        if: (steps.environment-extras.outputs.cache-key != '') && (steps.environment-extras-cache.outputs.cache-hit != 'true')
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "project"
       - name: Run this deployment's commands
         shell: bash
         env:
@@ -419,11 +473,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -433,7 +489,7 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -460,6 +516,16 @@ jobs:
       - plan-deploy
       - deploy-w2
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -509,19 +575,30 @@ jobs:
           ATOMATON_EXTRAS: '[]'
           ATOMATON_EXTRAS_AGENT: ''
         run: |
-          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
       - name: Restore the environment extras' cache
+        id: environment-extras-cache
         with:
           path: ${{ steps.environment-extras.outputs.cache-paths }}
           key: ${{ steps.environment-extras.outputs.cache-key }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         if: steps.environment-extras.outputs.cache-key != ''
-      - name: Run configured environment setup
+      - name: Run configured system setup
         shell: bash
         env:
           ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "system"
+      - name: Save the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache/save@v4
+        if: (steps.environment-extras.outputs.cache-key != '') && (steps.environment-extras-cache.outputs.cache-hit != 'true')
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "project"
       - name: Run this deployment's commands
         shell: bash
         env:
@@ -559,11 +636,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -573,7 +652,7 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -600,6 +679,16 @@ jobs:
       - plan-deploy
       - deploy-w3
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -649,19 +738,30 @@ jobs:
           ATOMATON_EXTRAS: '[]'
           ATOMATON_EXTRAS_AGENT: ''
         run: |
-          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
       - name: Restore the environment extras' cache
+        id: environment-extras-cache
         with:
           path: ${{ steps.environment-extras.outputs.cache-paths }}
           key: ${{ steps.environment-extras.outputs.cache-key }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         if: steps.environment-extras.outputs.cache-key != ''
-      - name: Run configured environment setup
+      - name: Run configured system setup
         shell: bash
         env:
           ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "system"
+      - name: Save the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache/save@v4
+        if: (steps.environment-extras.outputs.cache-key != '') && (steps.environment-extras-cache.outputs.cache-hit != 'true')
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "project"
       - name: Run this deployment's commands
         shell: bash
         env:
@@ -699,11 +799,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -713,7 +815,7 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -740,6 +842,16 @@ jobs:
       - plan-deploy
       - deploy-w4
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -789,19 +901,30 @@ jobs:
           ATOMATON_EXTRAS: '[]'
           ATOMATON_EXTRAS_AGENT: ''
         run: |
-          bun run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/plan-environment-extras.ts"
       - name: Restore the environment extras' cache
+        id: environment-extras-cache
         with:
           path: ${{ steps.environment-extras.outputs.cache-paths }}
           key: ${{ steps.environment-extras.outputs.cache-key }}
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         if: steps.environment-extras.outputs.cache-key != ''
-      - name: Run configured environment setup
+      - name: Run configured system setup
         shell: bash
         env:
           ATOMATON_EXTRAS: ${{ steps.environment-extras.outputs.names }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/run-environment-setup.ts"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "system"
+      - name: Save the environment extras' cache
+        with:
+          path: ${{ steps.environment-extras.outputs.cache-paths }}
+          key: ${{ steps.environment-extras.outputs.cache-key }}
+        uses: actions/cache/save@v4
+        if: (steps.environment-extras.outputs.cache-key != '') && (steps.environment-extras-cache.outputs.cache-hit != 'true')
+      - name: Run configured environment setup
+        shell: bash
+        run: |
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/run-environment-setup.ts" --stage "project"
       - name: Run this deployment's commands
         shell: bash
         env:
@@ -839,11 +962,13 @@ jobs:
             slot=$((slot + 1))
           done
 
-          echo "$ATOMATON_COMMANDS" | jq -r ".[]" | while IFS= read -r command; do
-            echo "::group::$command"
-            if ! bash -c "$command"; then
+          echo "$ATOMATON_COMMANDS" | jq -c ".[]" | while IFS= read -r element; do
+            command=$(echo "$element" | jq -r .)
+            title=${command%%$'\n'*}
+            echo "::group::$title"
+            if ! bash -e -c "$command" </dev/null; then
               echo "::endgroup::"
-              echo "::error::${{ matrix.name }}: $command"
+              echo "::error::${{ matrix.name }}: $title"
               exit 1
             fi
             echo "::endgroup::"
@@ -853,7 +978,7 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}" --index "${{ strategy.job-index }}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true
@@ -879,6 +1004,16 @@ jobs:
       - deploy-w4
       - deploy-w5
     steps:
+      - name: Refuse a runner that has already run a job
+        shell: bash
+        run: |
+          marker="$HOME/.atomaton-runner-used"
+          if [ -e "$marker" ]; then
+            echo "::error::This runner has already run an Atomaton job ($marker exists), so what that job left could reach this one."
+            echo "::error::Use runners that are discarded after one job (a fresh container or VM for each). See docs/how-to/run-on-a-self-hosted-runner.md."
+            exit 1
+          fi
+          : > "$marker"
       - name: Name the file this job's gh calls are counted in
         shell: bash
         run: |
@@ -929,13 +1064,13 @@ jobs:
           ATOMATON_REPO: ${{ github.repository }}
           ATOMATON_TAGS_BEFORE: ${{ needs.plan-deploy.outputs.tags_before }}
         run: |
-          bun run "./.github/atomaton-runtime/scripts/dispatch-new-tags.ts" --repo "${ATOMATON_REPO}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/dispatch-new-tags.ts" --repo "${ATOMATON_REPO}"
       - name: Total this job's gh calls
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
         run: |
-          bun run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
+          bun --config=/dev/null --no-env-file run "./.github/atomaton-runtime/scripts/record-gh-calls.ts" --out-dir "${RUNNER_TEMP}"
         if: always()
       - name: Keep this job's gh call record
         continue-on-error: true

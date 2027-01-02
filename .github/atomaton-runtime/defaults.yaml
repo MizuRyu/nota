@@ -57,8 +57,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/files.ts"
         - --mode
         - readwrite
       env:
@@ -75,8 +77,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/files.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/files.ts"
         # The mode is the whole of what makes this entry read-only: the same program,
         # started so that `edit` and `write` are neither advertised nor performed. It
         # used to be a `tool_allowlist` here, and that is the arrangement this replaces --
@@ -106,8 +110,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/shell.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/shell.ts"
       env:
         {}
       # Above the shell's longest `timeout_seconds` plus its kill and drain graces, so the
@@ -120,8 +126,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/github.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/github.ts"
       env:
         GH_TOKEN: "${GH_TOKEN}"
       hooks:
@@ -147,8 +155,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/github-public.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/github-public.ts"
       env:
         GH_TOKEN: "${GH_TOKEN}"
       hooks:
@@ -158,8 +168,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/web.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/web.ts"
       env:
         {}
       hooks:
@@ -169,8 +181,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/search.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/search.ts"
       env:
         GH_TOKEN: "${GH_TOKEN}"
       request_timeout_secs: 300
@@ -183,8 +197,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/atomaton.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/atomaton.ts"
       env:
         GH_TOKEN: "${GH_TOKEN}"
       # A launch of several children has outlasted the 60-second default, and a call
@@ -204,11 +220,10 @@ tools:
     # leaves the reviewed tree, and an agent that does that should have to name the
     # server it does it with.
     #
-    # Neither tool spends the run's token, so this entry declares no credential.
-    # `fetch_attachment` reads anonymously; `publish_draft` runs `git` in this
-    # process, which inherits the checkout's own `.git/config` -- where
-    # `actions/checkout` left the credential. The server also reads `AGENT` (for the
-    # commit identity), which the runner passes to it already.
+    # `fetch_attachment` reads anonymously. `publish_draft` spends `GH_TOKEN` on
+    # its fetch and push, and to ask GitHub whether a stop or a freeze holds the
+    # run. The server also reads `AGENT` (for the commit identity), which the
+    # runner passes to it already.
     #
     # There is deliberately no tool here that uploads to GitHub's own attachment
     # store. Measured: the token a run holds -- an Actions installation token -- can
@@ -220,10 +235,13 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/attachments.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/attachments.ts"
+      # `publish_draft` reads whether a stop or a freeze holds the run before it pushes.
       env:
-        {}
+        GH_TOKEN: "${GH_TOKEN}"
       # Above the server's own 120-second abort, so a call that never answers is
       # reported BY the server rather than cut off here. At the 60-second default the
       # `tools/call` is discarded while the server keeps working and nobody is waiting
@@ -244,8 +262,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/atomaton.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/atomaton.ts"
       env:
         GH_TOKEN: "${GH_TOKEN}"
       hooks:
@@ -272,8 +292,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/delegate.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/delegate.ts"
         # The roster key, which is this server's own name. `delegates.yaml` says which
         # folders it offers, so which delegates exist and which model each runs on are
         # one decision in one file, under `.github/atomaton/` where an upgrade does not
@@ -324,8 +346,10 @@ tools:
       unprefixed: true
       command: bun
       args:
+        - --config=/dev/null
+        - --no-env-file
         - run
-        - "${ATOMATON_MACHINERY_ROOT:-.}/.github/atomaton-runtime/tools/mcp/delegate.ts"
+        - "${ATOMATON_MACHINERY_ROOT}/.github/atomaton-runtime/tools/mcp/delegate.ts"
         - --roster
         - delegate_readonly
         # Layout-relative, for the same reason as `delegate` above.
