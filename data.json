@@ -1,11 +1,60 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2027-01-02T02:23:16.170Z",
+  "generatedAt": "2027-01-02T02:24:57.133Z",
   "fullReadAt": "2027-01-01T23:56:43.447Z",
   "runNumber": "158",
   "truncated": [],
   "issues": [
+    {
+      "number": 101,
+      "title": "delegate が調査結果を返さず、「これから書く」という一文だけで終わることがある",
+      "url": "https://github.com/MizuRyu/nota/issues/101",
+      "state": "running",
+      "subtreeState": "needs",
+      "labels": [
+        "atomaton/in-progress"
+      ],
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "lastHumanComment": null,
+      "agent": "atomaton",
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2027-01-02T02:16:35Z",
+      "prs": [
+        {
+          "number": 102,
+          "title": "delegate が「これから書く」の一文で終わらないように指示を追加する",
+          "url": "https://github.com/MizuRyu/nota/pull/102",
+          "state": "OPEN",
+          "turnState": "needs",
+          "draft": false,
+          "checks": "SUCCESS",
+          "labels": [
+            "atomaton/waiting-for-person"
+          ],
+          "updatedAt": "2027-01-02T02:24:54Z",
+          "author": {
+            "login": "github-actions",
+            "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+          },
+          "commenters": [],
+          "lastHumanComment": null,
+          "agent": "reviewer",
+          "issues": [
+            101
+          ]
+        }
+      ]
+    },
     {
       "number": 46,
       "title": "選択直後に「新規メモへ切り出す」ボタンを出す",
@@ -216,54 +265,6 @@
           "agent": "reviewer",
           "issues": [
             12
-          ]
-        }
-      ]
-    },
-    {
-      "number": 101,
-      "title": "delegate が調査結果を返さず、「これから書く」という一文だけで終わることがある",
-      "url": "https://github.com/MizuRyu/nota/issues/101",
-      "state": "running",
-      "subtreeState": "running",
-      "labels": [
-        "atomaton/in-progress"
-      ],
-      "author": {
-        "login": "github-actions",
-        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
-      },
-      "commenters": [],
-      "lastHumanComment": null,
-      "agent": "atomaton",
-      "parent": null,
-      "children": [],
-      "progress": {
-        "done": 0,
-        "total": 0
-      },
-      "updatedAt": "2027-01-02T02:16:35Z",
-      "prs": [
-        {
-          "number": 102,
-          "title": "delegate が「これから書く」の一文で終わらないように指示を追加する",
-          "url": "https://github.com/MizuRyu/nota/pull/102",
-          "state": "OPEN",
-          "turnState": "running",
-          "draft": false,
-          "checks": "SUCCESS",
-          "labels": [
-            "atomaton/in-progress"
-          ],
-          "updatedAt": "2027-01-02T02:23:13Z",
-          "author": {
-            "login": "github-actions",
-            "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
-          },
-          "commenters": [],
-          "lastHumanComment": null,
-          "issues": [
-            101
           ]
         }
       ]
