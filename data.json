@@ -1,9 +1,9 @@
 {
   "schemaVersion": 2,
   "repo": "MizuRyu/nota",
-  "generatedAt": "2027-01-02T02:09:59.196Z",
+  "generatedAt": "2027-01-02T02:13:26.786Z",
   "fullReadAt": "2027-01-01T23:56:43.447Z",
-  "runNumber": "154",
+  "runNumber": "155",
   "truncated": [],
   "issues": [
     {
@@ -219,6 +219,30 @@
           ]
         }
       ]
+    },
+    {
+      "number": 101,
+      "title": "delegate が調査結果を返さず、「これから書く」という一文だけで終わることがある",
+      "url": "https://github.com/MizuRyu/nota/issues/101",
+      "state": "running",
+      "subtreeState": "running",
+      "labels": [
+        "atomaton/in-progress"
+      ],
+      "author": {
+        "login": "github-actions",
+        "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
+      },
+      "commenters": [],
+      "lastHumanComment": null,
+      "parent": null,
+      "children": [],
+      "progress": {
+        "done": 0,
+        "total": 0
+      },
+      "updatedAt": "2027-01-02T02:13:25Z",
+      "prs": []
     },
     {
       "number": 11,
@@ -1120,17 +1144,18 @@
       "state": "OPEN",
       "turnState": "running",
       "draft": false,
-      "checks": "SUCCESS",
+      "checks": "PENDING",
       "labels": [
         "atomaton/in-progress"
       ],
-      "updatedAt": "2027-01-02T02:09:56Z",
+      "updatedAt": "2027-01-02T02:13:11Z",
       "author": {
         "login": "github-actions",
         "avatarUrl": "https://avatars.githubusercontent.com/in/15368?v=4"
       },
       "commenters": [],
       "lastHumanComment": null,
+      "agent": "engineer",
       "issues": []
     },
     {
