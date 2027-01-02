@@ -3143,7 +3143,7 @@
     {
       "path": "sessions/pr-100/reviewer.json",
       "agent": "reviewer",
-      "messages": 71,
+      "messages": 73,
       "calls": 32,
       "failed": 0,
       "refused": 0,
@@ -3188,6 +3188,17 @@
               "get_pr_diff": 1
             }
           },
+          "loop_recoveries": 0
+        },
+        {
+          "started": "2027-01-02T02:21:05Z",
+          "ended": "2027-01-02T02:21:12Z",
+          "seconds": 7,
+          "ended_because": "completed",
+          "messages": 73,
+          "compactions": 0,
+          "iterations": 1,
+          "server_calls": {},
           "loop_recoveries": 0
         }
       ]
